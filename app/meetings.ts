@@ -236,6 +236,7 @@ export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<n
     });
     patch(person.id, v, (x) => { x.last_sync = new Date().toISOString(); delete x.last_error; });
   } catch (e) {
+    if ((e as any)?.code === "intake-full") { patch(person.id, v, (x) => { delete x.last_error; }); return saved; } // ten waiting: the rest come after
     const msg = String((e as Error).message ?? e).slice(0, 200);
     patch(person.id, v, (x) => { x.last_error = msg; });
     console.error(`[meetings] ${person.id} ${v}: ${msg}`);

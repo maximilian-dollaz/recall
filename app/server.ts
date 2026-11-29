@@ -11,7 +11,7 @@ import { jpegArgs, MAC } from "./img.ts";
 import * as shortcutPool from "./shortcut-pool.ts";
 import * as meetings from "./meetings.ts";
 import { lookup } from "node:dns/promises";
-import { mkdirSync, existsSync, readdirSync, readFileSync, unlinkSync, renameSync, statfsSync, statSync, rmSync, copyFileSync } from "node:fs";
+import { mkdirSync, existsSync, readdirSync, readFileSync, unlinkSync, renameSync, statfsSync, statSync, rmSync, copyFileSync, writeFileSync } from "node:fs";
 import * as gb from "./gbrain.ts";
 import { file as fileItem, loadCatalog, updateCatalog, noteProposal, chat, withEngine, engineFor, laneOf } from "./librarian.ts";
 import { extractFile, extractUrl, stripSecrets, nameFor } from "./extract.ts";
@@ -39,7 +39,8 @@ import * as remind from "./remind.ts";
 import * as share from "./share.ts";
 import * as agents from "./agents.ts";
 import * as create from "./create.ts";
-import { connectorRoutes } from "./connectors.ts";
+import { connectorRoutes, driveSync, driveStatus } from "./connectors.ts";
+import * as intake from "./intake.ts";
 import * as social from "./social.ts";
 import * as canva from "./canva.ts";
 import * as sparks from "./sparks.ts";
@@ -136,19 +137,34 @@ async function previewImage(page: string): Promise<string | null> {
 }
 
 /** A save made by Recall itself (a picture kept from Visualize): queued and filed like any other, into the project picked. */
-async function queueSave(person: Person, input: { notes: string; files: string[]; project?: string; source?: string }) {
+async function queueSave(person: Person, input: { notes: string; files: string[]; project?: string; source?: string; keepLocal?: boolean; remind?: boolean }) {
   const id = `${today()}-${Math.random().toString(36).slice(2, 8)}`;
-  const dir = join(person.dir, "files", id); mkdirSync(dir, { recursive: true });
+  const dir = join(person.dir, input.keepLocal ? "vault" : "files", id); mkdirSync(dir, { recursive: true });
   const files = input.files.map((src) => { const p = join(dir, basename(src)); copyFileSync(src, p); return p; });
   // A project id, or a new project's name (Keep → New project…): made on the spot.
   const cat = await loadCatalog();
   const project = !input.project ? undefined : projects.projectsOf(cat).some((p) => p.id === input.project) ? input.project : (await projects.resolveProject(cat, input.project))?.id;
   // A meeting the person connected their recorder for is theirs to keep in Recall: never held for the privacy question.
-  const job: Job = { id, person: person.id, notes: input.notes, url: "", keepLocal: false, remind: "never", remindWhen: "", who: person.name, files, created: new Date().toISOString(), project, source: input.source, ...(input.source ? { privacyDecided: true } : {}) };
+  const job: Job = { id, person: person.id, notes: input.notes, url: "", keepLocal: !!input.keepLocal, remind: input.remind ? "2m" : "never", remindWhen: "", who: person.name, files, created: new Date().toISOString(), project, source: input.source, ...(input.source ? { privacyDecided: true } : {}) };
   await Bun.write(join(inboxDir(person), `${id}.json`), JSON.stringify(job));
   boards.invalidate(); kick();
   return { id };
 }
+// New context from connectors waits in intake (10 at a time) until the person says Keep (intake.ts).
+const intakeSaver = (p: Person, input: { notes: string; files: string[]; source: string; sections?: intake.Section[] }) => intake.offer(p, input);
+intake.use({
+  keep: (p, input) => queueSave(p, input),
+  suggest: async (_p, item, ex) => {
+    const names = projects.projectsOf(await loadCatalog()).map((x) => x.name);
+    const { system, user } = intake.suggestPrompt(item, names, ex);
+    const raw = await chat([{ role: "system", content: system }, { role: "user", content: user }], { json: true });
+    return intake.parseProposal(raw, item.sections?.length ?? 0);
+  },
+  refill: (p) => {
+    if (driveStatus(p.id).connected) driveSync(p, intakeSaver).catch(() => {});
+    for (const v of Object.keys(meetings.VENDORS) as meetings.Vendor[]) if (meetings.connected(v, p.id)) meetings.syncPerson(v, p, meetingSaver(p)).catch(() => {});
+  },
+});
 // Visualize canvases: one per team board (members), and one of your own per person ("me-<id>").
 // Creator mode spends Max's Higgsfield/OpenAI money, so it's for the team: people on the Dream board (friends aren't).
 const canVisualize = (personId: string, boardId: string) => boards.canSee(personId, boards.defaultId()) && (boardId === `me-${personId}` || boards.canSee(personId, boardId));
@@ -191,6 +207,15 @@ async function save(req: Request, person: Person) {
   // A recorded note is sent with every item, so its words can differ slightly per item; the run's time alone groups them.
   const batch = rawBatch ? `${person.id}-${new Bun.CryptoHasher("sha1").update(rawBatch + "|" + (voice instanceof File ? "voice" : notes)).digest("hex").slice(0, 12)}` : undefined;
   if (!notes && !url && !uploads.length && !imageUrls.length) return json({ error: "Attach something or write a note." });
+  // A connector's save (Apple Notes sends intake=1): waits in intake for a yes instead of going straight in.
+  if (form.get("intake") === "1" && notes) {
+    const title = (notes.split("\n")[0] ?? "Note").replace(/^From Apple Notes:\s*/i, "").replace(/[/\\:*?"<>|]+/g, "-").slice(0, 80) || "Note";
+    const tmp = join(person.dir, "intake", `tmp-${Date.now()}`); mkdirSync(tmp, { recursive: true });
+    const f = join(tmp, `${title}.md`); writeFileSync(f, notes.split("\n").slice(1).join("\n").trim() + "\n");
+    try { await intake.offer(person, { notes: notes.split("\n")[0], files: [f], source: String(form.get("source") ?? "apple-notes") }); return json({ ok: true, waiting: true }, 200); }
+    catch (e) { return intake.isFull(e) ? json({ error: String((e as Error).message), full: true }, 429) : json({ error: String((e as Error).message) }, 500); }
+    finally { rmSync(tmp, { recursive: true, force: true }); }
+  }
   if (freeBytes() < 5 * 1024 ** 3) return json({ error: `Not saved: the library's disk is almost full. Tell ${OWNER_NAME}.` }, 507);
 
   // Keep the originals right away.
@@ -398,7 +423,7 @@ async function runLane(list: { job: Job; path: string; f: string; dir: string; p
   return true;
 }
 // Meeting recorders (Granola, Otter): each connected person's new meetings, every half hour (meetings.ts).
-const meetingSaver = (p: Person) => (_who: unknown, input: { notes: string; files: string[]; source: string }) => queueSave(p, input);
+const meetingSaver = (p: Person) => (_who: unknown, input: { notes: string; files: string[]; source: string }) => intakeSaver(p, input);
 async function syncMeetings() {
   const people = await listPeople();
   for (const email of Object.keys(people.people)) {
@@ -1102,7 +1127,10 @@ const routed = Bun.serve({
       canCanva: (p) => canva.ready() && !!canva.status(p.id).connected,
       toCanva: (p, file, name) => canva.uploadAsset(p, file, name) }),
     "/connectors": withPerson(async (req) => page(req, "connectors.html")),
-    ...connectorRoutes(withPerson, { save: queueSave, keyBoxes: ["metricool", "canva", "google"] }),
+    ...connectorRoutes(withPerson, { save: intakeSaver, keyBoxes: ["metricool", "canva", "google"] }),
+    "/api/intake": withPerson(async (_req, p) => { intake.resuggest(p); return json({ items: intake.waiting(p), limit: intake.LIMIT, projects: projects.projectsOf(await loadCatalog()).map((x) => x.name) }, 200); }),
+    "/api/intake/keep": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); try { return json(await intake.keep(p, String(b.id ?? ""), { project: b.project ? String(b.project).slice(0, 60) : undefined, private: b.private !== false, remind: !!b.remind, tabs: Array.isArray(b.tabs) ? b.tabs.map((t: any) => ({ keep: !!t?.keep, private: t?.private !== false, remind: !!t?.remind })) : undefined }), 200); } catch (e) { return json({ error: String((e as Error).message) }, 400); } }) },
+    "/api/intake/skip": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); await intake.skip(p, String(b.id ?? "")); return json({ ok: true }, 200); }) },
     ...agents.agentRoutes(withPerson, { kick: kickAgents,
       sparkWords: (p, id) => { const s = remind.ledger(p.dir).sparks.find((x) => x.id === id); return s ? { directive: ["do", "learn", "idea"].includes(s.kind) ? remind.directiveFor(s) : [s.words, s.when_then].filter(Boolean).join("\n"), title: s.title } : null; },
       itemWords: async (p, id) => { const it = await item(p, id).catch(() => null); return it ? { directive: [it.title, it.summary, it.markdown].filter(Boolean).join("\n").slice(0, 3000), title: it.title } : null; } }),

@@ -398,8 +398,24 @@
   .rm-btns button:disabled { opacity:.5 }
   .rm-done { margin:0; color:var(--fg); font-size:1.05rem }
   .rm-send { justify-self:start; background:none; border:0; color:var(--muted); text-decoration:underline; font:inherit; padding:6px 0; cursor:pointer }
+  .ik-head { display:flex; justify-content:space-between; font-size:.85rem; color:var(--muted); margin-bottom:8px }
+  .ik-bar { height:4px; background:var(--line); border-radius:2px; margin-bottom:14px; overflow:hidden } .ik-bar i { display:block; height:100%; background:var(--fg); transition:width .3s ease }
+  .ik-card { border:1px solid var(--line); border-radius:14px; padding:14px; background:var(--paper) }
+  .ik-title { margin:0; font-size:1.1rem; color:var(--fg) } .ik-sub { margin:2px 0 10px; color:var(--muted); font-size:.85rem }
+  .ik-prev { margin:0 0 12px; font-size:.9rem; color:var(--muted); display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden }
+  .ik-row { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:6px 0; font-size:.92rem } .ik-row > :first-child { color:var(--muted) }
+  .ik-row input { font:inherit; flex:1; max-width:62%; padding:8px 10px; border-radius:10px; border:1px solid var(--line); background:transparent; color:var(--fg) }
+  .ik-seg { display:inline-flex; border:1px solid var(--line); border-radius:10px; overflow:hidden } .ik-seg button { font:inherit; border:0; background:transparent; color:var(--fg); padding:7px 14px; cursor:pointer; min-height:36px }
+  .ik-seg button[aria-pressed="true"] { background:var(--fg); color:var(--bg) }
+  .ik-why { margin:6px 0 0; font-size:.8rem; color:var(--muted) }
+  .ik-tabs { margin-top:8px } .ik-th { display:flex; justify-content:space-between; font-size:.78rem; color:var(--muted); padding-bottom:6px; border-bottom:1px solid var(--line) }
+  .ik-tr { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0; border-bottom:1px solid var(--line); font-size:.9rem } .ik-tr.off .ik-tt { color:var(--muted); text-decoration:line-through }
+  .ik-tt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 } .ik-tc { display:flex; gap:2px; flex:none }
+  .ik-ico { border:0; background:transparent; color:var(--muted); width:40px; height:40px; border-radius:10px; cursor:pointer; display:grid; place-items:center } .ik-ico[aria-pressed="true"] { color:var(--fg) }
+  .ik-btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px } .ik-btns button { margin:0 }
+  .ik-empty { margin:0 0 6px; font-size:1.05rem } .ik-err { color:var(--danger); margin:8px 0 0 }
 </style>
-<script src="/static/ui/remind.js"></script><script src="/static/ui/agents.js"></script><script src="/static/ui/project-tabs.js"></script><script src="/static/ui/today.js"></script><!-- the look: palette, glass, backlight (overrides the base styles above) -->
+<script src="/static/ui/remind.js"></script><script src="/static/ui/agents.js"></script><script src="/static/ui/project-tabs.js"></script><script src="/static/ui/today.js"></script><script src="/static/ui/intake.js"></script><!-- the look: palette, glass, backlight (overrides the base styles above) -->
 </head>
 <body>
 <div class="wrap">
@@ -410,6 +426,7 @@
       <button id="tab-today">Today</button>
       <button id="tab-save" aria-current="page">Save</button>
       <button id="tab-find">Find</button>
+      <button id="tab-intake">New<span id="intake-count" class="badge" hidden></span></button>
       <button id="tab-cues">Clarify<span id="cue-count" class="badge" hidden></span></button>
       <button id="tab-remind">Remind</button>
       <button id="tab-agents">Agents<span id="agent-count" class="badge" hidden></span></button>
@@ -454,6 +471,8 @@
     <div id="browse"></div>
   </section>
 
+  <section id="intake" class="card" hidden><div id="intake-body"></div></section>
+
   <section id="cues" class="card" hidden>
     <p class="small muted" style="margin:0 0 13px">Answer these so Recall can sort your saves. On a computer, press 1, 2, 3 or 4 to answer the top card.</p>
     <div id="cue-list"></div>
@@ -488,11 +507,12 @@ const fadeIn = (e) => { if (e.target.tagName === 'IMG') e.target.classList.add('
 document.addEventListener('load', fadeIn, true); document.addEventListener('error', fadeIn, true); // (an element's load never reaches window)
 new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) for (const i of (n.tagName === 'IMG' ? [n] : n.querySelectorAll('img'))) if (i.complete) i.classList.add('in'); }).observe(document.documentElement, { childList: true, subtree: true });
 let agentRun = new URLSearchParams(location.search).get('run'); // a notification opens one agent run
-const tabs = { today: $('#tab-today'), save: $('#tab-save'), find: $('#tab-find'), cues: $('#tab-cues'), reminders: $('#tab-remind'), agents: $('#tab-agents'), improve: $('#tab-improve') };
+const tabs = { today: $('#tab-today'), save: $('#tab-save'), find: $('#tab-find'), intake: $('#tab-intake'), cues: $('#tab-cues'), reminders: $('#tab-remind'), agents: $('#tab-agents'), improve: $('#tab-improve') };
 function show(which) {
   document.body.classList.toggle('wide', which === 'find');
   for (const k of Object.keys(tabs)) { $('#' + k).hidden = which !== k; if (which === k) tabs[k].setAttribute('aria-current', 'page'); else tabs[k].removeAttribute('aria-current'); }
   if (which === 'cues') loadCues();
+  if (which === 'intake' && window.loadIntake) window.loadIntake($('#intake-body'));
   if (which === 'reminders' && window.loadRemind) window.loadRemind($('#remind-body'));
   if (which === 'today' && window.loadToday) window.loadToday($('#today-body'));
   if (which === 'agents' && window.loadAgents) { window.loadAgents($('#agents-body'), { run: agentRun }); agentRun = null; }
@@ -1553,6 +1573,7 @@ let initial = 'save'; try { initial = localStorage.getItem('cl-tab') || 'save'; 
 if (params.get('tab')) initial = params.get('tab');
 if (params.get('q')) { initial = 'find'; }
 show(initial);
+window.intakeBadge?.(); // the New tab's count, from the first moment
 if (params.get('q')) { $('#q').value = params.get('q'); grow(); instant(); doSearch(); }
 if (params.get('item')) { openItem(params.get('item')); history.replaceState(null, '', location.pathname); } // from a Remind card
 

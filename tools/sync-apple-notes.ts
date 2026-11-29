@@ -105,6 +105,7 @@ if (import.meta.main) {
   const send: Send = async ({ title, text }) => {
     const form = new FormData();
     form.set("notes", `From Apple Notes: ${title}\n\n${text}`);
+    form.set("intake", "1"); // waits in Recall for a yes, ten at a time
     if (who) form.set("who", who);
     const r = await fetch(url, { method: "POST", body: form, signal: AbortSignal.timeout(60_000) });
     if (!r.ok) throw new Error(`Recall answered ${r.status} at ${base}${key ? "" : " (no save key set)"}`); // never the key

@@ -34,7 +34,7 @@ import type { Person } from "./identity.ts";
 export type State = "on" | "ready" | "needs-you" | "shortcut";
 export type Connector = { id: string; name: string; what: string; direction: "in" | "out"; state: State; needs?: string; action?: { label: string; href: string; post?: boolean }; last?: string };
 type With = (fn: (req: Request, p: Person) => Promise<Response>) => (req: Request) => Promise<Response>;
-export type Saver = (person: Person, input: { notes: string; files: string[]; source: string }) => Promise<unknown>;
+export type Saver = (person: Person, input: { notes: string; files: string[]; source: string; sections?: { title: string; text: string }[] }) => Promise<unknown>;
 const json = (d: unknown, status = 200) => Response.json(d, { status });
 
 // ── Google Drive ─────────────────────────────────────────────────────────────
@@ -114,23 +114,49 @@ export async function driveSync(person: Person, save: Saver, fetcher: typeof fet
       const isDoc = f.mimeType === DOC;
       const r = await fetcher(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}${isDoc ? "/export?mimeType=text%2Fplain" : "?alt=media"}`, { headers: auth, signal: AbortSignal.timeout(120_000) });
       if (!r.ok) { console.error(`[drive] ${person.id}: one file not fetched (${r.status})`); if (r.status === 401 || r.status === 429 || r.status >= 500) break; done(); continue; } // a passing failure is tried again next sync
-      const bytes = new Uint8Array(await r.arrayBuffer());
+      // A Doc's tabs (Max, 27 Nov: "giant Google Docs with 100 subtabs"): read through the Docs API so each tab can be
+      // kept, private or public on its own. If that API isn't on for this Google project, the Doc comes in whole.
+      const sections = isDoc ? await docTabs(fetcher, auth, f.id) : null;
+      const bytes = sections?.length ? new TextEncoder().encode(sections.map((t) => `## ${t.title}\n\n${t.text}`).join("\n\n")) : new Uint8Array(await r.arrayBuffer());
       if (!bytes.length) { done(); continue; }
       const tmp = join(tmpdir(), `drive-${person.id}-${f.id.replace(/[^\w-]/g, "_")}`); mkdirSync(tmp, { recursive: true });
       const base = safeName(f.name), ext = isDoc ? ".txt" : EXT[f.mimeType] ?? "";
       const path = join(tmp, ext && !base.toLowerCase().endsWith(ext) ? base + ext : base); writeFileSync(path, bytes);
-      try { await save(person, { notes: `From Google Drive: ${f.name}`, files: [path], source: `drive:${f.id}` }); }
+      try { await save(person, { notes: `From Google Drive: ${f.name}`, files: [path], source: `drive:${f.id}`, ...(sections && sections.length > 1 ? { sections } : {}) }); }
       finally { rmSync(tmp, { recursive: true, force: true }); }
       saved++; done(); files.patch<Drive>(person.id, "drive", (x) => { x.saved = (x.saved ?? 0) + 1; }); // a crash mid-run never saves a file twice
     }
     files.patch<Drive>(person.id, "drive", (x) => { x.last_sync = new Date().toISOString(); delete x.last_error; });
     return { saved };
   } catch (e) {
+    // Ten are waiting for the person's yes: stop here, carry on once they're through (intake.ts).
+    if ((e as any)?.code === "intake-full") { files.patch<Drive>(person.id, "drive", (x) => { x.last_sync = new Date().toISOString(); delete x.last_error; }); return { saved }; }
     const error = String((e as Error).message ?? e).slice(0, 200);
     files.patch<Drive>(person.id, "drive", (x) => { x.last_error = error; });
     console.error(`[drive] ${person.id}: ${error}`);
     return { saved, error };
   } finally { files.patch<Drive>(person.id, "drive", (x) => { delete x.syncing; }); }
+}
+
+/** A Google Doc's tabs, each with its text (child tabs as "Parent / Child"). Null when the Docs API can't be used. */
+let docsApiOff = false;
+export async function docTabs(fetcher: typeof fetch, auth: Record<string, string>, id: string): Promise<{ title: string; text: string }[] | null> {
+  if (docsApiOff) return null;
+  const r = await fetcher(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(id)}?includeTabsContent=true`, { headers: auth, signal: AbortSignal.timeout(60_000) }).catch(() => null);
+  if (!r?.ok) { if (r?.status === 403) { docsApiOff = true; console.error("[drive] the Google Docs API is off for this Google project: Docs come in whole, not by tab"); } return null; }
+  const d: any = await r.json().catch(() => null); if (!d?.tabs) return null;
+  const text = (content: any[] = []): string => content.map((el: any) =>
+    el.paragraph ? (el.paragraph.elements ?? []).map((e: any) => e.textRun?.content ?? "").join("")
+    : el.table ? (el.table.tableRows ?? []).map((row: any) => (row.tableCells ?? []).map((c: any) => text(c.content).trim()).join(" | ")).join("\n") + "\n"
+    : el.tableOfContents ? "" : "").join("");
+  const out: { title: string; text: string }[] = [];
+  const walk = (tabs: any[], prefix: string) => { for (const t of tabs ?? []) {
+    const title = `${prefix}${t.tabProperties?.title || "Untitled tab"}`.slice(0, 120);
+    out.push({ title, text: text(t.documentTab?.body?.content).trim() });
+    walk(t.childTabs, `${title} / `);
+  } };
+  walk(d.tabs, "");
+  return out.filter((t) => t.text || out.length === 1);
 }
 
 // ── The list ─────────────────────────────────────────────────────────────────

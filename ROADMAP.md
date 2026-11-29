@@ -21,6 +21,7 @@ What's built, and what's next, in order. The why behind each step is in [STORY.m
 - **Agents** that act on the pieces: a reminder, a save, a meeting's idea or a typed directive goes to an agent. It researches, checks feasibility, finds people and drafts messages, then stops at the first judgment point and asks. It never sends anything.
 - **Today:** your way of being for the day, your current work, and what is waiting on you.
 - **Connectors page:** every source and destination in one place, with what each one needs.
+- **New, ten at a time:** what connectors bring in waits in the New tab for Keep or Skip, with a suggested project, private or public, and remind me. A Google Doc's tabs are chosen one by one and the doc stays whole. Each choice teaches the sorting.
 
 ## Next
 
