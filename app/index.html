@@ -252,6 +252,8 @@
   .sh-key { margin:6px 0 0; font-size:1.05rem; line-height:1.45; color:var(--fg) }
   .sh-more { align-self:center; display:grid; place-items:center; width:44px; height:44px; border-radius:50%; border:1px solid var(--line); background:transparent; color:var(--fg); cursor:pointer }
   .sh-more svg { fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; transition:transform .25s ease } .sh-more[aria-expanded="true"] svg { transform:rotate(180deg) }
+  .sh-body:empty { display:none } .sh-doc { font-size:.98rem; line-height:1.55 } .sh-doc h2, .sh-doc h3 { font-size:1rem; margin:14px 0 4px } .sh-doc p { margin:0 0 10px }
+  .sh-seemore { justify-self:start; font:inherit; background:none; border:1px solid var(--line); color:var(--fg); border-radius:999px; padding:8px 16px; cursor:pointer; min-height:40px }
   .sh-rest { display:grid; gap:10px } .sh-rest[hidden] { display:none } .sh-rest .chips { display:flex; flex-wrap:wrap; gap:6px }
   .sh-links { display:flex; gap:8px; flex-wrap:wrap }
   @media (max-width:820px) {
@@ -913,6 +915,12 @@ function caption(s) { s = String(s || '').replace(/[#*_`>|\\]+/g, ' ').replace(/
 // want or need, else the first real sentence, else the summary.
 const FILLER = /^(quick|a quick|this is|here'?s|saving|just|ok|okay|so|voice note|note)\b/i;
 const WANT = /\b(i want|i need|i'd like|i would like|i love|remind me|because|so that|the idea|important|make sure|let's|we should|we need)\b/i;
+// Long text: the first part ends at the paragraph (else the sentence) nearest the limit, never mid-sentence.
+function splitAt(text, limit) {
+  if (text.length <= limit * 1.25) return [text, ''];
+  let i = text.lastIndexOf('\n\n', limit); if (i < limit * 0.5) i = text.lastIndexOf('. ', limit) + 1; if (i < limit * 0.5) i = limit;
+  return [text.slice(0, i).trim(), text.slice(i).trim()];
+}
 function keyLine(it) {
   if (it.key) return it.key;
   const n = String(it.notes || '').replace(/^(From Google Drive|From Apple Notes|Meeting from \w+):[^\n]*\n?/i, '').trim();
@@ -1445,11 +1453,12 @@ function boardItem(it, team, full_, thumb) {
   const pics = (it.files || []).filter(f => VISUAL.test(f)), docs = (it.files || []).filter(f => !VISUAL.test(f));
   const sh = document.createElement('div'); sh.className = 'bd-sheet';
   const key = keyLine(it), place = it.project ? (projectRows.find(p => p.id === it.project)?.name || teamRows.find(p => p.id === it.project)?.name || it.project) : '';
-  const full = (it.notes || '').trim(), sum = (it.summary || '').replace(/^(The )?owner('s)?\s+/i, '');
+  const full = (it.notes || '').replace(/^(From Google Drive|From Apple Notes|Meeting from \w+):[^\n]*\n?/i, '').trim(), sum = (it.summary || '').replace(/^(The )?owner('s)?\s+/i, '');
   const meta = [it.by, it.saved].filter(Boolean).map(esc).join(' · ');
   sh.innerHTML = `<div class="sh" role="dialog" aria-label="${esc(it.title)}"><div class="sh-top"><div><h2>${esc(it.title)}</h2>${!full && key ? `<p class="sh-key">${esc(key)}</p>` : ''}</div><button class="bd-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    ${full ? `<p class="said">${esc(full)}</p>` : ''}
     ${pics.map(f => VIDEO.test(f) ? `<video src="${full_(f)}" poster="${thumb(f)}" controls playsinline preload="metadata"></video>` : `<a href="${full_(f)}" target="_blank"><img src="${thumb(f)}" data-full="${team ? '' : full_(f)}" alt=""></a>`).join('')}
+    ${full ? `<p class="said">${esc(full)}</p>` : ''}
+    <div class="sh-body"></div>
     ${it.url || docs.length ? `<div class="sh-links">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(host(it.url))} ↗</a>` : ''}${docs.map(f => `<a href="${full_(f)}" target="_blank">${esc(f.split('/').pop())}</a>`).join('')}</div>` : ''}
     <button class="sh-more" type="button" aria-expanded="false" aria-label="More"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     <div class="sh-rest" hidden>
@@ -1460,6 +1469,18 @@ function boardItem(it, team, full_, thumb) {
       <div class="sh-links">${window.Visualize?.isOpen() ? '<button id="shviz">Add to Creator mode</button>' : ''}${team ? '' : '<button id="shmore">Details</button><button id="shagent">Hand to an agent</button><button id="shdel">Delete</button>'}</div>
     </div></div>`;
   const rest = sh.querySelector('.sh-rest'), arrow = sh.querySelector('.sh-more');
+  // The whole thing, as soon as it opens (Max, 1 Dec): the transcript of a meeting or a recorded note, the text of a
+  // doc. A long one shows its first part, cut at a paragraph, and See more opens the rest in place.
+  fetch('/api/item?id=' + encodeURIComponent(it.id)).then(r => r.ok ? r.json() : null).then(d => {
+    const body = sh.querySelector('.sh-body'); if (!d || !body) return;
+    let text = ((d.markdown || '').match(/\n## (?:Content|The passage)\n\n([\s\S]*?)(?=\n## (?:Attached|From)\n|\s*$)/)?.[1] || '').trim();
+    text = text.replace(/^(Saved by|Recorded by|Sent by)[^\n]*\.\s*\n+/i, '').replace(/^From (Google Drive|Apple Notes)[^\n]*\n+/i, '').replace(/^(# [^\n]*\n+)/, '');
+    if (!text || (full && text.replace(/\s+/g, ' ').includes(full.replace(/\s+/g, ' ')) && text.length < full.length + 40)) return; // nothing beyond the note
+    const cut = splitAt(text, 1600);
+    body.innerHTML = `<div class="sh-doc">${md(cut[0])}</div>${cut[1] ? `<div class="sh-doc" hidden>${md(cut[1])}</div><button class="sh-seemore" type="button">See more</button>` : ''}`;
+    const more = body.querySelector('.sh-seemore'); if (more) more.onclick = () => { body.querySelectorAll('.sh-doc')[1].hidden = false; more.remove(); };
+    body.querySelectorAll('[data-item]').forEach(x => x.onclick = (e) => e.preventDefault());
+  }).catch(() => {});
   arrow.onclick = () => { const open = rest.hidden; rest.hidden = !open; arrow.setAttribute('aria-expanded', String(open)); };
   if (!team) rest.insertAdjacentHTML('beforeend', moveRow(it.project));
   boardEl.append(sh);
