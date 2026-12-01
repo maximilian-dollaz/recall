@@ -24,7 +24,7 @@ import { isSoulPath, soulProxy } from "./soul.ts";
 import * as topics from "./topics.ts";
 import * as cues from "./cues.ts";
 import * as organize from "./organize.ts";
-import { join_ as joinDoor, joinPage, sessionEmail, page as doorPage, mintHandoff, helloDoor, helloManifest } from "./door.ts";
+import { join_ as joinDoor, joinPage, sessionEmail, page as doorPage, mintHandoff, helloDoor, helloManifest, startPair, pairPage, approvePair, pollPair } from "./door.ts";
 import { teamEntry, googleSignIn, signInPage, privacyPage } from "./google.ts";
 import * as boards from "./board.ts";
 import { boardRoutes, boardDoor } from "./boards-routes.ts";
@@ -959,6 +959,12 @@ const door = Bun.serve({
     const hm = u.pathname.match(/^\/hello-manifest\/([A-Za-z0-9_-]{20,64})$/);
     if (hm && req.method === "GET") return helloManifest(hm[1]);
     if (u.pathname === "/auth/google" && req.method === "POST") return googleSignIn(req);
+    // The Home Screen app signs in through Safari (door.ts, "Sign in the Home Screen app through Safari").
+    if (u.pathname === "/api/pair" && req.method === "POST") return startPair().then((p) => Response.json(p, { headers: { "cache-control": "no-store" } }), () => Response.json({ error: "Try again in a few minutes." }, { status: 429 }));
+    const pr = u.pathname.match(/^\/(api\/)?pair\/([A-Za-z0-9_-]{20,64})$/);
+    if (pr && pr[1] && req.method === "GET") return pollPair(pr[2]);
+    if (pr && !pr[1] && req.method === "GET") return pairPage(pr[2], req, (r) => signInPage(r));
+    if (pr && !pr[1] && req.method === "POST") return approvePair(pr[2], req);
     if (u.pathname === "/signin") return signInPage(req);
     { const bd = await boardDoor(req); if (bd) return bd; } // board invite links (/b/<token>)
     { const sh = await share.door(req); if (sh) return sh; }

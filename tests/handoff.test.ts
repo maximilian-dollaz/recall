@@ -34,3 +34,38 @@ test("an unknown code goes to sign-in; the manifest opens the code", async () =>
   const m = await door.helloManifest("abc").json();
   expect(m.start_url).toBe("/hello/abc"); expect(m.display).toBe("standalone");
 });
+
+// Signing in the Home Screen app through Safari: the app starts a pairing, signed-in Safari says yes, the app's next check is signed in.
+const safari = async (email: string) => `recall_sid=${sid(await open(await door.mintHandoff(email)))}`;
+const signIn = async () => new Response("google sign-in", { status: 401 });
+
+test("a pairing signs in the Home Screen app once, after Safari says yes", async () => {
+  const { id, digits } = await door.startPair();
+  expect(digits).toMatch(/^\d{4}$/);
+  expect((await (await door.pollPair(id)).json()).state).toBe("waiting");
+  const cookie = await safari("max@x.test");
+  const ask = await (await door.pairPage(id, new Request(`http://door/pair/${id}`, { headers: { cookie } }), signIn)).text();
+  expect(ask).toContain(digits); expect(ask).toContain("max@x.test");
+  expect((await (await door.pollPair(id)).json()).state).toBe("waiting"); // looking at the page approves nothing
+  expect((await door.approvePair(id, new Request(`http://door/pair/${id}`, { method: "POST", headers: { cookie } }))).status).toBe(200);
+  const done = await door.pollPair(id);
+  expect((await done.json()).state).toBe("signed-in");
+  const appSid = sid(done); expect(appSid).not.toBe("");
+  expect(done.headers.get("set-cookie")).toContain("Max-Age=31536000");
+  expect(await door.sessionEmail(new Request("http://door/", { headers: { cookie: `recall_sid=${appSid}` } }))).toBe("max@x.test");
+  const again = await door.pollPair(id); // spent
+  expect(again.status).toBe(410); expect(sid(again)).toBe("");
+});
+
+test("signed-out Safari signs in first; nobody can approve without a sign-in", async () => {
+  const { id } = await door.startPair();
+  expect((await door.pairPage(id, new Request(`http://door/pair/${id}`), signIn)).status).toBe(401);
+  expect((await door.approvePair(id, new Request(`http://door/pair/${id}`, { method: "POST" }))).status).toBe(401);
+  expect((await (await door.pollPair(id)).json()).state).toBe("waiting");
+});
+
+test("an unknown pairing has run out", async () => {
+  const fake = "y".repeat(32);
+  expect((await door.pollPair(fake)).status).toBe(410);
+  expect((await door.pairPage(fake, new Request("http://door/"), signIn)).status).toBe(410);
+});

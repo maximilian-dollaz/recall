@@ -68,13 +68,47 @@ window.onload = () => {
     const res = await fetch("/auth/google", { method: "POST", headers: { "content-type": "application/json", "x-recall": "1" }, body: JSON.stringify({ credential: r.credential }) });
     // Signed in from a link (a shortcut, a project): go back to that link, unless onboarding or a board invite comes first.
     const here = location.pathname === "/signin" ? "/" : location.pathname + location.search;
-    if (res.ok) { const next = (await res.json().catch(() => ({}))).next || "/"; location.href = next === "/" ? here : next; } else document.getElementById("err").textContent = (await res.json().catch(() => ({}))).error || "Sign-in didn't work. Try again.";
+    if (res.ok) { const next = (await res.json().catch(() => ({}))).next || "/"; location.href = next === "/" || location.pathname.startsWith("/pair/") ? here : next; // a Home Screen app waiting on this Safari comes first } else document.getElementById("err").textContent = (await res.json().catch(() => ({}))).error || "Sign-in didn't work. Try again.";
   } });
   google.accounts.id.renderButton(document.getElementById("g"), { theme: "outline", size: "large", text: "signin_with", width: 320 });
 };
 </script>` : `<p style="color:#6b766f">Google sign-in isn't set up yet.</p>`;
-  return page("Recall", `<span id="lead">${esc(lead)}</span>${google}${inAppStep(openPath)}`, status);
+  return page("Recall", `<span id="lead">${esc(lead)}</span>${homeAppStep}${google}${inAppStep(openPath)}`, status);
 }
+
+/** In the Home Screen app (signed out): sign in through Safari, where Google sign-in works and may already be done.
+ * Google's button stays below as a second way. See door.ts, "Sign in the Home Screen app through Safari". */
+const homeAppStep = `<div id="ha" hidden style="margin-top:18px">
+<button id="ha-go" type="button" style="font:inherit;font-weight:600;padding:14px 22px;border:0;border-radius:12px;background:#2d5a46;color:#fff;width:100%;cursor:pointer">Sign in with Safari</button>
+<div id="ha-wait" hidden><p style="margin:16px 0 4px">In Safari, tap <b>Yes, sign in the app</b> under this number, then come back here:</p>
+<p id="ha-digits" style="font-size:2.4rem;font-weight:700;letter-spacing:.2em;margin:4px 0 8px"></p>
+<p style="color:#6b766f;font-size:.9rem">Safari didn't open? <a id="ha-copy" href="#" style="color:inherit">Copy the link</a> and paste it into Safari.</p></div>
+<p id="ha-err" style="color:#9b2d2d;min-height:1.2em"></p>
+<p style="color:#6b766f;font-size:.9rem;margin:8px 0 0">Or sign in with Google here:</p></div>
+<script>(() => {
+  if (!(navigator.standalone || matchMedia('(display-mode: standalone)').matches)) return;
+  const $ = (id) => document.getElementById(id); $('ha').hidden = false; $('lead').textContent = 'Sign in once, and this app stays signed in.';
+  let id = '', timer = 0;
+  const check = async () => {
+    if (!id) return;
+    const r = await fetch('/api/pair/' + id, { cache: 'no-store' }).catch(() => null); if (!r) return;
+    const d = await r.json().catch(() => ({}));
+    if (d.state === 'signed-in') { clearInterval(timer); location.href = location.pathname === '/signin' ? '/' : location.pathname + location.search; }
+    else if (d.state === 'expired') { clearInterval(timer); id = ''; $('ha-wait').hidden = true; $('ha-go').hidden = false; $('ha-err').textContent = 'That took too long. Tap Sign in with Safari again.'; }
+  };
+  $('ha-go').onclick = async () => {
+    $('ha-err').textContent = '';
+    const r = await fetch('/api/pair', { method: 'POST' }).catch(() => null);
+    const d = r && r.ok ? await r.json().catch(() => null) : null;
+    if (!d || !d.id) { $('ha-err').textContent = "Couldn't start. Try again."; return; }
+    id = d.id; const url = location.origin + '/pair/' + id;
+    $('ha-digits').textContent = d.digits; $('ha-go').hidden = true; $('ha-wait').hidden = false;
+    $('ha-copy').onclick = (e) => { e.preventDefault(); navigator.clipboard.writeText(url).then(() => { e.target.textContent = 'Copied'; }); };
+    clearInterval(timer); timer = setInterval(check, 2000);
+    location.href = 'x-safari-' + url; // opens Safari itself, not a browser inside this app
+  };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); }); // back from Safari: check at once
+})();</script>`;
 
 /** Shown instead of the Google button when the page is open inside another app's browser. */
 const inAppStep = (openPath: string) => `<div id="inapp" hidden style="margin-top:8px">
