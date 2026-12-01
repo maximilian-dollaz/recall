@@ -22,7 +22,8 @@ const YEAR = 365 * 24 * 3600;
 type Invite = { name: string; email: string; created: string; uses: number; maxUses: number };
 type Session = { email: string; created: string; seen: string };
 type Handoff = { email: string; created: string; used?: string };
-type Store = { invites: Record<string, Invite>; sessions: Record<string, Session>; handoffs?: Record<string, Handoff> };
+type Pair = { digits: string; created: string; email?: string; approved?: string; used?: string };
+type Store = { invites: Record<string, Invite>; sessions: Record<string, Session>; handoffs?: Record<string, Handoff>; pairs?: Record<string, Pair> };
 
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const EMPTY: Store = { invites: {}, sessions: {} };
@@ -107,6 +108,65 @@ export async function helloDoor(code: string, req: Request): Promise<Response> {
 /** The app manifest for a Home Screen app added from the welcome page: it opens /hello/<code> the first time. */
 export const helloManifest = (code: string) => Response.json({ id: "/", scope: "/", name: "Recall", short_name: "Recall", start_url: `/hello/${code}`, display: "standalone", background_color: "#f3f1ec", theme_color: "#2d5a46",
   icons: [{ src: "/static/icon-192.png", sizes: "192x192", type: "image/png" }, { src: "/static/icon-512.png", sizes: "512x512", type: "image/png" }] }, { headers: { "content-type": "application/manifest+json", "cache-control": "no-store" } });
+
+// Sign in the Home Screen app through Safari. The Home Screen app keeps its own sign-in, apart from Safari's, and
+// Google's sign-in button often fails inside it. So the app asks for a pairing (a secret id only it knows, plus four
+// digits it shows), opens Safari at /pair/<id>, the person (signed in there, or signing in there) taps Yes, and the
+// app's next check gets its own year-long sign-in. The digits let the person see Safari is answering this app, so a
+// pairing link someone else sent can't be approved by mistake. A pairing lasts ten minutes and works once.
+const PAIR_TTL = 10 * 60_000;
+const pairLive = (p: Pair | undefined, now = Date.now()): p is Pair => !!p && !p.used && now - Date.parse(p.created) < PAIR_TTL;
+
+/** POST /api/pair (no sign-in): a new pairing for a signed-out Home Screen app. */
+export async function startPair(): Promise<{ id: string; digits: string }> {
+  const id = randomBytes(24).toString("base64url"), digits = String(randomBytes(4).readUInt32BE(0) % 10000).padStart(4, "0"), now = Date.now();
+  await change((s) => {
+    s.pairs ??= {};
+    for (const [k, p] of Object.entries(s.pairs)) if (now - Date.parse(p.created) > PAIR_TTL) delete s.pairs[k]; // old ones go
+    if (Object.keys(s.pairs).length >= 500) throw new Error("too many pairings waiting"); // a flood can't grow the file
+    s.pairs[hash(id)] = { digits, created: new Date(now).toISOString() };
+  });
+  return { id, digits };
+}
+
+/** GET /pair/<id> in Safari: "Sign in the Home Screen app as you?" A signed-out Safari signs in first, then comes back here. */
+export async function pairPage(id: string, req: Request, signIn: (req: Request) => Promise<Response>): Promise<Response> {
+  const p = (await load()).pairs?.[hash(id)];
+  if (!pairLive(p)) return page("This sign-in link has run out", "Go back to the Recall app on your Home Screen and tap Sign in with Safari again.", 410);
+  const email = await sessionEmail(req);
+  if (!email) return signIn(req); // Google sign-in here comes back to this same page
+  if (p.approved) return page("Done", "Go back to the Recall app on your Home Screen. It's signed in.");
+  return page("Sign in the Recall app?", `The Recall app on your Home Screen will be signed in as <b>${esc(email)}</b>.</p>
+<p>Check that the app shows this number:</p><p style="font-size:2.4rem;font-weight:700;letter-spacing:.2em;margin:4px 0 8px">${p.digits}</p>
+<form method="post"><button style="font:inherit;font-weight:600;padding:14px 22px;border:0;border-radius:12px;background:#2d5a46;color:#fff;width:100%;cursor:pointer">Yes, sign in the app</button></form>
+<p style="color:#6b766f;font-size:.9rem;margin-top:14px">If the number is different, or you didn't just tap Sign in with Safari in the app, close this page.`);
+}
+
+/** POST /pair/<id> from signed-in Safari: approve the pairing as that person. */
+export async function approvePair(id: string, req: Request): Promise<Response> {
+  const email = await sessionEmail(req); if (!email) return page("Sign in first", "Open the link again from the Recall app.", 401);
+  let ok = false;
+  await change((s) => { const p = s.pairs?.[hash(id)]; if (!pairLive(p) || p.approved) return; p.email = email; p.approved = new Date().toISOString(); ok = true; });
+  if (!ok) return page("This sign-in link has run out", "Go back to the Recall app on your Home Screen and tap Sign in with Safari again.", 410);
+  console.log(`[door] a Home Screen app was signed in from Safari`);
+  return page("Done", "Go back to the Recall app on your Home Screen. It's signed in.");
+}
+
+/** GET /api/pair/<id> from the Home Screen app: still waiting, run out, or signed in (sets this app's own cookie, once). */
+export async function pollPair(id: string): Promise<Response> {
+  const nostore = { "cache-control": "no-store" };
+  const p = (await load()).pairs?.[hash(id)];
+  if (!pairLive(p)) return Response.json({ state: "expired" }, { status: 410, headers: nostore });
+  if (!p.approved) return Response.json({ state: "waiting" }, { headers: nostore });
+  const sid = randomBytes(32).toString("base64url"); let email = "";
+  await change((s) => {
+    const row = s.pairs?.[hash(id)]; if (!pairLive(row) || !row.approved || !row.email) return;
+    row.used = new Date().toISOString(); email = row.email;
+    s.sessions[hash(sid)] = { email, created: new Date().toISOString(), seen: new Date().toISOString() };
+  });
+  if (!email) return Response.json({ state: "expired" }, { status: 410, headers: nostore });
+  return Response.json({ state: "signed-in" }, { headers: { ...nostore, "set-cookie": `${COOKIE}=${sid}; Path=/; Max-Age=${YEAR}; HttpOnly; Secure; SameSite=Lax` } });
+}
 
 /** GET /join/<token>: a page with one "Open Recall" button. Nothing is spent here, so link previews in
  * Messages or Mail (which fetch the link before anyone taps it) can't use up an invite. */
