@@ -22,7 +22,7 @@ export type Shelf = { id: string; name: string; type: string; description: strin
 export type Catalog = { version: number; shelves: Shelf[]; proposed: Proposal[]; corrections: Correction[]; projects?: { id: string; name: string; aliases?: string[] }[] };
 export type Proposal = { name: string; reason: string; items: string[]; created: string };
 export type Correction = { slug: string; from: string; to: string; at: string };
-export type Filing = { shelf: string; tags: string[]; summary: string; title: string; confidence: number; proposed_shelf?: string; image_description?: string; resurface_days?: number; resurface_when?: string; project?: string; sensitive?: boolean; action?: boolean };
+export type Filing = { shelf: string; tags: string[]; summary: string; title: string; confidence: number; proposed_shelf?: string; image_description?: string; resurface_days?: number; resurface_when?: string; project?: string; sensitive?: boolean; action?: boolean; key?: string };
 
 // The catalog (shelves, proposals, corrections, projects) is one file everyone's saves touch.
 // A missing or unreadable catalog stops filing with a plain error; it is never replaced by an empty one.
@@ -182,7 +182,7 @@ ${TITLE_RULE}
 - For a photo: the title names the main object and its look ("Middle Eastern patterned throw pillow"), tags are the objects, materials, colours, styles and the room or space; the summary says what it is and what the owner wants it for. Never use words like "image", "photo", "analysis", "description" in the title.
 
 Reply with JSON only:
-{"shelf": "<shelf id>", "confidence": <0..1>, "tags": ["3-8 short lowercase tags: people, places, named things, vivid phrases, topics"], "title": "<the title, by the rules above>", "summary": "<one line: what this is and why it was saved, max 30 words>", "proposed_shelf": "<only if confidence < 0.5: a one-or-two-word name for a shelf that would fit better, else omit>", "resurface_days": <only if the notes say when to bring it back as a time ("in two weeks", "next month", "before December"): the number of days from now, else omit>, "resurface_when": "<only if the notes say to bring it back when working on something ("when we do the lobby", "for the launch"): that thing in 2-5 words, else omit>", "project": "<the business, space or initiative this is for, if named; else omit>", "sensitive": <true only if it is about the owner's health, mental or emotional state, money trouble, intimate relationships, or someone else's private matters; else false>, "action": <true if the owner says something needs to be done (a task, a follow-up, someone to contact); else false>}`;
+{"shelf": "<shelf id>", "confidence": <0..1>, "tags": ["3-8 short lowercase tags: people, places, named things, vivid phrases, topics"], "title": "<the title, by the rules above>", "summary": "<one line: what this is and why it was saved, max 30 words>", "proposed_shelf": "<only if confidence < 0.5: a one-or-two-word name for a shelf that would fit better, else omit>", "resurface_days": <only if the notes say when to bring it back as a time ("in two weeks", "next month", "before December"): the number of days from now, else omit>, "resurface_when": "<only if the notes say to bring it back when working on something ("when we do the lobby", "for the launch"): that thing in 2-5 words, else omit>", "project": "<the business, space or initiative this is for, if named; else omit>", "sensitive": <true only if it is about the owner's health, mental or emotional state, money trouble, intimate relationships, or someone else's private matters; else false>, "action": <true if the owner says something needs to be done (a task, a follow-up, someone to contact); else false>, "key": "<the one sentence, copied word for word from the owner's notes, that is the core reason they saved this (what they want, need or love about it), under 25 words; if the notes say nothing useful, the most important sentence copied word for word from the content; omit if neither has one>"}`;
   const raw = await chat([{ role: "user", content: prompt }], { json: true });
   let parsed: any = {};
   try { parsed = JSON.parse(raw); } catch { parsed = {}; }
@@ -200,8 +200,18 @@ Reply with JSON only:
     resurface_when: parsed.resurface_when ? String(parsed.resurface_when).trim().slice(0, 60) : undefined,
     sensitive: parsed.sensitive === true,
     action: parsed.action === true,
+    key: keyLine(parsed.key, input.notes, body),
     project: parsed.project && typeof parsed.project === "string" && !/^(none|n\/a|null|unknown)$/i.test(parsed.project.trim()) ? parsed.project.trim().slice(0, 60) : undefined,
   };
+}
+
+// The key line (Max, 1 Dec): the subtitle under an item's title is the person's own words, never a paraphrase.
+// Kept only when it really is in the notes or the content (whitespace and punctuation aside).
+const flat = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+export function keyLine(raw: unknown, notes: string, body: string): string | undefined {
+  const k = typeof raw === "string" ? raw.trim().replace(/^["“]|["”]$/g, "").trim() : "";
+  if (k.length < 8 || k.length > 220) return undefined;
+  const f = flat(k); return f && (flat(notes).includes(f) || flat(body).includes(f)) ? k : undefined;
 }
 
 /** Record a low-confidence filing as evidence for a new shelf. Three items make a proposal visible. */

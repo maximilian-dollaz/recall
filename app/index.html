@@ -249,6 +249,10 @@
   .sh-top { display:flex; gap:13px; align-items:flex-start; justify-content:space-between } .sh-top h2 { margin:0 0 3px; font-size:1.3rem } .sh-top span { color:#c9c1b6; font-size:.85rem }
   .sh img, .sh video { display:block; width:100%; max-height:70vh; object-fit:contain; border-radius:12px; background:rgba(0,0,0,.3) }
   .sh .said { margin:0; white-space:pre-wrap; font-size:1.05rem } .sh .cap { margin:0; color:#c9c1b6 }
+  .sh-key { margin:6px 0 0; font-size:1.05rem; line-height:1.45; color:var(--fg) }
+  .sh-more { align-self:center; display:grid; place-items:center; width:44px; height:44px; border-radius:50%; border:1px solid var(--line); background:transparent; color:var(--fg); cursor:pointer }
+  .sh-more svg { fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; transition:transform .25s ease } .sh-more[aria-expanded="true"] svg { transform:rotate(180deg) }
+  .sh-rest { display:grid; gap:10px } .sh-rest[hidden] { display:none } .sh-rest .chips { display:flex; flex-wrap:wrap; gap:6px }
   .sh-links { display:flex; gap:8px; flex-wrap:wrap }
   @media (max-width:820px) {
     .bd-top { flex-wrap:wrap } .bd-actions { width:100%; justify-content:flex-start } .bd-title h2 { font-size:1.3rem }
@@ -904,6 +908,20 @@ async function doSearch() {
   } catch (e) { if (e.name !== 'AbortError') render(localMatches(q), 'Library search is slow right now; showing quick matches.'); }
 }
 function caption(s) { s = String(s || '').replace(/[#*_`>|\\]+/g, ' ').replace(/^(The )?owner('s)?\s+(saved|documented|intends to|wants to|detailed notes( on)?|notes)\s*/i, '').replace(/^\w/, c => c.toUpperCase()).replace(/\s+/g, ' ').trim(); if (s.length > 90) s = s.slice(0, 88).replace(/\s+\S*$/, '') + '…'; return s; }
+// The key line (Max, 1 Dec): under the title, the one thing the person said that is why they saved it, in their
+// own words. The librarian picks it for new saves (librarian.ts); older saves take the sentence that says what they
+// want or need, else the first real sentence, else the summary.
+const FILLER = /^(quick|a quick|this is|here'?s|saving|just|ok|okay|so|voice note|note)\b/i;
+const WANT = /\b(i want|i need|i'd like|i would like|i love|remind me|because|so that|the idea|important|make sure|let's|we should|we need)\b/i;
+function keyLine(it) {
+  if (it.key) return it.key;
+  const n = String(it.notes || '').replace(/^(From Google Drive|From Apple Notes|Meeting from \w+):[^\n]*\n?/i, '').trim();
+  const sent = n.split(/(?<=[.!?])\s+|\n+/).map(x => x.trim()).filter(x => x.length > 12);
+  let k = sent.find(x => WANT.test(x)) || sent.find(x => !FILLER.test(x)) || sent[0] || '';
+  if (!k) return caption(it.summary);
+  if (k.length > 140) k = k.slice(0, 138).replace(/\s+\S*$/, '') + '…';
+  return k;
+}
 function itemHtml(it) {
   const cap = caption(it.snippet ?? it.summary);
   if (it.pending) return `<button class="item tile pending" data-id="${esc(it.id)}">${it.thumb ? `<img class="hero" src="${myThumb(it.thumb)}" alt="" loading="lazy">` : ''}<div class="tile-text"><b>${esc(it.title)}</b><span>${esc(it.snippet)}</span></div></button>`;
@@ -1165,13 +1183,12 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
   const chip = (g, on) => `<button data-t="${esc(g.id)}" aria-pressed="${on}">${esc(g.name)} <span>${g.items.length}</span></button>`;
   const topics = groups.length > 1 ? `<div class="bd-topics"><button data-t="" aria-pressed="${!T}">Everything <span>${d.items.length}</span></button>${groups.map(g => chip(g, g === parent)).join('')}</div>` +
     (parent && (parent.children || []).length ? `<div class="bd-topics sub">${parent.children.map(c => chip(c, c === T)).join('')}</div>` : '') : '';
-  const meta = (it) => [it.by, it.saved].filter(Boolean).map(esc).join(' · ');
   const card = (it) => {
-    const words = esc(it.notes || caption(it.summary) || '');
+    const words = esc(keyLine(it) || '');
     if (it.kind === 'image' || it.kind === 'video') return it.thumb ? `<button class="bd-pic${it.pending ? ' filing' : ''}" data-i="${esc(it.id)}"><img src="${thumb(it.thumb)}" alt="" loading="lazy">${it.kind === 'video' ? '<em>▶</em>' : ''}<span>${esc(it.title)}</span></button>` : '';
     const lead = it.kind === 'link' && it.thumb ? `<img class="lt" src="${thumb(it.thumb)}" alt="" loading="lazy">` : '';
     const top = it.kind === 'link' && it.url ? `<small class="host">${esc(host(it.url))}</small>` : '';
-    return `<button class="bd-card" data-i="${esc(it.id)}">${lead}${top}<b><span class="ic">${KIND_ICON[it.kind] || '·'}</span>${esc(it.title)}</b>${words ? `<p>${words}</p>` : ''}<small>${meta(it)}</small></button>`;
+    return `<button class="bd-card" data-i="${esc(it.id)}">${lead}${top}<b><span class="ic">${KIND_ICON[it.kind] || '·'}</span>${esc(it.title)}</b>${words ? `<p>${words}</p>` : ''}</button>`;
   };
   const buckets = BUCKETS.map(k => ({ ...k, items: pool.filter(it => k.kinds.includes(it.kind) || (k.id === 'notes' && !BUCKETS.some(x => x.kinds.includes(it.kind)))) })).filter(k => k.items.length);
   const cols = buckets.map(k => k.id === 'pictures' ? 'minmax(0,1.618fr)' : 'minmax(0,1fr)').join(' ');
@@ -1423,17 +1440,28 @@ function wireMove(root, ids, done) {
   const box = root.querySelector('.mvname'); if (box) box.onkeydown = (e) => { if (e.key === 'Enter' && box.value.trim()) { e.preventDefault(); go(box.value.trim(), box.value.trim()); } };
 }
 // One item, large, over the board. The full page (move, delete, details) is one click further.
-function boardItem(it, team, full, thumb) {
+function boardItem(it, team, full_, thumb) {
   if (!it || !boardEl) return;
   const pics = (it.files || []).filter(f => VISUAL.test(f)), docs = (it.files || []).filter(f => !VISUAL.test(f));
   const sh = document.createElement('div'); sh.className = 'bd-sheet';
-  sh.innerHTML = `<div class="sh" role="dialog" aria-label="${esc(it.title)}"><div class="sh-top"><div><h2>${esc(it.title)}</h2><span>${[it.by, it.saved].filter(Boolean).map(esc).join(' · ')}</span></div><button class="bd-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    ${pics.map(f => VIDEO.test(f) ? `<video src="${full(f)}" poster="${thumb(f)}" controls playsinline preload="metadata"></video>` : `<a href="${full(f)}" target="_blank"><img src="${thumb(f)}" data-full="${team ? '' : full(f)}" alt=""></a>`).join('')}
-    ${it.notes ? `<p class="said">${esc(it.notes)}</p>` : ''}
-    ${it.project ? `<p class="cap">In ${esc(projectRows.find(p => p.id === it.project)?.name || teamRows.find(p => p.id === it.project)?.name || it.project)}</p>` : ''}
-    ${it.summary ? `<p class="cap">${esc(it.summary.replace(/^(The )?owner('s)?\s+/i, ''))}</p>` : ''}
-    <div class="sh-links">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(host(it.url))} ↗</a>` : ''}${docs.map(f => `<a href="${full(f)}" target="_blank">${esc(f.split('/').pop())}</a>`).join('')}${window.Visualize?.isOpen() ? '<button id="shviz">Add to Creator mode</button>' : ''}${team ? '' : '<button id="shmore">Details</button><button id="shagent">Hand to an agent</button><button id="shdel">Delete</button>'}</div></div>`;
-  if (!team) sh.querySelector('.sh').insertAdjacentHTML('beforeend', moveRow(it.project));
+  const key = keyLine(it), place = it.project ? (projectRows.find(p => p.id === it.project)?.name || teamRows.find(p => p.id === it.project)?.name || it.project) : '';
+  const full = (it.notes || '').trim(), sum = (it.summary || '').replace(/^(The )?owner('s)?\s+/i, '');
+  const meta = [it.by, it.saved].filter(Boolean).map(esc).join(' · ');
+  sh.innerHTML = `<div class="sh" role="dialog" aria-label="${esc(it.title)}"><div class="sh-top"><div><h2>${esc(it.title)}</h2>${key ? `<p class="sh-key">${esc(key)}</p>` : ''}</div><button class="bd-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    ${pics.map(f => VIDEO.test(f) ? `<video src="${full_(f)}" poster="${thumb(f)}" controls playsinline preload="metadata"></video>` : `<a href="${full_(f)}" target="_blank"><img src="${thumb(f)}" data-full="${team ? '' : full_(f)}" alt=""></a>`).join('')}
+    ${it.url || docs.length ? `<div class="sh-links">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(host(it.url))} ↗</a>` : ''}${docs.map(f => `<a href="${full_(f)}" target="_blank">${esc(f.split('/').pop())}</a>`).join('')}</div>` : ''}
+    <button class="sh-more" type="button" aria-expanded="false" aria-label="More"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <div class="sh-rest" hidden>
+      ${full && full !== key ? `<p class="said">${esc(full)}</p>` : ''}
+      ${sum ? `<p class="cap">${esc(sum)}</p>` : ''}
+      ${place ? `<p class="cap">In ${esc(place)}</p>` : ''}
+      ${meta ? `<p class="cap">${meta}</p>` : ''}
+      ${(it.tags || []).length ? `<div class="chips">${it.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
+      <div class="sh-links">${window.Visualize?.isOpen() ? '<button id="shviz">Add to Creator mode</button>' : ''}${team ? '' : '<button id="shmore">Details</button><button id="shagent">Hand to an agent</button><button id="shdel">Delete</button>'}</div>
+    </div></div>`;
+  const rest = sh.querySelector('.sh-rest'), arrow = sh.querySelector('.sh-more');
+  arrow.onclick = () => { const open = rest.hidden; rest.hidden = !open; arrow.setAttribute('aria-expanded', String(open)); };
+  if (!team) rest.insertAdjacentHTML('beforeend', moveRow(it.project));
   boardEl.append(sh);
   const ha = sh.querySelector('#shagent'); if (ha) ha.onclick = async () => { if (ha.dataset.run) return openAgents(ha.dataset.run); ha.disabled = true; ha.textContent = 'Handing over…';
     const run = await handToAgent({ kind: 'item', id: it.id }); ha.disabled = false; if (run) { ha.dataset.run = run.id; ha.textContent = 'With an agent. Open'; } else ha.textContent = 'Hand to an agent'; };

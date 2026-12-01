@@ -10,7 +10,7 @@ import { updateCatalog, type Catalog } from "./librarian.ts";
 import * as store from "./store.ts";
 
 export type Project = { id: string; name: string; aliases?: string[]; team?: boolean };
-export type ProjectItem = { id: string; title: string; kind: string; thumb?: string; summary: string; saved: string; project?: string; url?: string; files: string[]; notes?: string; by?: string; tags: string[]; batch?: string; placed?: string; saved_at?: string };
+export type ProjectItem = { id: string; title: string; kind: string; thumb?: string; summary: string; saved: string; project?: string; url?: string; files: string[]; notes?: string; key?: string; by?: string; tags: string[]; batch?: string; placed?: string; saved_at?: string };
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "project";
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\b(the|a|an|our|my)\b/g, " ").replace(/\s+/g, " ").trim();
@@ -105,11 +105,17 @@ function parsePage(path: string, slug: string): ProjectItem | null {
   return {
     id: slug, title: String(fm.title ?? slug), kind: kindOf(fm, files, fm.url), thumb: files.find((f) => IMG.test(f)),
     summary: body.match(/^> (.+)$/m)?.[1] ?? "", saved: dateStr(fm.saved) || dateStr(fm.created) || slug.match(/\d{4}-\d{2}-\d{2}/)?.[0] || "",
-    project: fm.project ? String(fm.project) : undefined, url: fm.url ? String(fm.url) : undefined, files, notes, by: fm.saved_by ? String(fm.saved_by) : undefined,
+    project: fm.project ? String(fm.project) : undefined, url: fm.url ? String(fm.url) : undefined, files, notes, key: fm.key ? String(fm.key) : passageOf(body), by: fm.saved_by ? String(fm.saved_by) : undefined,
     tags: Array.isArray(fm.tags) ? fm.tags.map((t: unknown) => String(t).toLowerCase()) : [],
     batch: fm.batch ? String(fm.batch) : undefined, placed: fm.placed ? (fm.placed instanceof Date ? fm.placed.toISOString() : String(fm.placed)) : undefined,
     saved_at: fm.saved_at ? (fm.saved_at instanceof Date ? fm.saved_at.toISOString() : String(fm.saved_at)) : undefined,
   };
+}
+
+// A piece (pieces.ts) is a passage in the person's own words: that passage is its key line.
+function passageOf(body: string): string | undefined {
+  const p = body.match(/## The passage\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.replace(/^[A-Z][\w .'-]{0,30}:\s+/, "").replace(/\s+/g, " ").trim();
+  return p ? (p.length > 160 ? p.slice(0, 158).replace(/\s+\S*$/, "") + "…" : p) : undefined;
 }
 
 const scanCache = new Map<string, { at: number; items: ProjectItem[] }>();
