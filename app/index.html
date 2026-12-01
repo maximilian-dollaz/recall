@@ -1447,12 +1447,12 @@ function boardItem(it, team, full_, thumb) {
   const key = keyLine(it), place = it.project ? (projectRows.find(p => p.id === it.project)?.name || teamRows.find(p => p.id === it.project)?.name || it.project) : '';
   const full = (it.notes || '').trim(), sum = (it.summary || '').replace(/^(The )?owner('s)?\s+/i, '');
   const meta = [it.by, it.saved].filter(Boolean).map(esc).join(' · ');
-  sh.innerHTML = `<div class="sh" role="dialog" aria-label="${esc(it.title)}"><div class="sh-top"><div><h2>${esc(it.title)}</h2>${key ? `<p class="sh-key">${esc(key)}</p>` : ''}</div><button class="bd-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  sh.innerHTML = `<div class="sh" role="dialog" aria-label="${esc(it.title)}"><div class="sh-top"><div><h2>${esc(it.title)}</h2>${!full && key ? `<p class="sh-key">${esc(key)}</p>` : ''}</div><button class="bd-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    ${full ? `<p class="said">${esc(full)}</p>` : ''}
     ${pics.map(f => VIDEO.test(f) ? `<video src="${full_(f)}" poster="${thumb(f)}" controls playsinline preload="metadata"></video>` : `<a href="${full_(f)}" target="_blank"><img src="${thumb(f)}" data-full="${team ? '' : full_(f)}" alt=""></a>`).join('')}
     ${it.url || docs.length ? `<div class="sh-links">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(host(it.url))} ↗</a>` : ''}${docs.map(f => `<a href="${full_(f)}" target="_blank">${esc(f.split('/').pop())}</a>`).join('')}</div>` : ''}
     <button class="sh-more" type="button" aria-expanded="false" aria-label="More"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     <div class="sh-rest" hidden>
-      ${full && full !== key ? `<p class="said">${esc(full)}</p>` : ''}
       ${sum ? `<p class="cap">${esc(sum)}</p>` : ''}
       ${place ? `<p class="cap">In ${esc(place)}</p>` : ''}
       ${meta ? `<p class="cap">${meta}</p>` : ''}
