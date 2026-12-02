@@ -69,3 +69,13 @@ test("an unknown pairing has run out", async () => {
   expect((await door.pollPair(fake)).status).toBe(410);
   expect((await door.pairPage(fake, new Request("http://door/"), signIn)).status).toBe(410);
 });
+
+// The sign-in page's scripts must parse: a stray `//` comment once swallowed the rest of a line and left the page with no Google button.
+test("every inline script on the sign-in page is valid JavaScript", async () => {
+  Bun.env.RECALL_DATA = dir; await Bun.write(join(dir, "library/google.json"), JSON.stringify({ clientId: "test.apps.googleusercontent.com" }));
+  const g = await import("../app/google.ts");
+  const html = await (await g.signInPage(new Request("http://door/signin"))).text();
+  const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  expect(scripts.length).toBeGreaterThanOrEqual(3); // Home Screen step, Google button, open-in-Safari step
+  for (const s of scripts) expect(() => new Function(s)).not.toThrow();
+});
