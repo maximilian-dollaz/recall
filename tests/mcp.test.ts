@@ -1,0 +1,83 @@
+// The connector for outside agents (mcp.ts): keys, the tools over a fake inner API, the MCP handshake, and the
+// Grok routine call. Runs on a throwaway data folder.
+import { test, expect, afterAll } from "bun:test";
+import { mkdtempSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+const dir = mkdtempSync(join(tmpdir(), "recall-mcp-"));
+Bun.env.RECALL_DATA = dir; Bun.env.RECALL_ROUTINES = join(dir, "routines"); mkdirSync(join(dir, "library"), { recursive: true });
+const mcp = await import("../app/mcp.ts");
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+test("an agent key opens one person's library; a wrong or malformed key opens nothing", async () => {
+  const key = await mcp.mintAgentKey("max@x.test", "Grok Bot");
+  expect(key.startsWith("rk_")).toBe(true);
+  expect(await mcp.emailForAgentKey(key)).toBe("max@x.test");
+  expect(await mcp.emailForAgentKey(key + "x")).toBe(null);
+  expect(await mcp.emailForAgentKey("not a key")).toBe(null);
+  expect(mcp.bearer(new Request("http://x/", { headers: { authorization: `Bearer ${key}` } }))).toBe(key);
+  const stored = await Bun.file(join(dir, "library/agent-keys.json")).text();
+  expect(stored.includes(key)).toBe(false); // stored hashed
+});
+
+// A fake inner API: records calls, answers like the real routes.
+const calls: { path: string; method: string; json?: any; form?: FormData }[] = [];
+const transcript = "x".repeat(70_000);
+const inner: import("../app/mcp.ts").Inner = async (path, init = {}) => {
+  calls.push({ path, method: init.method ?? "GET", json: init.json, form: init.form });
+  if (path.startsWith("/api/search")) return { status: 200, body: { results: [{ id: "meetings/workshop", title: "Workshop", snippet: "three hours", local: false }, { id: "vault:1", title: "private", local: true }] } };
+  if (path.startsWith("/api/item")) return { status: 200, body: { title: "Workshop", tags: ["meeting"], markdown: transcript } };
+  if (path.startsWith("/api/meetings/recent")) return { status: 200, body: { meetings: [{ id: "meetings/workshop", title: "Workshop", date: "2026-12-02", with: "Max, Amanda, Adam" }] } };
+  if (path === "/api/save") return { status: 200, body: { ok: true, id: "2026-12-02-abc" } };
+  if (path === "/api/agents" && init.method === "POST") return { status: 200, body: { id: "run1", status: "queued" } };
+  if (path === "/api/agents") return { status: 200, body: { runs: [{ id: "run1", title: "Suppliers", status: "needs-you", ask: { question: "Which first?", options: ["A", "B"] } }, { id: "run2", title: "Other", status: "done" }] } };
+  if (path === "/api/agents/answer") return { status: 200, body: { id: "run1", status: "queued" } };
+  return { status: 404, body: null };
+};
+const out = (r: any) => JSON.parse(r.content[0].text);
+
+test("search hides private (vault) items; read_item comes in parts", async () => {
+  expect(out(await mcp.callTool("search_recall", { query: "workshop" }, inner))).toEqual([{ id: "meetings/workshop", title: "Workshop", line: "three hours" }]);
+  const first = out(await mcp.callTool("read_item", { id: "meetings/workshop" }, inner));
+  expect(first.text.length).toBe(30_000); expect(first.next_offset).toBe(30_000); expect(first.length).toBe(70_000);
+  const last = out(await mcp.callTool("read_item", { id: "meetings/workshop", offset: 60_000 }, inner));
+  expect(last.text.length).toBe(10_000); expect(last.next_offset).toBeUndefined();
+  expect((await mcp.callTool("read_item", { id: "vault:1" }, inner) as any).isError).toBe(true);
+});
+
+test("save, start and answer go through the inner API as the person; waiting_on_me shows only open runs", async () => {
+  const saved = out(await mcp.callTool("save_to_recall", { note: "Decision: Amanda reviews the landing page", url: "https://example.com" }, inner));
+  expect(saved).toMatchObject({ saved: true, id: "pending:2026-12-02-abc" });
+  const save = calls.find((c) => c.path === "/api/save")!;
+  expect(save.form!.get("notes")).toBe("Decision: Amanda reviews the landing page"); expect(save.form!.get("url")).toBe("https://example.com");
+  expect(out(await mcp.callTool("start_agent", { directive: "Research venues" }, inner))).toEqual({ started: true, run_id: "run1", status: "queued" });
+  const w = out(await mcp.callTool("waiting_on_me", {}, inner));
+  expect(w.waiting.map((x: any) => x.run_id)).toEqual(["run1"]); expect(w.working).toEqual([]);
+  expect(out(await mcp.callTool("answer_agent", { run_id: "run1", answer: "A" }, inner))).toEqual({ answered: true, run_id: "run1", status: "queued" });
+  expect(calls.find((c) => c.path === "/api/agents/answer")!.json).toEqual({ id: "run1", answer: "A" });
+  expect(out(await mcp.callTool("recent_meetings", {}, inner))[0].with).toBe("Max, Amanda, Adam");
+});
+
+test("the MCP handshake: initialize, list tools, call one", async () => {
+  const post = (body: unknown) => mcp.handle(new Request("http://door/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify(body) }), inner);
+  const init = await (await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } })).json();
+  expect(init.result.serverInfo.name).toBe("recall");
+  const list = await (await post({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })).json();
+  expect(list.result.tools.map((t: any) => t.name)).toEqual(["search_recall", "read_item", "recent_meetings", "save_to_recall", "waiting_on_me", "start_agent", "answer_agent"]);
+  const call = await (await post({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "recent_meetings", arguments: { limit: 5 } } })).json();
+  expect(JSON.parse(call.result.content[0].text)[0].id).toBe("meetings/workshop");
+});
+
+test("a Grok routine: https only, called with its key, failures kept for the status", async () => {
+  expect(mcp.setRoutine("max", "http://plain.example/hook", "k")).not.toBe(null);
+  expect(mcp.setRoutine("max", "https://grok.example/hooks/abc", "secret-key")).toBe(null);
+  expect(statSync(join(dir, "routines/max.json")).mode & 0o777).toBe(0o600);
+  let sent: { url: string; auth: string | null; body: any } | null = null;
+  const ok = await mcp.startRoutine("max", { event: "new_meeting", id: "meetings/workshop" }, (async (url: string, init: any) => { sent = { url, auth: new Headers(init.headers).get("authorization"), body: JSON.parse(init.body) }; return new Response("ok"); }) as any);
+  expect(ok).toBe(true); expect(sent!.auth).toBe("Bearer secret-key"); expect(sent!.body.id).toBe("meetings/workshop");
+  expect(mcp.routineStatus("max")).toMatchObject({ connected: true, host: "grok.example" });
+  expect(await mcp.startRoutine("max", { event: "x" }, (async () => new Response("rate limit", { status: 429 })) as any)).toBe(false);
+  expect(mcp.routineStatus("max").last_error).toContain("429");
+  expect(await mcp.startRoutine("nobody", { event: "x" })).toBe(false);
+  mcp.clearRoutine("max"); expect(mcp.routineStatus("max").connected).toBe(false);
+});
