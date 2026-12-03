@@ -1182,7 +1182,10 @@ const routed = Bun.serve({
       sparkWords: (p, id) => { const s = remind.ledger(p.dir).sparks.find((x) => x.id === id); return s ? { directive: ["do", "learn", "idea"].includes(s.kind) ? remind.directiveFor(s) : [s.words, s.when_then].filter(Boolean).join("\n"), title: s.title } : null; },
       itemWords: async (p, id) => { const it = await item(p, id).catch(() => null); return it ? { directive: [it.title, it.summary, it.markdown].filter(Boolean).join("\n").slice(0, 3000), title: it.title } : null; } }),
     // The connector for outside agents (mcp.ts): a key for this person's own agent, and the Grok routine Recall starts.
-    "/api/agent-key": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); return json({ key: await mcp.mintAgentKey(p.email, b.label ? String(b.label) : undefined), url: `${PUBLIC_URL}/mcp` }, 200); }) },
+    "/api/agent-key": {
+      GET: withPerson(async (_req, p) => json({ ...mcp.agentKeyStatus(p.email, "Grok Bot"), url: `${PUBLIC_URL}/mcp` }, 200)),
+      POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); return json({ key: await mcp.mintAgentKey(p.email, b.label ? String(b.label) : "Grok Bot"), url: `${PUBLIC_URL}/mcp` }, 200); }),
+    },
     "/api/grok-routine": {
       GET: withPerson(async (_req, p) => json(mcp.routineStatus(p.id), 200)),
       POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); const err = mcp.setRoutine(p.id, String(b.url ?? ""), String(b.key ?? "")); return err ? json({ error: err }, 400) : json(mcp.routineStatus(p.id), 200); }),

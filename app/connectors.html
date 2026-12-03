@@ -43,6 +43,14 @@
   .act[disabled] { opacity:.6; cursor:default }
   .note { background:var(--lit-fill); border:1px solid var(--lit-rim); border-radius:14px; padding:12px 14px; margin:0 0 6px; color:var(--fg) }
   .empty { color:var(--muted) }
+  .steps { margin:12px 0 0; padding-left:1.3em; color:var(--fg-2); font-size:.95rem } .steps li { margin:6px 0 }
+  .field { margin:12px 0 0 } .field .lab { color:var(--muted); font-size:.82rem; margin:0 0 4px }
+  .copyrow { display:flex; gap:8px; align-items:stretch }
+  .copyrow code { flex:1; min-width:0; overflow-wrap:anywhere; font:500 .86rem/1.4 ui-monospace, Menlo, monospace; background:var(--chip-bg); border:1px solid var(--rim); border-radius:10px; padding:10px 12px; color:var(--fg) }
+  .copy { flex:none; min-width:72px; min-height:44px; border-radius:10px; border:1px solid var(--rim); background:var(--glass); color:var(--fg); font:inherit; font-weight:600; cursor:pointer }
+  .warn { margin:10px 0 0; color:var(--muted); font-size:.85rem }
+  .inp { width:100%; min-height:44px; padding:10px 12px; border-radius:10px; border:1px solid var(--rim); background:var(--glass); color:var(--fg); font:inherit }
+  details.more { margin-top:14px } details.more summary { cursor:pointer; color:var(--fg-2); min-height:44px; display:flex; align-items:center }
   [hidden] { display:none !important }
 </style>
 </head>
@@ -56,6 +64,38 @@
   <div class="list" id="in"><p class="empty">Loading.</p></div>
   <h2>Goes out</h2>
   <div class="list" id="out"></div>
+  <h2>Your agents</h2>
+  <div class="list">
+    <div class="card" id="grok">
+      <div class="head"><div class="name">Grok Bot</div><span class="chip" id="grok-chip">Ready to connect</span></div>
+      <p class="what">Your Grok Bot can search your Recall, read your meetings, save notes and answer Recall's agents. It sees your library only, never anyone else's.</p>
+      <button class="act go" id="grok-make">Make my Grok key</button>
+      <div id="grok-made" hidden>
+        <ol class="steps">
+          <li>On this computer, open <b>Grok Bot</b> and open your bot.</li>
+          <li>Open <b>Connect apps</b>. At the bottom, add a <b>custom connector</b>.</li>
+          <li>Paste each line below into its box. Use the Copy buttons.</li>
+          <li>Save. Then ask your bot: <i>"Use Recall to list my recent meetings."</i></li>
+        </ol>
+        <div class="field"><p class="lab">Name</p><div class="copyrow"><code>Recall</code><button class="copy" data-copy="Recall">Copy</button></div></div>
+        <div class="field"><p class="lab">Server URL</p><div class="copyrow"><code id="grok-url"></code><button class="copy" data-from="grok-url">Copy</button></div></div>
+        <div class="field"><p class="lab">Header name</p><div class="copyrow"><code>Authorization</code><button class="copy" data-copy="Authorization">Copy</button></div></div>
+        <div class="field"><p class="lab">Header value</p><div class="copyrow"><code id="grok-key"></code><button class="copy" data-from="grok-key">Copy</button></div></div>
+        <p class="warn">This key is shown once. Anyone with it can read your Recall, so paste it only into your own Grok Bot. Lost it? Make a new one here; the old one stops working.</p>
+      </div>
+      <details class="more" id="grok-routine">
+        <summary>Start your bot when a meeting lands (optional)</summary>
+        <ol class="steps">
+          <li>In Grok Bot, ask your bot: <i>"Make a routine with a webhook trigger that reads the new meeting from Recall and works on its action items."</i></li>
+          <li>Open the routine. Under <b>Webhook</b>, copy its URL and its key, and paste them here.</li>
+        </ol>
+        <div class="field"><p class="lab">Routine URL</p><input class="inp" id="rt-url" placeholder="https://…" autocomplete="off"></div>
+        <div class="field"><p class="lab">Routine key</p><input class="inp" id="rt-key" type="password" autocomplete="off"></div>
+        <button class="act" id="rt-save">Save and send a test</button>
+        <p class="last" id="rt-status"></p>
+      </details>
+    </div>
+  </div>
 </div>
 <script>
 const $ = (s) => document.querySelector(s);
@@ -101,6 +141,40 @@ const said = q.get('connected') ? (NAMES[q.get('connected')] || 'It') + ' is con
   : q.get('problem') ? q.get('problem') : '';
 if (said) { $('#note').textContent = said; $('#note').hidden = false; history.replaceState(null, '', location.pathname); }
 load();
+
+// Grok Bot: one tap makes this person's key; the page shows it once, with copy buttons and the steps.
+async function grokStatus() {
+  const r = await fetch('/api/agent-key').catch(() => null); const d = r && r.ok ? await r.json() : {};
+  $('#grok-url').textContent = d.url || (location.origin + '/mcp');
+  if (d.has_key) { $('#grok-chip').textContent = d.used ? 'On' : 'Key made'; $('#grok-chip').className = 'chip' + (d.used ? ' on' : ''); $('#grok-make').textContent = 'Make a new Grok key'; }
+  const rt = await fetch('/api/grok-routine').then((x) => x.json()).catch(() => ({}));
+  $('#rt-status').textContent = rt.connected ? ('Routine saved' + (rt.last ? '; last started ' + when(rt.last) : '') + (rt.last_error ? '. Last try failed: ' + rt.last_error : '')) : '';
+}
+$('#grok-make').addEventListener('click', async () => {
+  const b = $('#grok-make'); b.disabled = true;
+  const r = await fetch('/api/agent-key', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Grok Bot' }) }).catch(() => null);
+  const d = r && r.ok ? await r.json() : null; b.disabled = false;
+  if (!d || !d.key) { b.textContent = 'That did not work. Try again.'; return; }
+  $('#grok-url').textContent = d.url; $('#grok-key').textContent = 'Bearer ' + d.key;
+  $('#grok-made').hidden = false; b.hidden = true; $('#grok-chip').textContent = 'Key made';
+});
+$('#rt-save').addEventListener('click', async () => {
+  const b = $('#rt-save'); b.disabled = true;
+  const r = await fetch('/api/grok-routine', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: $('#rt-url').value, key: $('#rt-key').value }) }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) { $('#rt-status').textContent = d.error || 'That did not work.'; b.disabled = false; return; }
+  $('#rt-key').value = '';
+  const t = await fetch('/api/grok-routine/test', { method: 'POST' }).catch(() => null);
+  $('#rt-status').textContent = t && t.ok ? 'Saved. Your bot got a test; new meetings will start it.' : 'Saved, but the test did not reach your bot. Check the URL and key.';
+  b.disabled = false;
+});
+document.addEventListener('click', async (e) => {
+  const c = e.target.closest('button.copy'); if (!c) return;
+  const text = c.dataset.copy ?? document.getElementById(c.dataset.from)?.textContent ?? '';
+  try { await navigator.clipboard.writeText(text); c.textContent = 'Copied'; } catch { c.textContent = 'Select it'; }
+  setTimeout(() => { c.textContent = 'Copy'; }, 2000);
+});
+grokStatus();
 </script>
 </body>
 </html>

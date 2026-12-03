@@ -81,3 +81,13 @@ test("a Grok routine: https only, called with its key, failures kept for the sta
   expect(await mcp.startRoutine("nobody", { event: "x" })).toBe(false);
   mcp.clearRoutine("max"); expect(mcp.routineStatus("max").connected).toBe(false);
 });
+
+test("making a new Grok key replaces the old one; the status never shows the key", async () => {
+  const first = await mcp.mintAgentKey("amanda@x.test", "Grok Bot");
+  expect(mcp.agentKeyStatus("amanda@x.test", "Grok Bot").has_key).toBe(true);
+  const second = await mcp.mintAgentKey("amanda@x.test", "Grok Bot");
+  expect(await mcp.emailForAgentKey(first)).toBe(null);
+  expect(await mcp.emailForAgentKey(second)).toBe("amanda@x.test");
+  expect(JSON.stringify(mcp.agentKeyStatus("amanda@x.test", "Grok Bot")).includes(second)).toBe(false);
+  expect(mcp.agentKeyStatus("nick@x.test", "Grok Bot").has_key).toBe(false);
+});
