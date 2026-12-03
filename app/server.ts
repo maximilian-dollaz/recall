@@ -381,7 +381,9 @@ async function process(job: Job, person: Person) {
   // A meeting: tagged so the connector can list it, and the person's Grok routine (if they set one) starts on it (mcp.ts).
   if (meeting && !job.keepLocal && !care) {
     gb.addTag(gb.scopeFor(person.source), itemId, "meeting").catch(() => {});
-    mcp.startRoutine(person.id, { event: "new_meeting", id: itemId, title: finalTitle, summary: filing.summary, project: project?.name, saved_by: job.who, read_with: "read_item" }).catch(() => {});
+    // Only a recent meeting starts it: a first sync brings the whole history, and old meetings shouldn't each wake the bot.
+    const held = /\((\d{4}-\d{2}-\d{2})\)\.?\s*$/.exec(job.notes ?? "")?.[1];
+    if (!held || Date.now() - Date.parse(held) < 3 * 864e5) mcp.startRoutine(person.id, { event: "new_meeting", id: itemId, title: finalTitle, summary: filing.summary, project: project?.name, saved_by: job.who, read_with: "read_item" }).catch(() => {});
   }
   indexCache.delete(person.id); projects.invalidate(person.dir); boards.invalidate();
   if (project) projects.projectView(person.dir, catalog, project.id).catch(() => {}); // topics update the moment it's filed
@@ -431,7 +433,12 @@ async function runLane(list: { job: Job; path: string; f: string; dir: string; p
   return true;
 }
 // Meeting recorders (Granola, Otter): each connected person's new meetings, every half hour (meetings.ts).
-const meetingSaver = (p: Person) => (_who: unknown, input: { notes: string; files: string[]; source: string }) => intakeSaver(p, input);
+// A meeting files itself (Max, 3 Dec 2026): the person connected their recorder to have it in Recall, and their Grok
+// routine should start on it within minutes, so it doesn't wait in New for a Keep. It goes to the library, not the
+// vault, so their own agents can read it. RECALL_MEETINGS_ASK=1 puts meetings back in New, for a yes, like Drive.
+const MEETINGS_ASK = /^(1|true|yes|on)$/i.test(Bun.env.RECALL_MEETINGS_ASK ?? "");
+const meetingSaver = (p: Person) => (_who: unknown, input: { notes: string; files: string[]; source: string }) =>
+  MEETINGS_ASK ? intakeSaver(p, input) : queueSave(p, { notes: input.notes, files: input.files, source: input.source, keepLocal: false, remind: false });
 async function syncMeetings() {
   const people = await listPeople();
   for (const email of Object.keys(people.people)) {
