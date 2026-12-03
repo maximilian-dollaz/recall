@@ -10,6 +10,7 @@
 import { join } from "node:path";
 import { mkdirSync, readdirSync, readFileSync, unlinkSync, existsSync } from "node:fs";
 import * as gb from "./gbrain.ts";
+import { withPerson } from "./usage.ts";
 import { chat, loadCatalog, withEngine, TITLE_RULE, titleFor, onComputer, type Engine } from "./librarian.ts";
 import * as projects from "./projects.ts";
 import type { Person } from "./identity.ts";
@@ -203,7 +204,7 @@ export function start(hooks: { busy: () => boolean; people: () => Promise<Person
         const path = join(d, next);
         // The same model as the item itself (a computer save's pieces stay on that computer's model).
         let engine: Engine | undefined; try { engine = (JSON.parse(readFileSync(path, "utf8")) as Job).engine; } catch {}
-        try { await (engine ? withEngine(engine, () => step(person, path, hooks.onDone)) : step(person, path, hooks.onDone)); }
+        try { await withPerson(person.id, () => engine ? withEngine(engine, () => step(person, path, hooks.onDone)) : step(person, path, hooks.onDone)); }
         catch (e) {
           // A service that is down or busy is not the window's fault: try again later. Anything else three times, then skip that window.
           if (/ECONNREFUSED|fetch failed|Unable to connect|pglite_busy|timed? ?out|aborted/i.test(String(e))) { console.error(`[pieces waiting] ${person.id}/${next}: ${String(e).slice(0, 160)}`); continue; } // the next person's pieces go on (one person's computer may be asleep)

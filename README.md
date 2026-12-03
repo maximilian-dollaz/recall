@@ -62,6 +62,8 @@ On your own Mac, Recall needs no sign-in: it's yours. To let other people or you
 | `RECALL_OWNER_NAME` | Your first name, as people see it ("Ask Sam for a new link"). |
 | `RECALL_OPERATOR` | Who runs this Recall, for the privacy page. |
 | `RECALL_CONTACT_EMAIL` | Where people write to have their library deleted. |
+| `ANTHROPIC_API_KEY` | A Claude key. With it, Claude sorts every save on this Recall, from any phone, with no Mac or local model needed. What it costs each person this month: `/api/usage` (owner only). |
+| `RECALL_USE_COMPUTERS` | `1` sends computer saves and meetings to that person's own Mac model again (`library/local-models.json`) instead of Claude. Off by default. |
 | `CL_HTTPS_HOST` | Your Mac's Tailscale name, for phones on your private network (optional). |
 
 Google sign-in needs a Google Cloud OAuth client ID in `library/google.json` (`{"clientId": "…"}`). Keys for optional services (Deepgram, Higgsfield, OpenAI, Resend) are pasted on the Keys page inside Recall, never into files.

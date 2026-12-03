@@ -9,6 +9,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { DATA as ROOT } from "./paths.ts";
 import * as store from "./store.ts";
 import "./config.ts"; // loads .env, where ANTHROPIC_API_KEY lives
+import * as usage from "./usage.ts";
 const OLLAMA = (process.env.OLLAMA_BASE_URL ?? "http://localhost:11434/v1").replace(/\/v1\/?$/, "");
 const MODEL = process.env.LIBRARIAN_MODEL ?? "gemma3:4b"; // sees pictures
 // Text (titles, summaries, sorting, pieces) on a computer goes to a larger model: in a side-by-side on 15 real meeting
@@ -71,24 +72,29 @@ async function claudeChat(messages: any[], opts: { json?: boolean }): Promise<st
     // Busy or rate-limited: wait and try again a few times before the save is retried later.
     if ((res.status === 429 || res.status >= 500) && attempt < 3) { await Bun.sleep(2000 * (attempt + 1)); continue; }
     if (!res.ok) throw new Error(`librarian model error ${res.status}: ${(await res.text()).slice(0, 300)}`);
-    const text = ((await res.json()).content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("");
+    const d = await res.json();
+    await usage.record(CLAUDE_MODEL, d.usage);
+    const text = (d.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("");
     return opts.json ? jsonOnly(text) : text;
   }
 }
 
-// Which model reads an item is chosen per save (Max, 18 Nov): a phone save goes to Claude; a computer save, and
-// meetings, go to the local model on that person's own computer, reached over its link to the server. The person's
-// computer address is in library/local-models.json ({ "<person id>": "http://127.0.0.1:<port>" }); a person
-// without one uses Claude for everything. withEngine() sets the model for everything a job does (filing, describing
-// pictures, pieces), so no caller passes it along.
+// Which model reads an item (Max, 3 Dec 2026: Recall works from any phone, with no Mac to keep open): with a Claude
+// key on the server, Claude reads every save, phone or computer, meetings included. Nothing waits for a computer.
+// RECALL_USE_COMPUTERS=1 brings back the earlier rule (18 Nov): a computer save, and meetings, go to the local model
+// on that person's own computer when they have one, reached over its link to the server. The person's computer
+// address is in library/local-models.json ({ "<person id>": "http://127.0.0.1:<port>" }). withEngine() sets the
+// model for everything a job does (filing, describing pictures, pieces), so no caller passes it along.
+const USE_COMPUTERS = /^(1|true|yes|on)$/i.test(process.env.RECALL_USE_COMPUTERS ?? "");
 export type Engine = { kind: "claude" } | { kind: "local"; url: string };
 const engineNow = new AsyncLocalStorage<Engine>();
 export const withEngine = <T>(e: Engine, fn: () => Promise<T>) => engineNow.run(e, fn);
 const LOCAL_FILE = join(ROOT, "library/local-models.json");
 export function localUrl(personId: string): string | undefined { try { return store.read<Record<string, string>>(LOCAL_FILE, {})[personId] || undefined; } catch { return undefined; } }
-/** The model for one save: local when it came from a computer (or is a meeting) and this person has a local model. */
+/** The model for one save: Claude whenever this server has a key; else the server's own local model. Only with
+ *  RECALL_USE_COMPUTERS on: a computer save (or a meeting) goes to that person's own computer when they have one. */
 export function engineFor(personId: string, from: { device?: string; source?: string }): Engine {
-  const url = localUrl(personId);
+  const url = USE_COMPUTERS || ENGINE === "local" ? localUrl(personId) : undefined;
   const computer = from.device === "computer" || !!from.source?.startsWith("meeting:");
   return url && computer ? { kind: "local", url } : ENGINE === "local" ? { kind: "local", url: OLLAMA } : { kind: "claude" };
 }

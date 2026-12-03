@@ -13,6 +13,7 @@ import * as meetings from "./meetings.ts";
 import { lookup } from "node:dns/promises";
 import { mkdirSync, existsSync, readdirSync, readFileSync, unlinkSync, renameSync, statfsSync, statSync, rmSync, copyFileSync, writeFileSync } from "node:fs";
 import * as gb from "./gbrain.ts";
+import * as usage from "./usage.ts";
 import { file as fileItem, loadCatalog, updateCatalog, noteProposal, chat, withEngine, engineFor, laneOf } from "./librarian.ts";
 import { extractFile, extractUrl, stripSecrets, nameFor } from "./extract.ts";
 import { vaultFor } from "./vault.ts";
@@ -237,7 +238,7 @@ async function save(req: Request, person: Person) {
     if (url && !saved.length && !SIGNED_IN.test(url)) { const og = await previewImage(url); const p = og ? await fetchImage(og, dir, "preview") : null; if (p) saved.push(p); }
   }
   const named = !project && !keepLocal ? projects.namedIn(await loadCatalog(), notes) : [];
-  // Phone or computer: decides which model reads it (phone → Claude, computer → this person's own model). The shortcut's
+  // Phone or computer: only matters with RECALL_USE_COMPUTERS on (librarian.ts engineFor); otherwise Claude reads every save. The shortcut's
   // key says so when it was made for a Mac; else the device name the shortcut sends ("Max's iPhone"); else the browser.
   const device: Job["device"] = (req.headers.get("x-recall-device") as Job["device"]) || (/iPhone|iPad|iPod/i.test(rawWho) ? "phone" : /\b(Mac|MacBook|iMac)\b/i.test(rawWho) ? "computer" : deviceKind(req.headers.get("user-agent") ?? "") as Job["device"]);
   const job: Job = { id, person: person.id, device, notes, url, keepLocal, remind, remindWhen, who, files: saved, created: new Date().toISOString(), project: project ?? (named.length === 1 ? named[0].id : undefined), title: pageTitle || undefined, batch: batch ?? (links.length > 1 ? `${person.id}-${id}` : undefined) };
@@ -417,7 +418,7 @@ async function runLane(list: { job: Job; path: string; f: string; dir: string; p
   for (const { job, path, f, dir, person } of list) {
     if (!existsSync(path)) continue;
     const engine = engineFor(person.id, job);
-    try { const t0 = Date.now(); await withEngine(engine, () => process(job, person)); unlinkSync(path); console.log(`[model] ${person.id}: ${job.id} read by ${engine.kind === "claude" ? "Claude" : "their own computer"} (${job.device ?? job.source ?? "?"}, ${Math.round((Date.now() - t0) / 1000)}s)`); }
+    try { const t0 = Date.now(); await usage.withPerson(person.id, () => withEngine(engine, () => process(job, person))); unlinkSync(path); console.log(`[model] ${person.id}: ${job.id} read by ${engine.kind === "claude" ? "Claude" : "their own computer"} (${job.device ?? job.source ?? "?"}, ${Math.round((Date.now() - t0) / 1000)}s)`); }
     catch (e) {
       // A service that is down or busy (a computer asleep, GBrain busy) is not the item's fault: try again later without
       // counting it, and stop this lane for now (the rest of its saves would wait on the same thing).
@@ -448,7 +449,7 @@ async function organizeAll() {
   for (const email of Object.keys(people.people)) {
     const p = await whoIs("127.0.0.1", email); if (!p || organize.waiting(p.dir) < 3) continue;
     const catalog = await loadCatalog();
-    await withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.organize(p.dir, catalog)).catch((e) => console.error(`[organize] ${p.id}: ${String(e).slice(0, 200)}`));
+    await usage.withPerson(p.id, () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.organize(p.dir, catalog))).catch((e) => console.error(`[organize] ${p.id}: ${String(e).slice(0, 200)}`));
   }
 }
 setInterval(() => organizeAll().catch(() => {}), 5 * 60_000);
@@ -459,8 +460,8 @@ async function sparksFrom(person: Person, slug: string, title: string, text: str
   // lines only for people who turned Remind on; the things to make real always for the owner.
   const owner = await isOwner(person).catch(() => false);
   const [lines, acts] = await Promise.all([
-    remind.on(person.dir) ? withEngine({ kind: "claude" }, () => remind.find(text, title, chat, pieces.locate)).catch(() => []) : [],
-    owner ? withEngine({ kind: "claude" }, () => remind.findActions(text, title, chat, pieces.locate)).catch((e) => { console.error(`[remind] actions ${person.id}: ${String(e).slice(0, 200)}`); return []; }) : [],
+    remind.on(person.dir) ? usage.withPerson(person.id, () => withEngine({ kind: "claude" }, () => remind.find(text, title, chat, pieces.locate))).catch(() => []) : [],
+    owner ? usage.withPerson(person.id, () => withEngine({ kind: "claude" }, () => remind.findActions(text, title, chat, pieces.locate))).catch((e) => { console.error(`[remind] actions ${person.id}: ${String(e).slice(0, 200)}`); return []; }) : [],
   ]);
   console.log(`[remind] ${person.id}: read ${slug}: ${lines.length} to live, ${acts.length} to make real`);
   for (const s of [...acts, ...lines]) {
@@ -483,7 +484,7 @@ const kickAgents = () => { setTimeout(() => agents.drain(allPeople).catch((e) =>
 agents.recover(allPeople).then(kickAgents).catch(() => {});
 setInterval(kickAgents, 30_000);
 // Sparks (sparks.ts): the slow pass over everything saved before Remind existed, a few pages every half hour.
-setInterval(async () => { for (const p of await allPeople()) if (await isOwner(p)) await sparks.tick(p, (text, title) => withEngine({ kind: "claude" }, () => remind.find(text, title, chat, pieces.locate))).catch((e) => console.error(`[sparks] ${p.id}: ${String(e).slice(0, 200)}`)); }, 30 * 60_000);
+setInterval(async () => { for (const p of await allPeople()) if (await isOwner(p)) await sparks.tick(p, (text, title) => usage.withPerson(p.id, () => withEngine({ kind: "claude" }, () => remind.find(text, title, chat, pieces.locate)))).catch((e) => console.error(`[sparks] ${p.id}: ${String(e).slice(0, 200)}`)); }, 30 * 60_000);
 // Create (create.ts): what a project's Create tab queued is made here, one job at a time.
 const kickCreate = () => { setTimeout(() => create.drain(allPeople).catch((e) => console.error(`[create] ${String(e).slice(0, 200)}`)), 200); };
 create.recover(allPeople).then(kickCreate).catch(() => {});
@@ -1193,6 +1194,8 @@ const routed = Bun.serve({
     },
     "/api/grok-routine/test": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); const ok = await mcp.startRoutine(p.id, b.event && typeof b.event === "object" ? { ...b.event, test: true } : { event: "test", note: "Recall says hello." }); return json({ ok, ...mcp.routineStatus(p.id) }, ok ? 200 : 502); }) },
     "/api/meetings/recent": withPerson(async (req, p) => json({ meetings: await recentMeetings(p, Math.min(30, Number(new URL(req.url).searchParams.get("limit")) || 10)) }, 200)),
+    // What Claude has cost this month, per person (usage.ts). Owner only.
+    "/api/usage": withPerson(async (req, p) => (await isOwner(p).catch(() => false)) ? json(usage.report(new URL(req.url).searchParams.get("month") || undefined), 200) : json({ error: "Only the owner sees costs." }, 403)),
     "/api/me": withPerson(async (_req, p) => json({ id: p.id, name: p.name, source: p.source }, 200)),
     "/api/health": async () => json({ ok: true, library: await gb.callTool("whoami").catch((e) => ({ error: String(e) })) }, 200),
   },
