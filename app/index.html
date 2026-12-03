@@ -421,7 +421,7 @@
   .ik-btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px } .ik-btns button { margin:0 }
   .ik-empty { margin:0 0 6px; font-size:1.05rem } .ik-err { color:var(--danger); margin:8px 0 0 }
 </style>
-<script src="/static/ui/remind.js"></script><script src="/static/ui/agents.js"></script><script src="/static/ui/project-tabs.js"></script><script src="/static/ui/today.js"></script><script src="/static/ui/intake.js"></script><!-- the look: palette, glass, backlight (overrides the base styles above) -->
+<script src="/static/ui/remind.js"></script><script src="/static/ui/agents.js"></script><script src="/static/ui/project-tabs.js"></script><script src="/static/ui/today.js"></script><!-- the look: palette, glass, backlight (overrides the base styles above) -->
 </head>
 <body>
 <div class="wrap">
@@ -432,7 +432,6 @@
       <button id="tab-today">Today</button>
       <button id="tab-save" aria-current="page">Save</button>
       <button id="tab-find">Find</button>
-      <button id="tab-intake">New<span id="intake-count" class="badge" hidden></span></button>
       <button id="tab-cues">Clarify<span id="cue-count" class="badge" hidden></span></button>
       <button id="tab-remind">Remind</button>
       <button id="tab-agents">Agents<span id="agent-count" class="badge" hidden></span></button>
@@ -477,7 +476,6 @@
     <div id="browse"></div>
   </section>
 
-  <section id="intake" class="card" hidden><div id="intake-body"></div></section>
 
   <section id="cues" class="card" hidden>
     <p class="small muted" style="margin:0 0 13px">Answer these so Recall can sort your saves. On a computer, press 1, 2, 3 or 4 to answer the top card.</p>
@@ -513,12 +511,11 @@ const fadeIn = (e) => { if (e.target.tagName === 'IMG') e.target.classList.add('
 document.addEventListener('load', fadeIn, true); document.addEventListener('error', fadeIn, true); // (an element's load never reaches window)
 new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) for (const i of (n.tagName === 'IMG' ? [n] : n.querySelectorAll('img'))) if (i.complete) i.classList.add('in'); }).observe(document.documentElement, { childList: true, subtree: true });
 let agentRun = new URLSearchParams(location.search).get('run'); // a notification opens one agent run
-const tabs = { today: $('#tab-today'), save: $('#tab-save'), find: $('#tab-find'), intake: $('#tab-intake'), cues: $('#tab-cues'), reminders: $('#tab-remind'), agents: $('#tab-agents'), improve: $('#tab-improve') };
+const tabs = { today: $('#tab-today'), save: $('#tab-save'), find: $('#tab-find'), cues: $('#tab-cues'), reminders: $('#tab-remind'), agents: $('#tab-agents'), improve: $('#tab-improve') };
 function show(which) {
   document.body.classList.toggle('wide', which === 'find');
   for (const k of Object.keys(tabs)) { $('#' + k).hidden = which !== k; if (which === k) tabs[k].setAttribute('aria-current', 'page'); else tabs[k].removeAttribute('aria-current'); }
   if (which === 'cues') loadCues();
-  if (which === 'intake' && window.loadIntake) window.loadIntake($('#intake-body'));
   if (which === 'reminders' && window.loadRemind) window.loadRemind($('#remind-body'));
   if (which === 'today' && window.loadToday) window.loadToday($('#today-body'));
   if (which === 'agents' && window.loadAgents) { window.loadAgents($('#agents-body'), { run: agentRun }); agentRun = null; }
@@ -1621,8 +1618,8 @@ const params = new URLSearchParams(location.search);
 let initial = 'save'; try { initial = localStorage.getItem('cl-tab') || 'save'; } catch {}
 if (params.get('tab')) initial = params.get('tab');
 if (params.get('q')) { initial = 'find'; }
+if (!tabs[initial]) initial = 'save'; // a tab that's gone (New, 3 Dec 2026) opens Save
 show(initial);
-window.intakeBadge?.(); // the New tab's count, from the first moment
 if (params.get('q')) { $('#q').value = params.get('q'); grow(); instant(); doSearch(); }
 if (params.get('item')) { openItem(params.get('item')); history.replaceState(null, '', location.pathname); } // from a Remind card
 

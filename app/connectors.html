@@ -120,8 +120,38 @@ function card(c) {
     + (c.link ? '<details class="more"><summary>Get my link</summary><ol class="steps">' + c.link.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>'
         + '<div class="field"><div class="copyrow"><code data-link="' + esc(c.link.get) + '">Loading.</code><button class="copy" data-from-link>Copy</button></div></div>'
         + '<button class="act" data-new-link="' + esc(c.link.get) + '">Make a new link (the old one stops)</button></details>' : '')
+    + (c.pick ? '<button class="act go" data-drive-pick>Add from Google Drive</button><p class="last" data-drive-said></p>' : '')
     + act + '</div>';
 }
+// Google Drive: Google's own picker. The person chooses files; Google gives this page short access to just those
+// files (drive.file), and the server reads each one once. Nothing else in their Drive is seen.
+const loadScript = (src) => new Promise((ok, no) => { if (document.querySelector('script[src="' + src + '"]')) return ok(); const t = document.createElement('script'); t.src = src; t.onload = ok; t.onerror = no; document.head.appendChild(t); });
+async function drivePick(b) {
+  const said = b.parentElement.querySelector('[data-drive-said]'), tell = (t) => { said.textContent = t; };
+  b.disabled = true; tell('Opening Google Drive.');
+  try {
+    const cfg = await fetch('/api/drive/picker').then((r) => r.json());
+    if (!cfg.clientId) throw new Error(cfg.error || 'Google Drive is not set up yet.');
+    await Promise.all([loadScript('https://accounts.google.com/gsi/client'), loadScript('https://apis.google.com/js/api.js')]);
+    await new Promise((ok) => gapi.load('picker', ok));
+    const token = await new Promise((ok, no) => google.accounts.oauth2.initTokenClient({ client_id: cfg.clientId, scope: cfg.scope,
+      callback: (r) => r.access_token ? ok(r.access_token) : no(new Error('Google did not give access.')), error_callback: () => no(new Error('Google sign-in was closed.')) }).requestAccessToken());
+    const picked = await new Promise((ok) => {
+      const view = new google.picker.DocsView(google.picker.ViewId.DOCS).setMimeTypes('application/vnd.google-apps.document,application/pdf,image/png,image/jpeg,image/heic,image/webp,image/gif').setIncludeFolders(true);
+      new google.picker.PickerBuilder().addView(view).enableFeature(google.picker.Feature.MULTISELECT_ENABLED).setOAuthToken(token).setDeveloperKey(cfg.apiKey).setAppId(cfg.appId)
+        .setTitle('Pick what Recall should have').setCallback((d) => { if (d.action === google.picker.Action.PICKED) ok(d.docs.map((x) => ({ id: x.id, name: x.name, mimeType: x.mimeType }))); else if (d.action === google.picker.Action.CANCEL) ok([]); })
+        .build().setVisible(true);
+    });
+    if (!picked.length) { tell(''); return; }
+    tell('Adding ' + picked.length + (picked.length === 1 ? ' file.' : ' files.'));
+    const r = await fetch('/api/drive/add', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, files: picked }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'That did not work.');
+    tell(d.saved.length + (d.saved.length === 1 ? ' file is' : ' files are') + ' being sorted into your projects.' + (d.skipped.length ? ' Not added: ' + d.skipped.join(', ') + '.' : ''));
+  } catch (e) { tell(e.message || 'That did not work. Try again.'); }
+  finally { b.disabled = false; }
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('button[data-drive-pick]'); if (b) drivePick(b); });
 // A pasted key: checked by the server before it's kept; the box is emptied either way.
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-save-key]'); if (!b) return;
