@@ -26,10 +26,23 @@ const KEYS = join(DATA, "library/agent-keys.json");
 type AgentKey = { email: string; created: string; used?: string; label?: string };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 
+/** A new key for one person. A new key with the same label replaces that person's earlier one (a lost key is just made again). */
 export async function mintAgentKey(email: string, label?: string): Promise<string> {
   const key = `rk_${randomBytes(24).toString("base64url")}`;
-  await store.update<Record<string, AgentKey>>(KEYS, {}, (all) => { all[hash(key)] = { email, created: new Date().toISOString(), ...(label ? { label: label.slice(0, 60) } : {}) }; });
+  const tag = label?.slice(0, 60);
+  await store.update<Record<string, AgentKey>>(KEYS, {}, (all) => {
+    if (tag) for (const [h, r] of Object.entries(all)) if (r.email === email && r.label === tag) delete all[h];
+    all[hash(key)] = { email, created: new Date().toISOString(), ...(tag ? { label: tag } : {}) };
+  });
   return key;
+}
+
+/** Whether a person has a key with this label, and when it was made and last used. Never the key itself. */
+export function agentKeyStatus(email: string, label: string) {
+  let rows: AgentKey[] = [];
+  try { rows = Object.values(store.read<Record<string, AgentKey>>(KEYS, {})).filter((r) => r.email === email && r.label === label); } catch {}
+  const r = rows.sort((a, b) => b.created.localeCompare(a.created))[0];
+  return r ? { has_key: true, created: r.created, used: r.used } : { has_key: false };
 }
 
 /** The login behind an agent key, or null. An unreadable keys file keeps the door shut. */
