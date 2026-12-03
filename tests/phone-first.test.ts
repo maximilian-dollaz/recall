@@ -51,3 +51,12 @@ test("each Claude reply is counted against the person whose work it was; an unpr
   expect(by("server")).toBeTruthy(); // work outside anyone's save
   expect(by("nick").usd).toBeGreaterThan(0);
 });
+
+test("a title cut to length never leaves a hyphen at the end of the page name", async () => {
+  // The page-name rule in server.ts, run as it is (the library refuses names with -- or a hyphen at the end).
+  const src = await Bun.file(join(APP, "server.ts")).text();
+  const body = /const slugify = \(s: string\) => (.+?);\n/.exec(src)![1];
+  const slugify = new Function("s", `return ${body};`) as (s: string) => string;
+  const words = "Workshop with the whole team about the menu and the bar opening day plan and more";
+  for (let k = 0; k < 12; k++) expect(slugify("a".repeat(k) + " " + words)).not.toMatch(/^-|-$|--/); // the cut lands on every spot
+});

@@ -111,7 +111,7 @@ Reply with JSON only: {"pieces": [{"kind": "...", "title": "...", "quote": "..."
   return out;
 }
 
-const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "piece";
+const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-+|-+$/g, "") || "piece";
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const dirOf = (p: Person) => { const d = join(p.dir, "pieces"); mkdirSync(d, { recursive: true }); return d; };
 

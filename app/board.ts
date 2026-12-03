@@ -102,7 +102,7 @@ export function boardsFor(personId: string): Board[] { const main = mainIds(); r
 export function sharesBoard(a: string, b: string): boolean { if (a === b) return true; const main = mainIds(); return Object.values(load().boards).some((x) => roleIn(x, a, main) && roleIn(x, b, main)); }
 
 // ── Boards, members, invites ───────────────────────────────────────────────────
-const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "board";
+const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "") || "board";
 export async function createBoard(name: string, owner: string): Promise<Board> {
   const clean = name.replace(/\s+/g, " ").trim().slice(0, 60); if (!clean) throw new Error("A board needs a name.");
   return change((f) => {
