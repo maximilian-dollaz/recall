@@ -59,7 +59,7 @@ test("nothing configured: every connector is listed, honest, and nothing is sent
 
 test("a key box that exists gets a link; keys and secrets saved flip the state, and never show up in the list", () => {
   expect(connectors.all(me, { keyBoxes: ["metricool"] }).find((c) => c.id === "metricool")?.action?.href).toBe("/settings?key=metricool");
-  setKey("metricool", "tok-SECRET-1:111:222"); setKey("canva", "cid:csecret-SECRET-2"); setKey("google", "gsecret-SECRET-3"); setKey("googlepicker", "fake-picker-key-0123456789:123456789012");
+  setKey("metricool", "tok-SECRET-1:111:222"); setKey("canva", "cid:csecret-SECRET-2"); setKey("google", "gsecret-SECRET-3"); setKey("googlepicker", "fake-picker-key-0123:123456789012");
   writeFileSync(join(ROOT, "library/google.json"), JSON.stringify({ clientId: "abc.apps.googleusercontent.com" }));
   const list = connectors.all(me), by = Object.fromEntries(list.map((c) => [c.id, c]));
   expect(by.metricool.state).toBe("on");
@@ -302,8 +302,8 @@ test("send-here link: JSON from Zapier, a form, or plain text is saved as a meet
 test("Drive picker: settings only with the owner's setup; picked Docs, PDFs and pictures are read once and saved; nothing else", async () => {
   expect(connectors.pickerConfig()).toBeNull();
   writeFileSync(join(ROOT, "library/google.json"), JSON.stringify({ clientId: "abc.apps.googleusercontent.com" }));
-  setKey("googlepicker", "fake-picker-key-0123456789:123456789012");
-  expect(connectors.pickerConfig()).toMatchObject({ apiKey: "fake-picker-key-0123456789", appId: "123456789012", scope: "https://www.googleapis.com/auth/drive.file" });
+  setKey("googlepicker", "fake-picker-key-0123:123456789012");
+  expect(connectors.pickerConfig()).toMatchObject({ apiKey: "fake-picker-key-0123", appId: "123456789012", scope: "https://www.googleapis.com/auth/drive.file" });
   expect(connectors.pickerConfig()!.clientId).toBeTruthy(); // Sign in with Google's own client id
   const calls = mockFetch((c) => {
     if (c.url.hostname === "docs.googleapis.com") return new Response("off", { status: 403 }); // Docs API off: the Doc comes whole
