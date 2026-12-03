@@ -38,6 +38,7 @@ import * as deepgram from "./deepgram.ts";
 import * as remind from "./remind.ts";
 import * as share from "./share.ts";
 import * as agents from "./agents.ts";
+import * as mcp from "./mcp.ts";
 import * as create from "./create.ts";
 import { connectorRoutes, driveSync, driveStatus } from "./connectors.ts";
 import * as intake from "./intake.ts";
@@ -376,6 +377,11 @@ async function process(job: Job, person: Person) {
   }
   if (dup && !care) await cues.add(person.dir, dupes.duplicateCue(dup, { title: finalTitle, snippet: filing.summary, thumb, kind: job.files.some((f) => /\/web-\d+\./.test(f)) ? "image" : kind }));
   filedAs.set(`${person.id}:${job.id}`, itemId);
+  // A meeting: tagged so the connector can list it, and the person's Grok routine (if they set one) starts on it (mcp.ts).
+  if (meeting && !job.keepLocal && !care) {
+    gb.addTag(gb.scopeFor(person.source), itemId, "meeting").catch(() => {});
+    mcp.startRoutine(person.id, { event: "new_meeting", id: itemId, title: finalTitle, summary: filing.summary, project: project?.name, saved_by: job.who, read_with: "read_item" }).catch(() => {});
+  }
   indexCache.delete(person.id); projects.invalidate(person.dir); boards.invalidate();
   if (project) projects.projectView(person.dir, catalog, project.id).catch(() => {}); // topics update the moment it's filed
   console.log(`[filed] ${person.id}: ${itemId} (${shelf.id}${project ? `; project ${project.id}` : ""}; ${filing.tags.join(", ")})`);
@@ -606,6 +612,26 @@ async function indexFor(person: Person) {
   ];
   indexCache.set(person.id, { at: Date.now(), rows });
   return rows;
+}
+
+/** A person's latest meetings (Granola, Otter), newest first: tagged ones, and older ones found by their "From …" line. */
+async function recentMeetings(person: Person, limit: number) {
+  const scope = gb.scopeFor(person.source);
+  const [tagged, named] = await Promise.all([
+    gb.listPages(scope, { tag: "meeting", limit: 50 }).catch(() => []),
+    Promise.all(["From Granola", "From Otter"].map((w) => gb.keyword(scope, w, 25).catch(() => []))).then((x) => x.flat()),
+  ]);
+  const slugs = [...new Set([...(tagged as any[]), ...(named as any[])].map((p) => String(p.slug)))].filter((s) => !s.includes("/piece-"));
+  const rows = await Promise.all(slugs.slice(0, 60).map(async (slug) => {
+    const pg = await gb.getPage(scope, slug).catch(() => null); if (!pg) return null;
+    const c: string = pg.content ?? pg.markdown ?? "";
+    if (!/^From (Granola|Otter)\b/m.test(c) && !/^tags:[\s\S]*?\bmeeting\b/m.test(c)) return null;
+    const fm = c.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+    return { id: slug, title: fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^"|"$/g, "") || pg.title || slug,
+      date: c.match(/^Date: (\d{4}-\d{2}-\d{2})/m)?.[1] ?? fm.match(/^saved: *'?([\d-]+)/m)?.[1] ?? "",
+      with: c.match(/^With: (.+?)\s*$/m)?.[1], summary: c.replace(/^---[\s\S]*?\n---\n?/, "").match(/^> (.+)$/m)?.[1] };
+  }));
+  return rows.filter(Boolean).sort((a: any, b: any) => String(b.date).localeCompare(String(a.date))).slice(0, limit);
 }
 
 async function item(person: Person, id: string): Promise<any> {
@@ -939,6 +965,14 @@ async function meetingsReturn(req: Request, u: URL, v: meetings.Vendor): Promise
   return done(true, "Your meetings are coming in to Recall. You can close this page.");
 }
 
+/** Calls the inner API as one person, for the connector (mcp.ts): the same calls the page makes, as them. */
+const innerAs = (email: string): mcp.Inner => async (path, init = {}) => {
+  const headers = new Headers({ "x-client-ip": "127.0.0.1", "x-tailscale-login": email });
+  if (init.json !== undefined) headers.set("content-type", "application/json");
+  const r = await fetch(`http://127.0.0.1:${PORTS.inner}${path}`, { method: init.method ?? "GET", headers, body: init.form ?? (init.json !== undefined ? JSON.stringify(init.json) : undefined) });
+  return { status: r.status, body: await r.json().catch(() => null) };
+};
+
 // The public door (RECALL_PUBLIC_URL → tunnel → here). Only an invite cookie gets in;
 // nothing here is ever treated as this Mac. The Soul Map opens here too, as the signed-in person.
 const door = Bun.serve({
@@ -988,6 +1022,12 @@ const door = Bun.serve({
     // Back from Granola's sign-in. On an iPhone this can open in a browser that isn't signed in to Recall
     // (a home-screen app keeps its own sign-in), so the one-time state from the sign-in names the person.
     { const m = u.pathname.match(/^\/connect\/(granola|otter)\/callback$/); if (m && req.method === "GET") return meetingsReturn(req, u, m[1] as meetings.Vendor); }
+    // Outside agents (Grok Bot): the person's agent key opens Recall's connector as that person (mcp.ts).
+    if (u.pathname === "/mcp") {
+      const agent = await mcp.emailForAgentKey(mcp.bearer(req));
+      if (!agent) return Response.json({ error: "This Recall connector needs its key: Authorization: Bearer <key>." }, { status: 401, headers: { "www-authenticate": "Bearer" } });
+      return mcp.handle(req, innerAs(agent));
+    }
     const email = await sessionEmail(req);
     if (!email) return signInPage(req, "", 401);
     if (u.pathname === "/api/handoff" && req.method === "POST") return Response.json({ code: await mintHandoff(email) }, { headers: { "cache-control": "no-store" } });
@@ -1141,6 +1181,15 @@ const routed = Bun.serve({
     ...agents.agentRoutes(withPerson, { kick: kickAgents,
       sparkWords: (p, id) => { const s = remind.ledger(p.dir).sparks.find((x) => x.id === id); return s ? { directive: ["do", "learn", "idea"].includes(s.kind) ? remind.directiveFor(s) : [s.words, s.when_then].filter(Boolean).join("\n"), title: s.title } : null; },
       itemWords: async (p, id) => { const it = await item(p, id).catch(() => null); return it ? { directive: [it.title, it.summary, it.markdown].filter(Boolean).join("\n").slice(0, 3000), title: it.title } : null; } }),
+    // The connector for outside agents (mcp.ts): a key for this person's own agent, and the Grok routine Recall starts.
+    "/api/agent-key": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); return json({ key: await mcp.mintAgentKey(p.email, b.label ? String(b.label) : undefined), url: `${PUBLIC_URL}/mcp` }, 200); }) },
+    "/api/grok-routine": {
+      GET: withPerson(async (_req, p) => json(mcp.routineStatus(p.id), 200)),
+      POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); const err = mcp.setRoutine(p.id, String(b.url ?? ""), String(b.key ?? "")); return err ? json({ error: err }, 400) : json(mcp.routineStatus(p.id), 200); }),
+      DELETE: withPerson(async (_req, p) => { mcp.clearRoutine(p.id); return json({ connected: false }, 200); }),
+    },
+    "/api/grok-routine/test": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); const ok = await mcp.startRoutine(p.id, b.event && typeof b.event === "object" ? { ...b.event, test: true } : { event: "test", note: "Recall says hello." }); return json({ ok, ...mcp.routineStatus(p.id) }, ok ? 200 : 502); }) },
+    "/api/meetings/recent": withPerson(async (req, p) => json({ meetings: await recentMeetings(p, Math.min(30, Number(new URL(req.url).searchParams.get("limit")) || 10)) }, 200)),
     "/api/me": withPerson(async (_req, p) => json({ id: p.id, name: p.name, source: p.source }, 200)),
     "/api/health": async () => json({ ok: true, library: await gb.callTool("whoami").catch((e) => ({ error: String(e) })) }, 200),
   },
