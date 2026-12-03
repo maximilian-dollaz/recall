@@ -22,6 +22,7 @@ import * as gb from "./gbrain.ts";
 import * as remind from "./remind.ts";
 import { chat } from "./librarian.ts";
 import "./config.ts";
+import * as usage from "./usage.ts";
 import type { Person } from "./identity.ts";
 
 export type StepKind = "research" | "feasibility" | "draft" | "people" | "plan";
@@ -183,6 +184,7 @@ async function claudeRound(system: string, user: string): Promise<Thought> {
     }
     if (!res.ok) throw new Error(`model error ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const d: any = await res.json();
+    await usage.record(d.model ?? MODEL, d.usage);
     for (const b of d.content ?? []) {
       if (b.type === "text") text += b.text;
       if (b.type === "web_search_tool_result" && Array.isArray(b.content)) for (const r of b.content) if (r?.url && !sources.some((s) => s.url === r.url)) sources.push({ title: clip(r.title || r.url, 120), url: String(r.url) });
@@ -289,7 +291,7 @@ export async function drain(people: () => Promise<Person[]>) {
     for (const p of await people()) {
       for (let n = 0; n < 5; n++) {
         const next = ledger(p.dir).runs.find((r) => r.status === "queued"); if (!next) break;
-        await work(p, next.id);
+        await usage.withPerson(p.id, () => work(p, next.id));
       }
     }
   } finally { busy = false; }
