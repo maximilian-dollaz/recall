@@ -2,10 +2,15 @@
 // and the one thing left to do to turn it on. The /connectors page shows this list and nothing else.
 //
 //   Comes in   Granola, Otter      meetings.ts (already built); shown here with their real status
+//              Fathom              meetings.ts: the person pastes their own Fathom API key once
+//              Any other notetaker meetings.ts: a private "send here" link for Zapier or the app's own webhook
 //              Apple Notes         no web API exists, so a script on the Mac reads Notes and saves each note
 //                                  (tools/sync-apple-notes.ts)
-//              Google Drive        this file: the person signs in once (read-only), then new and changed Docs,
-//                                  PDFs and pictures are saved, at most DRIVE_CAP per sync
+//              Google Drive        this file: the person picks the Docs, PDFs and pictures they want with Google's own
+//                                  file picker, on their own time (Max, 3 Dec 2026: no bulk sync of a whole Drive).
+//                                  The picker asks Google for drive.file, which reaches only the picked files, so it
+//                                  needs no Google review and no lasting sign-in is kept: the server reads each picked
+//                                  file once with the short-lived access the person's browser hands it.
 //              Photos, voice notes the Save to Recall shortcut
 //   Goes out   Metricool           social.ts: a draft in the planner, never published, caption written by the person
 //              Canva               canva.ts: a file sent to the person's Canva uploads
@@ -32,7 +37,13 @@ import * as canva from "./canva.ts";
 import type { Person } from "./identity.ts";
 
 export type State = "on" | "ready" | "needs-you" | "shortcut";
-export type Connector = { id: string; name: string; what: string; direction: "in" | "out"; state: State; needs?: string; action?: { label: string; href: string; post?: boolean }; last?: string };
+export type Connector = { id: string; name: string; what: string; direction: "in" | "out"; state: State; needs?: string; action?: { label: string; href: string; post?: boolean }; last?: string;
+  // A box to paste a key into (Fathom), with the steps to find it; `post` takes { key }.
+  key?: { post: string; label: string; steps: string[] };
+  // A private link to copy (any other notetaker); `get` answers { url }, POSTing it makes a new one.
+  link?: { get: string; steps: string[] };
+  // Opens Google's file picker (Drive): the page asks /api/drive/picker for its settings and posts picks to /api/drive/add.
+  pick?: boolean };
 type With = (fn: (req: Request, p: Person) => Promise<Response>) => (req: Request) => Promise<Response>;
 export type Saver = (person: Person, input: { notes: string; files: string[]; source: string; sections?: { title: string; text: string }[] }) => Promise<unknown>;
 const json = (d: unknown, status = 200) => Response.json(d, { status });
@@ -54,6 +65,61 @@ function googleClient(): { id: string; secret: string } | null {
   return id && secret ? { id, secret } : null;
 }
 export const driveReady = () => !!googleClient();
+
+// ── Google Drive picker ──────────────────────────────────────────────────────
+// Needs, once, from the owner: the Google client id Sign in with Google already uses, plus a browser API key and the
+// Google Cloud project number (Keys page box "googlepicker": "<API key>:<project number>", or GOOGLE_PICKER_KEY and
+// GOOGLE_PROJECT_NUMBER). In Google Cloud: turn on the Google Picker API and the Google Drive API, add the drive.file
+// scope to the consent screen. No client secret is needed for picking.
+export const PICK_SCOPE = "https://www.googleapis.com/auth/drive.file";
+export const PICK_NEEDS = "A Google setup step, done by the owner";
+export const PICK_CAP = 20; // files added at once
+function googleClientId(): string {
+  let id = Bun.env.GOOGLE_CLIENT_ID ?? "";
+  if (!id) try { id = JSON.parse(readFileSync(join(DATA, "library/google.json"), "utf8")).clientId ?? ""; } catch {}
+  return id;
+}
+export function pickerConfig(): { clientId: string; apiKey: string; appId: string; scope: string } | null {
+  const [k, n] = files.key("googlepicker").split(":");
+  const apiKey = Bun.env.GOOGLE_PICKER_KEY || k || "", appId = Bun.env.GOOGLE_PROJECT_NUMBER || n || "", clientId = googleClientId();
+  return clientId && apiKey && appId ? { clientId, apiKey, appId, scope: PICK_SCOPE } : null;
+}
+type Picked = { id: string; name: string; mimeType: string };
+
+/** One Drive file as a local file: a Doc as text (each tab under its own heading when the Docs API is on), anything
+ *  else as it is. Null when it's too big, empty or not fetched. */
+async function driveFile(fetcher: typeof fetch, auth: Record<string, string>, f: Picked, dir: string): Promise<{ path: string; sections: { title: string; text: string }[] | null } | { status: number } | null> {
+  const isDoc = f.mimeType === DOC;
+  const r = await fetcher(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}${isDoc ? "/export?mimeType=text%2Fplain" : "?alt=media"}`, { headers: auth, signal: AbortSignal.timeout(120_000) });
+  if (!r.ok) return { status: r.status };
+  const sections = isDoc ? await docTabs(fetcher, auth, f.id) : null;
+  const bytes = sections?.length ? new TextEncoder().encode(sections.map((t) => `## ${t.title}\n\n${t.text}`).join("\n\n")) : new Uint8Array(await r.arrayBuffer());
+  if (!bytes.length || bytes.length > DRIVE_MAX_BYTES) return null;
+  const base = safeName(f.name), ext = isDoc ? ".txt" : EXT[f.mimeType] ?? "";
+  const path = join(dir, ext && !base.toLowerCase().endsWith(ext) ? base + ext : base); writeFileSync(path, bytes);
+  return { path, sections };
+}
+
+/** The files a person picked in Google's picker, read once with the access their browser got, and saved. */
+export async function addPicked(person: Person, token: string, picked: Picked[], save: Saver, fetcher: typeof fetch = fetch): Promise<{ saved: string[]; skipped: string[] }> {
+  if (!token || token.length > 4096) throw new Error("Google didn't give Recall access. Try Add from Google Drive again.");
+  const auth = { authorization: `Bearer ${token}` };
+  const out = { saved: [] as string[], skipped: [] as string[] };
+  for (const f of picked.filter((x) => x && typeof x.id === "string" && /^[\w-]{10,200}$/.test(x.id)).slice(0, PICK_CAP)) {
+    const name = String(f.name ?? "Untitled").slice(0, 200), mimeType = String(f.mimeType ?? "");
+    if (!(mimeType === DOC || mimeType === "application/pdf" || mimeType.startsWith("image/"))) { out.skipped.push(name); continue; }
+    const tmp = join(tmpdir(), `drive-${person.id}-${f.id}-${randomBytes(4).toString("hex")}`); mkdirSync(tmp, { recursive: true });
+    try {
+      const got = await driveFile(fetcher, auth, { id: f.id, name, mimeType }, tmp);
+      if (got && "status" in got && got.status === 401) throw new Error("Google's access ran out. Try Add from Google Drive again.");
+      if (!got || "status" in got) { out.skipped.push(name); continue; }
+      await save(person, { notes: `From Google Drive: ${name}`, files: [got.path], source: `drive:${f.id}`, ...(got.sections && got.sections.length > 1 ? { sections: got.sections } : {}) });
+      out.saved.push(name);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+  }
+  if (out.saved.length) files.patch<Drive>(person.id, "drive", (x) => { x.saved = (x.saved ?? 0) + out.saved.length; x.last_sync = new Date().toISOString(); });
+  return out;
+}
 export function driveStatus(pid: string) { const s = files.read<Drive>(pid, "drive"); return { connected: !!s.refresh, connected_at: s.connected_at, last_sync: s.last_sync, saved: s.saved ?? 0, syncing: !!s.syncing && Date.parse(s.syncing) >= BOOT, error: s.last_error }; }
 export function driveDisconnect(pid: string) { files.remove(pid, "drive"); }
 
@@ -173,19 +239,32 @@ export function all(person: { id: string }, opts: { keyBoxes?: string[] } = {}):
   for (const v of Object.keys(meetings.VENDORS) as meetings.Vendor[]) {
     const name = meetings.VENDORS[v].name, st = safe(() => meetings.status(v, person.id), { connected: false } as ReturnType<typeof meetings.status>);
     const connect = { label: `Connect ${name}`, href: `/connect/${v}` };
+    if (meetings.VENDORS[v].key) {
+      const key = { post: `/api/connectors/${v}/key`, label: st.connected ? `Paste a new ${name} key` : `Connect ${name}`,
+        steps: [`Open ${name} on the web and go to Settings, then API Access.`, "Make a new API key and copy it.", "Paste it here. Recall checks it, then your meetings start coming in."] };
+      out.push({ id: v, name, what: `Your ${name} meetings are saved with their summary, action items and transcript.`, direction: "in", key,
+        ...(st.error ? { state: "ready", needs: st.error } : st.connected ? { state: "on", last: st.last_sync } : { state: "ready" }) });
+      continue;
+    }
     out.push({ id: v, name, what: `Your ${name} meetings are saved with their notes and transcript.`, direction: "in",
       ...(st.error ? { state: "ready", needs: st.error, action: connect } : st.connected ? { state: "on", last: st.last_sync } : { state: "ready", action: connect }) });
   }
+  const ln = safe(() => meetings.inboundStatus(person.id), { made: false, saved: 0 } as ReturnType<typeof meetings.inboundStatus>);
+  out.push({ id: "link", name: "Any other notetaker", what: "Fireflies, tl;dv, Zoom, Teams or anything else: send each meeting to your own private Recall link.", direction: "in",
+    state: ln.last ? "on" : "ready", last: ln.last,
+    link: { get: "/api/connectors/link", steps: [
+      "Copy your link below. Keep it to yourself: anyone with it can add to your Recall (they can't read it).",
+      "In Zapier, make a Zap: when your notetaker has a new meeting, use Webhooks by Zapier to POST to this link.",
+      "Send the fields title, notes (or summary), transcript and app. Recall saves it like any other meeting.",
+    ] } });
   const notesLast = safe(appleNotesLast, undefined);
   out.push({ id: "apple-notes", name: "Apple Notes", what: "Notes you write or change on the Mac are saved. Locked notes are skipped.", direction: "in",
     ...(notesLast ? { state: "on", last: notesLast } : { state: "needs-you", needs: "One setup step on the Mac, done by the owner" }) });
   const d = safe(() => driveStatus(person.id), { connected: false, saved: 0, syncing: false } as ReturnType<typeof driveStatus>);
-  const connectDrive = { label: "Connect Google Drive", href: "/connect/drive" };
-  out.push({ id: "drive", name: "Google Drive", what: "Your own Docs, PDFs and pictures in Drive are saved when they are new or changed. Recall can only read.", direction: "in",
-    ...(!safe(driveReady, false) ? { state: "needs-you", needs: DRIVE_NEEDS, ...box("google", "Add the Google client secret") }
-      : d.error ? { state: "ready", needs: d.error, action: connectDrive, last: d.last_sync }
-      : d.connected ? { state: "on", last: d.last_sync, action: { label: "Sync now", href: "/api/connectors/drive/sync", post: true } }
-      : { state: "ready", action: connectDrive }) });
+  out.push({ id: "drive", name: "Google Drive", what: "Pick the Docs, PDFs and pictures you want Recall to have, whenever you like. Recall reads only what you pick.", direction: "in",
+    ...(!safe(pickerConfig, null) ? { state: "needs-you", needs: PICK_NEEDS, ...box("googlepicker", "Add the Google Picker key") }
+      : { state: d.saved ? "on" : "ready", pick: true, ...(d.last_sync ? { last: d.last_sync } : {}) }) });
+  out.push({ id: "share", name: "PDFs, notes and Notion pages", what: "From any app, tap Share, then Save to Recall. Recall sorts it into the right project.", direction: "in", state: "shortcut", action: { label: "Open the guide", href: "/guide" } });
   out.push({ id: "photos", name: "Photos album \"Recall\"", what: "Uses the Save to Recall shortcut today.", direction: "in", state: "shortcut", action: { label: "Open the guide", href: "/guide" } });
   out.push({ id: "voice", name: "Voice notes", what: "Uses the Save to Recall shortcut today.", direction: "in", state: "shortcut", action: { label: "Open the guide", href: "/guide" } });
   out.push({ id: "metricool", name: "Metricool", what: "Sends a picture or video to Metricool as a draft for Instagram, LinkedIn, Facebook or TikTok. It is never published from here, and you write the caption.", direction: "out",
@@ -217,12 +296,14 @@ export function connectorRoutes(withPerson: With, deps: { save: Saver; keyBoxes?
       if (q.get("error")) return back("cancelled=drive");
       try { await driveCallback(q.get("code") ?? "", q.get("state") ?? "", p); }
       catch (e) { console.error(`[drive] ${p.id} return: ${String((e as Error).message).slice(0, 200)}`); return back(`problem=${encodeURIComponent(String((e as Error).message).slice(0, 160))}`); }
-      driveSync(p, deps.save).catch(() => {}); // the first files start arriving right away
-      return back("connected=drive");
+      return back("connected=drive"); // nothing is pulled in on its own: the person picks files (Add from Google Drive)
     }),
-    "/api/connectors/drive/sync": { POST: withPerson(async (_req, p) => {
-      if (!driveStatus(p.id).connected) return json({ error: driveReady() ? "Google Drive isn't connected." : DRIVE_NEEDS }, 400);
-      driveSync(p, deps.save).catch(() => {}); return json({ ok: true, started: true });
+    // Google Drive: the picker's settings (no secrets: a browser API key is public by design), and the files picked.
+    "/api/drive/picker": { GET: withPerson(async () => { const c = pickerConfig(); return c ? json(c) : json({ error: PICK_NEEDS }, 400); }) },
+    "/api/drive/add": { POST: withPerson(async (req, p) => {
+      const b: any = await req.json().catch(() => ({}));
+      try { return json(await addPicked(p, String(b.token ?? ""), Array.isArray(b.files) ? b.files : [], deps.save)); }
+      catch (e) { return json({ error: String((e as Error).message ?? e).slice(0, 200) }, 400); }
     }) },
     "/api/connectors/drive/disconnect": { POST: withPerson(async (_req, p) => { driveDisconnect(p.id); return json({ ok: true }); }) },
 

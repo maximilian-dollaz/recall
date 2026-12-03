@@ -41,7 +41,7 @@ import * as share from "./share.ts";
 import * as agents from "./agents.ts";
 import * as mcp from "./mcp.ts";
 import * as create from "./create.ts";
-import { connectorRoutes, driveSync, driveStatus } from "./connectors.ts";
+import { connectorRoutes } from "./connectors.ts";
 import * as intake from "./intake.ts";
 import * as social from "./social.ts";
 import * as canva from "./canva.ts";
@@ -148,15 +148,26 @@ async function queueSave(person: Person, input: { notes: string; files: string[]
   const cat = await loadCatalog();
   const project = !input.project ? undefined : projects.projectsOf(cat).some((p) => p.id === input.project) ? input.project : (await projects.resolveProject(cat, input.project))?.id;
   // A meeting the person connected their recorder for is theirs to keep in Recall: never held for the privacy question.
-  const job: Job = { id, person: person.id, notes: input.notes, url: "", keepLocal: !!input.keepLocal, remind: input.remind ? "2m" : "never", remindWhen: "", who: person.name, files, created: new Date().toISOString(), project, source: input.source, ...(input.source ? { privacyDecided: true } : {}) };
+  // Anything else a connector brings in is sorted like a phone save: if it looks personal, Clarify asks.
+  const job: Job = { id, person: person.id, notes: input.notes, url: "", keepLocal: !!input.keepLocal, remind: input.remind ? "2m" : "never", remindWhen: "", who: person.name, files, created: new Date().toISOString(), project, source: input.source, ...(input.source?.startsWith("meeting:") ? { privacyDecided: true } : {}) };
   await Bun.write(join(inboxDir(person), `${id}.json`), JSON.stringify(job));
   boards.invalidate(); kick();
   return { id };
 }
-// New context from connectors waits in intake (10 at a time) until the person says Keep (intake.ts).
-const intakeSaver = (p: Person, input: { notes: string; files: string[]; source: string; sections?: intake.Section[] }) => intake.offer(p, input);
+// What connectors bring in sorts itself (Max, 3 Dec 2026: "eliminate the New tab"): the librarian picks the project
+// and, when something looks personal, Clarify asks Private or Shareable. A Doc's tabs come in as one page.
+const autoSaver = (p: Person, input: { notes: string; files: string[]; source: string; sections?: intake.Section[] }) =>
+  queueSave(p, { notes: input.notes, files: input.files, source: input.source, remind: false });
+// Items that were waiting in the old New tab are filed the same way, once, at start.
+async function flushIntake() {
+  for (const p of await allPeople().catch(() => [] as Person[])) for (const it of intake.waiting(p)) {
+    try { await autoSaver(p, { notes: it.notes, files: it.files, source: it.source }); await intake.skip(p, it.id); console.log(`[intake] ${p.id}: ${it.id} filed (the New tab is gone)`); }
+    catch (e) { console.error(`[intake] ${p.id}: ${it.id} not filed: ${String(e).slice(0, 160)}`); }
+  }
+}
+setTimeout(() => flushIntake().catch(() => {}), 15_000);
 intake.use({
-  keep: (p, input) => queueSave(p, input),
+  keep: (p, input) => queueSave(p, input), // the old New tab; nothing new goes there
   suggest: async (_p, item, ex) => {
     const names = projects.projectsOf(await loadCatalog()).map((x) => x.name);
     const { system, user } = intake.suggestPrompt(item, names, ex);
@@ -164,7 +175,6 @@ intake.use({
     return intake.parseProposal(raw, item.sections?.length ?? 0);
   },
   refill: (p) => {
-    if (driveStatus(p.id).connected) driveSync(p, intakeSaver).catch(() => {});
     for (const v of Object.keys(meetings.VENDORS) as meetings.Vendor[]) if (meetings.connected(v, p.id)) meetings.syncPerson(v, p, meetingSaver(p)).catch(() => {});
   },
 });
@@ -210,13 +220,13 @@ async function save(req: Request, person: Person) {
   // A recorded note is sent with every item, so its words can differ slightly per item; the run's time alone groups them.
   const batch = rawBatch ? `${person.id}-${new Bun.CryptoHasher("sha1").update(rawBatch + "|" + (voice instanceof File ? "voice" : notes)).digest("hex").slice(0, 12)}` : undefined;
   if (!notes && !url && !uploads.length && !imageUrls.length) return json({ error: "Attach something or write a note." });
-  // A connector's save (Apple Notes sends intake=1): waits in intake for a yes instead of going straight in.
+  // A connector's save (Apple Notes sends intake=1): filed and sorted like any other save (the New tab is gone).
   if (form.get("intake") === "1" && notes) {
     const title = (notes.split("\n")[0] ?? "Note").replace(/^From Apple Notes:\s*/i, "").replace(/[/\\:*?"<>|]+/g, "-").slice(0, 80) || "Note";
     const tmp = join(person.dir, "intake", `tmp-${Date.now()}`); mkdirSync(tmp, { recursive: true });
     const f = join(tmp, `${title}.md`); writeFileSync(f, notes.split("\n").slice(1).join("\n").trim() + "\n");
-    try { await intake.offer(person, { notes: notes.split("\n")[0], files: [f], source: String(form.get("source") ?? "apple-notes") }); return json({ ok: true, waiting: true }, 200); }
-    catch (e) { return intake.isFull(e) ? json({ error: String((e as Error).message), full: true }, 429) : json({ error: String((e as Error).message) }, 500); }
+    try { await autoSaver(person, { notes: notes.split("\n")[0], files: [f], source: String(form.get("source") ?? "apple-notes") }); return json({ ok: true }, 200); }
+    catch (e) { return json({ error: String((e as Error).message) }, 500); }
     finally { rmSync(tmp, { recursive: true, force: true }); }
   }
   if (freeBytes() < 5 * 1024 ** 3) return json({ error: `Not saved: the library's disk is almost full. Tell ${OWNER_NAME}.` }, 507);
@@ -381,7 +391,9 @@ async function process(job: Job, person: Person) {
   // A meeting: tagged so the connector can list it, and the person's Grok routine (if they set one) starts on it (mcp.ts).
   if (meeting && !job.keepLocal && !care) {
     gb.addTag(gb.scopeFor(person.source), itemId, "meeting").catch(() => {});
-    mcp.startRoutine(person.id, { event: "new_meeting", id: itemId, title: finalTitle, summary: filing.summary, project: project?.name, saved_by: job.who, read_with: "read_item" }).catch(() => {});
+    // Only a recent meeting starts it: a first sync brings the whole history, and old meetings shouldn't each wake the bot.
+    const held = /\((\d{4}-\d{2}-\d{2})\)\.?\s*$/.exec(job.notes ?? "")?.[1];
+    if (!held || Date.now() - Date.parse(held) < 3 * 864e5) mcp.startRoutine(person.id, { event: "new_meeting", id: itemId, title: finalTitle, summary: filing.summary, project: project?.name, saved_by: job.who, read_with: "read_item" }).catch(() => {});
   }
   indexCache.delete(person.id); projects.invalidate(person.dir); boards.invalidate();
   if (project) projects.projectView(person.dir, catalog, project.id).catch(() => {}); // topics update the moment it's filed
@@ -431,7 +443,12 @@ async function runLane(list: { job: Job; path: string; f: string; dir: string; p
   return true;
 }
 // Meeting recorders (Granola, Otter): each connected person's new meetings, every half hour (meetings.ts).
-const meetingSaver = (p: Person) => (_who: unknown, input: { notes: string; files: string[]; source: string }) => intakeSaver(p, input);
+// A meeting files itself (Max, 3 Dec 2026): the person connected their recorder to have it in Recall, and their Grok
+// routine should start on it within minutes, so it doesn't wait in New for a Keep. It goes to the library, not the
+// vault, so their own agents can read it. RECALL_MEETINGS_ASK=1 puts meetings back in New, for a yes, like Drive.
+const MEETINGS_ASK = /^(1|true|yes|on)$/i.test(Bun.env.RECALL_MEETINGS_ASK ?? "");
+const meetingSaver = (p: Person) => (_who: unknown, input: { notes: string; files: string[]; source: string }) =>
+  MEETINGS_ASK ? intake.offer(p, input) : queueSave(p, { notes: input.notes, files: input.files, source: input.source, keepLocal: false, remind: false });
 async function syncMeetings() {
   const people = await listPeople();
   for (const email of Object.keys(people.people)) {
@@ -966,6 +983,22 @@ async function meetingsReturn(req: Request, u: URL, v: meetings.Vendor): Promise
   return done(true, "Your meetings are coming in to Recall. You can close this page.");
 }
 
+/** POST /in/<link>: a meeting from any notetaker (Zapier or the app's own webhook). GET says what the link is for. */
+async function inboundDoor(req: Request, token: string): Promise<Response> {
+  const pid = meetings.inboundPerson(token);
+  if (!pid) return Response.json({ error: "This Recall link doesn't work any more. Copy the new one from Recall's Connectors page." }, { status: 404 });
+  if (req.method === "GET") return doorPage("Your Recall link", "This is a private link for sending meetings into your Recall. Paste it into Zapier or your notetaker's webhook setting. Keep it to yourself.");
+  if (req.method !== "POST") return new Response("not found", { status: 404 });
+  const people = await listPeople();
+  const email = Object.entries(people.people).find(([, r]) => r.id === pid && !r.alias_of)?.[0];
+  const p = email ? await whoIs("127.0.0.1", email) : null;
+  if (!p) return Response.json({ error: "This Recall link doesn't work any more." }, { status: 404 });
+  try { const r = await meetings.receive(req, p, meetingSaver(p)); console.log(`[meetings] ${p.id}: saved "${r.title.slice(0, 60)}" from their link`); return Response.json({ ok: true, saved: r.title }); }
+  catch (e) {
+    return Response.json({ error: String((e as Error).message ?? e).slice(0, 200) }, { status: 400 });
+  }
+}
+
 /** Calls the inner API as one person, for the connector (mcp.ts): the same calls the page makes, as them. */
 const innerAs = (email: string): mcp.Inner => async (path, init = {}) => {
   const headers = new Headers({ "x-client-ip": "127.0.0.1", "x-tailscale-login": email });
@@ -1023,6 +1056,8 @@ const door = Bun.serve({
     // Back from Granola's sign-in. On an iPhone this can open in a browser that isn't signed in to Recall
     // (a home-screen app keeps its own sign-in), so the one-time state from the sign-in names the person.
     { const m = u.pathname.match(/^\/connect\/(granola|otter)\/callback$/); if (m && req.method === "GET") return meetingsReturn(req, u, m[1] as meetings.Vendor); }
+    // Any other notetaker: a person's private "send here" link saves one meeting into their library (meetings.ts).
+    { const m = u.pathname.match(/^\/in\/([A-Za-z0-9_.-]{20,120})$/); if (m) return inboundDoor(req, m[1]); }
     // Outside agents (Grok Bot): the person's agent key opens Recall's connector as that person (mcp.ts).
     if (u.pathname === "/mcp") {
       const agent = await mcp.emailForAgentKey(mcp.bearer(req));
@@ -1147,6 +1182,18 @@ const routed = Bun.serve({
     },
     "/api/connectors": withPerson(async (_req, p) => json(Object.fromEntries((Object.keys(meetings.VENDORS) as meetings.Vendor[]).map((v) => [v, meetings.status(v, p.id)])), 200)),
     "/api/connectors/:vendor/sync": { POST: withPerson(async (req, p) => { const v = (req as any).params?.vendor; if (!meetings.isVendor(v)) return json({ error: "unknown" }, 404); meetings.syncPerson(v, p, meetingSaver(p)).catch(() => {}); return json({ ok: true, started: true }, 200); }) },
+    // Fathom: the person pastes their own API key once; it's checked, then their meetings start coming in.
+    "/api/connectors/:vendor/key": { POST: withPerson(async (req, p) => {
+      const v = (req as any).params?.vendor; if (!meetings.isVendor(v) || !meetings.VENDORS[v].key) return json({ error: "unknown" }, 404);
+      const b: any = await req.json().catch(() => ({}));
+      try { await meetings.setKey(v, p.id, String(b.key ?? "")); } catch (e) { return json({ error: String((e as Error).message ?? e) }, 400); }
+      meetings.syncPerson(v, p, meetingSaver(p)).catch(() => {}); return json({ ok: true, ...meetings.status(v, p.id) }, 200);
+    }) },
+    // The "send here" link for any other notetaker. POST makes a new one (the old one stops working).
+    "/api/connectors/link": {
+      GET: withPerson(async (_req, p) => json({ url: `${PUBLIC_URL}/in/${meetings.inboundToken(p.id)}`, ...meetings.inboundStatus(p.id) }, 200)),
+      POST: withPerson(async (_req, p) => json({ url: `${PUBLIC_URL}/in/${meetings.inboundToken(p.id, true)}`, ...meetings.inboundStatus(p.id) }, 200)),
+    },
     "/api/connectors/:vendor/disconnect": { POST: withPerson(async (req, p) => { const v = (req as any).params?.vendor; if (!meetings.isVendor(v)) return json({ error: "unknown" }, 404); meetings.disconnect(v, p.id); return json({ ok: true }, 200); }) },
     // Remind (remind.ts): the card a notification opens, the list, and turning it on for a phone.
     "/remind": withPerson(async (req) => page(req, "remind.html")),
@@ -1175,7 +1222,7 @@ const routed = Bun.serve({
       canCanva: (p) => canva.ready() && !!canva.status(p.id).connected,
       toCanva: (p, file, name) => canva.uploadAsset(p, file, name) }),
     "/connectors": withPerson(async (req) => page(req, "connectors.html")),
-    ...connectorRoutes(withPerson, { save: intakeSaver, keyBoxes: ["metricool", "canva", "google"] }),
+    ...connectorRoutes(withPerson, { save: autoSaver, keyBoxes: ["metricool", "canva", "google", "googlepicker"] }),
     "/api/intake": withPerson(async (_req, p) => { intake.resuggest(p); return json({ items: intake.waiting(p), limit: intake.LIMIT, projects: projects.projectsOf(await loadCatalog()).map((x) => x.name) }, 200); }),
     "/api/intake/keep": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); try { return json(await intake.keep(p, String(b.id ?? ""), { project: b.project ? String(b.project).slice(0, 60) : undefined, private: b.private !== false, remind: !!b.remind, tabs: Array.isArray(b.tabs) ? b.tabs.map((t: any) => ({ keep: !!t?.keep, private: t?.private !== false, remind: !!t?.remind })) : undefined }), 200); } catch (e) { return json({ error: String((e as Error).message) }, 400); } }) },
     "/api/intake/skip": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); await intake.skip(p, String(b.id ?? "")); return json({ ok: true }, 200); }) },
