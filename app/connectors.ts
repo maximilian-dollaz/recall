@@ -2,6 +2,8 @@
 // and the one thing left to do to turn it on. The /connectors page shows this list and nothing else.
 //
 //   Comes in   Granola, Otter      meetings.ts (already built); shown here with their real status
+//              Fathom              meetings.ts: the person pastes their own Fathom API key once
+//              Any other notetaker meetings.ts: a private "send here" link for Zapier or the app's own webhook
 //              Apple Notes         no web API exists, so a script on the Mac reads Notes and saves each note
 //                                  (tools/sync-apple-notes.ts)
 //              Google Drive        this file: the person signs in once (read-only), then new and changed Docs,
@@ -32,7 +34,11 @@ import * as canva from "./canva.ts";
 import type { Person } from "./identity.ts";
 
 export type State = "on" | "ready" | "needs-you" | "shortcut";
-export type Connector = { id: string; name: string; what: string; direction: "in" | "out"; state: State; needs?: string; action?: { label: string; href: string; post?: boolean }; last?: string };
+export type Connector = { id: string; name: string; what: string; direction: "in" | "out"; state: State; needs?: string; action?: { label: string; href: string; post?: boolean }; last?: string;
+  // A box to paste a key into (Fathom), with the steps to find it; `post` takes { key }.
+  key?: { post: string; label: string; steps: string[] };
+  // A private link to copy (any other notetaker); `get` answers { url }, POSTing it makes a new one.
+  link?: { get: string; steps: string[] } };
 type With = (fn: (req: Request, p: Person) => Promise<Response>) => (req: Request) => Promise<Response>;
 export type Saver = (person: Person, input: { notes: string; files: string[]; source: string; sections?: { title: string; text: string }[] }) => Promise<unknown>;
 const json = (d: unknown, status = 200) => Response.json(d, { status });
@@ -173,9 +179,24 @@ export function all(person: { id: string }, opts: { keyBoxes?: string[] } = {}):
   for (const v of Object.keys(meetings.VENDORS) as meetings.Vendor[]) {
     const name = meetings.VENDORS[v].name, st = safe(() => meetings.status(v, person.id), { connected: false } as ReturnType<typeof meetings.status>);
     const connect = { label: `Connect ${name}`, href: `/connect/${v}` };
+    if (meetings.VENDORS[v].key) {
+      const key = { post: `/api/connectors/${v}/key`, label: st.connected ? `Paste a new ${name} key` : `Connect ${name}`,
+        steps: [`Open ${name} on the web and go to Settings, then API Access.`, "Make a new API key and copy it.", "Paste it here. Recall checks it, then your meetings start coming in."] };
+      out.push({ id: v, name, what: `Your ${name} meetings are saved with their summary, action items and transcript.`, direction: "in", key,
+        ...(st.error ? { state: "ready", needs: st.error } : st.connected ? { state: "on", last: st.last_sync } : { state: "ready" }) });
+      continue;
+    }
     out.push({ id: v, name, what: `Your ${name} meetings are saved with their notes and transcript.`, direction: "in",
       ...(st.error ? { state: "ready", needs: st.error, action: connect } : st.connected ? { state: "on", last: st.last_sync } : { state: "ready", action: connect }) });
   }
+  const ln = safe(() => meetings.inboundStatus(person.id), { made: false, saved: 0 } as ReturnType<typeof meetings.inboundStatus>);
+  out.push({ id: "link", name: "Any other notetaker", what: "Fireflies, tl;dv, Zoom, Teams or anything else: send each meeting to your own private Recall link.", direction: "in",
+    state: ln.last ? "on" : "ready", last: ln.last,
+    link: { get: "/api/connectors/link", steps: [
+      "Copy your link below. Keep it to yourself: anyone with it can add to your Recall (they can't read it).",
+      "In Zapier, make a Zap: when your notetaker has a new meeting, use Webhooks by Zapier to POST to this link.",
+      "Send the fields title, notes (or summary), transcript and app. Recall saves it like any other meeting.",
+    ] } });
   const notesLast = safe(appleNotesLast, undefined);
   out.push({ id: "apple-notes", name: "Apple Notes", what: "Notes you write or change on the Mac are saved. Locked notes are skipped.", direction: "in",
     ...(notesLast ? { state: "on", last: notesLast } : { state: "needs-you", needs: "One setup step on the Mac, done by the owner" }) });

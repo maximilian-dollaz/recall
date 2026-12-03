@@ -1,4 +1,9 @@
-// Meeting recorders (Granola, Otter): each person's meetings flow into their own library, on their own.
+// Meeting recorders (Granola, Otter, Fathom, and any other through a "send here" link): each person's meetings
+// flow into their own library, on their own.
+// Fathom has no sign-in for outside apps that gives the transcript, so each person pastes their own Fathom API key
+// once (Fathom: Settings, API Access). It's checked before it's kept.
+// Any other notetaker: each person has a private "send here" link (/in/<link>) that Zapier, or the app's own
+// webhook, posts a meeting to (notes, summary, transcript). The link only saves; it can't read anything.
 // Connect: GET /connect/<vendor> sends the browser to the vendor's sign-in (OAuth through its MCP server, where
 // Recall registers itself as a client); the vendor sends it back to /connect/<vendor>/callback, which the public
 // door finishes without needing a Recall session (an iPhone home-screen app keeps its own sign-in).
@@ -7,7 +12,7 @@
 // takes the whole history, so the librarian files every past meeting and pieces.ts pulls out its ideas.
 // Sign-ins live outside every library (never in git or GBrain): ~/.gbrain/serve/connectors/<person>/<vendor>.json, 600.
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -18,8 +23,9 @@ import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } fr
 import { DATA, TWIN } from "./paths.ts";
 
 export const VENDORS = {
-  granola: { name: "Granola", url: "https://mcp.granola.ai/mcp", scope: undefined as string | undefined },
-  otter: { name: "Otter", url: "https://mcp.otter.ai/mcp", scope: "profile:read conversations:read" },
+  granola: { name: "Granola", url: "https://mcp.granola.ai/mcp", scope: undefined as string | undefined, key: false },
+  otter: { name: "Otter", url: "https://mcp.otter.ai/mcp", scope: "profile:read conversations:read" as string | undefined, key: false },
+  fathom: { name: "Fathom", url: "https://api.fathom.ai/external/v1", scope: undefined as string | undefined, key: true },
 };
 export type Vendor = keyof typeof VENDORS;
 export const isVendor = (v: unknown): v is Vendor => typeof v === "string" && v in VENDORS;
@@ -31,7 +37,7 @@ const BOOT = Date.now();
 
 type Who = { id: string; name: string; email: string };
 type Stored = { redirect?: string; client?: OAuthClientInformationMixed; tokens?: OAuthTokens; verifier?: string; state?: string;
-  connected_at?: string; last_sync?: string; last_error?: string; seen?: string[]; saved?: number; syncing?: string };
+  connected_at?: string; last_sync?: string; last_error?: string; seen?: string[]; saved?: number; syncing?: string; api_key?: string };
 
 const file = (pid: string, v: Vendor) => join(DIR, pid.replace(/[^a-z0-9_-]/gi, "_"), `${v}.json`);
 function read(pid: string, v: Vendor): Stored { try { return JSON.parse(readFileSync(file(pid, v), "utf8")); } catch { return {}; } }
@@ -67,6 +73,7 @@ class Provider implements OAuthClientProvider {
 
 /** The vendor's sign-in page for this person; `redirect` is Recall's callback as their browser sees it. */
 export async function startConnect(v: Vendor, person: Who, redirect: string): Promise<URL> {
+  if (VENDORS[v].key) throw new Error(`${VENDORS[v].name} connects with a key on the Connectors page`);
   const s = read(person.id, v);
   s.state = `${person.id}.${randomBytes(16).toString("hex")}`;
   delete s.tokens; delete s.last_error;
@@ -99,10 +106,21 @@ export function adopt(v: Vendor, pid: string, from: { client?: OAuthClientInform
 
 export function status(v: Vendor, pid: string) {
   const s = read(pid, v);
-  return { connected: !!s.tokens, connected_at: s.connected_at, last_sync: s.last_sync, saved: s.saved ?? 0, syncing: !!s.syncing, error: s.last_error };
+  return { connected: !!(s.tokens || s.api_key), connected_at: s.connected_at, last_sync: s.last_sync, saved: s.saved ?? 0, syncing: !!s.syncing, error: s.last_error };
 }
 export function disconnect(v: Vendor, pid: string) { rmSync(file(pid, v), { force: true }); }
-export const connected = (v: Vendor, pid: string) => existsSync(file(pid, v)) && !!read(pid, v).tokens;
+export const connected = (v: Vendor, pid: string) => existsSync(file(pid, v)) && !!(read(pid, v).tokens || read(pid, v).api_key);
+
+/** Keep this person's key for a vendor that connects with one (Fathom), after checking that it works. */
+export async function setKey(v: Vendor, pid: string, key: string): Promise<void> {
+  if (!VENDORS[v].key) throw new Error(`${VENDORS[v].name} connects by signing in`);
+  key = key.trim().replace(/^bearer\s+/i, "");
+  if (!key || key.length > 500 || /\s/.test(key)) throw new Error(`Paste the whole ${VENDORS[v].name} API key.`);
+  const r = await fathomGet(key, "/meetings", {}).catch((e) => ({ error: String((e as Error).message ?? e) }));
+  if ("error" in r) throw new Error(/401|403/.test(r.error) ? `${VENDORS[v].name} didn't accept that key. Copy it again from Fathom: Settings, API Access.` : `Couldn't reach ${VENDORS[v].name} just now. Try again in a minute.`);
+  const s = read(pid, v);
+  write(pid, v, { ...s, api_key: key, connected_at: new Date().toISOString(), seen: s.seen ?? [], last_error: undefined });
+}
 
 async function withClient<T>(v: Vendor, pid: string, fn: (c: Client) => Promise<T>): Promise<T> {
   const s = read(pid, v);
@@ -194,12 +212,68 @@ async function otterTranscript(c: Client, id: string): Promise<{ text: string; s
   return { text: typeof m?.text === "string" ? m.text : typeof m === "string" ? m : "", summary: m?.summary ?? m?.short_summary };
 }
 
+// ── Fathom ───────────────────────────────────────────────────────────────────
+// GET /meetings pages through { items, next_cursor }; with include_summary, include_transcript and include_action_items
+// each meeting comes whole, so one listing is the whole sync. Those listings count as "heavy" (30 a minute), so pages
+// go slowly and a 429 waits for Retry-After.
+async function fathomGet(key: string, path: string, q: Record<string, string>): Promise<any> {
+  const u = new URL(VENDORS.fathom.url + path); for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
+  for (let attempt = 0; ; attempt++) {
+    const r = await fetch(u, { headers: { "X-Api-Key": key, accept: "application/json" }, signal: AbortSignal.timeout(60_000) });
+    if (r.status === 429 && attempt < 4) { await Bun.sleep(1000 * Math.min(120, Number(r.headers.get("retry-after")) || 30)); continue; }
+    if (!r.ok) throw new Error(`Fathom ${r.status}: ${(await r.text()).slice(0, 160)}`);
+    return r.json();
+  }
+}
+type Body = { notes: string; transcript: string };
+const FATHOM_PAUSE = Number(Bun.env.FATHOM_PAUSE_MS ?? 2500);
+async function fathomList(key: string, since: Date | null): Promise<{ list: Meeting[]; bodies: Map<string, Body> }> {
+  const list: Meeting[] = [], bodies = new Map<string, Body>(); let cursor: string | undefined;
+  for (let page = 0; page < 500; page++) {
+    const d = await fathomGet(key, "/meetings", { include_summary: "true", include_transcript: "true", include_action_items: "true",
+      ...(since ? { created_after: since.toISOString() } : {}), ...(cursor ? { cursor } : {}) });
+    for (const m of (d?.items ?? []) as any[]) {
+      if (m?.recording_id == null) continue;
+      const id = String(m.recording_id);
+      const people = ((m.calendar_invitees ?? []) as any[]).map((i) => i?.name || i?.email).filter(Boolean);
+      list.push({ id, title: String(m.meeting_title || m.title || "Meeting"), date: String(m.recording_start_time || m.scheduled_start_time || m.created_at || ""), attendees: people });
+      const actions = ((m.action_items ?? []) as any[]).filter((a) => a?.description)
+        .map((a) => `- [${a.completed ? "x" : " "}] ${a.description}${a.assignee?.name || a.assignee?.email ? ` (${a.assignee.name || a.assignee.email})` : ""}`);
+      const notes = [m.default_summary?.markdown_formatted ?? "", actions.length ? `### Action items\n\n${actions.join("\n")}` : "", m.share_url ? `Recording: ${m.share_url}` : ""].filter(Boolean).join("\n\n");
+      const transcript = ((m.transcript ?? []) as any[]).map((t) => `${t?.timestamp ? `[${t.timestamp}] ` : ""}${t?.speaker?.display_name ?? "Speaker"}: ${t?.text ?? ""}`).join("\n");
+      bodies.set(id, { notes, transcript });
+    }
+    cursor = d?.next_cursor || undefined; if (!cursor) break;
+    await Bun.sleep(FATHOM_PAUSE);
+  }
+  return { list, bodies };
+}
+
+/** One vendor's meetings, the same shape whichever way the vendor is reached. */
+type Source = { list: (since: Date | null) => Promise<Meeting[]>; body: (m: Meeting) => Promise<Body> };
+async function withSource<T>(v: Vendor, person: Who, fn: (src: Source) => Promise<T>): Promise<T> {
+  if (v === "fathom") {
+    const key = read(person.id, v).api_key; if (!key) throw new Error("Fathom isn't connected");
+    let bodies = new Map<string, Body>();
+    try {
+      return await fn({ list: async (since) => { const r = await fathomList(key, since); bodies = r.bodies; return r.list; }, body: async (m) => bodies.get(m.id) ?? { notes: "", transcript: "" } });
+    } catch (e) { if (/Fathom 40[13]/.test(String(e))) throw new Error("Fathom stopped accepting the key. Paste a new one on the Connectors page."); throw e; }
+  }
+  return withClient(v, person.id, (c) => fn({
+    list: (since) => v === "granola" ? granolaList(c, since) : otterList(c, since),
+    body: async (m) => {
+      if (v === "granola") return { notes: await granolaNotes(c, m.id), transcript: await granolaTranscript(c, m.id, person.name) };
+      const t = await otterTranscript(c, m.id); return { notes: t.summary ?? m.summary ?? "", transcript: t.text };
+    },
+  }));
+}
+
 export type Saver = (person: Who, input: { notes: string; files: string[]; source: string }) => Promise<unknown>;
 
 /** Fetch this person's new meetings from one vendor and save each one. Returns how many were saved. */
 export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<number> {
   const s = read(person.id, v);
-  if (!s.tokens) return 0;
+  if (!s.tokens && !s.api_key) return 0;
   // One sync at a time per person and vendor (a first sync of hundreds of meetings takes a while).
   // A sync this process started is still running; one from before a restart is over and picks up where it stopped.
   if (s.syncing && Date.parse(s.syncing) >= BOOT) return 0;
@@ -208,27 +282,19 @@ export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<n
   const seen = new Set(s.seen ?? []);
   let saved = 0;
   try {
-    saved = await withClient(v, person.id, async (c) => {
-      const listed = v === "granola" ? await granolaList(c, since) : await otterList(c, since);
+    saved = await withSource(v, person, async (src) => {
+      const listed = await src.list(since);
       // The twin takes a handful per sync, so a test never pulls (and pays to sort) someone's whole history.
       const fresh = listed.filter((m) => !seen.has(m.id)).slice(0, TWIN ? 8 : Infinity);
       console.log(`[meetings] ${person.id} ${v}: ${fresh.length} new of ${listed.length} listed`);
       let n = 0;
       for (const m of fresh) {
-        let notes = "", transcript = "";
-        if (v === "granola") { notes = await granolaNotes(c, m.id); transcript = await granolaTranscript(c, m.id, person.name); }
-        else { const t = await otterTranscript(c, m.id); notes = t.summary ?? m.summary ?? ""; transcript = t.text; }
+        const { notes, transcript } = await src.body(m);
         // An empty recording (a few words, no summary) is not worth a page.
         if (!notes.trim() && transcript.replace(/\[[^\]]*\]|Speaker[^:\n]{0,20}:|\s/g, "").length < 200) {
           seen.add(m.id); patch(person.id, v, (x) => { x.seen = [...seen]; }); continue;
         }
-        const day = m.date ? (isNaN(Date.parse(m.date)) ? m.date : new Date(m.date).toISOString().slice(0, 10)) : "";
-        const md = [`# ${m.title}`, [day && `Date: ${day}`, m.attendees.length && `With: ${m.attendees.join(", ")}`, `From ${VENDORS[v].name}`].filter(Boolean).join("  \n"),
-          "", "## Notes", "", notes || "(no notes)", ...(transcript ? ["", "## Transcript", "", transcript] : [])].join("\n");
-        const tmp = join(tmpdir(), `meeting-${person.id}-${v}-${m.id.replace(/[^\w-]/g, "_")}`); mkdirSync(tmp, { recursive: true });
-        const path = join(tmp, `${`${day} ${m.title}`.trim().replace(/[/\\:*?"<>|]+/g, "-").slice(0, 90) || "Meeting"}.md`); writeFileSync(path, md);
-        try { await save(person, { notes: `Meeting from ${VENDORS[v].name}: ${m.title}${day ? ` (${day})` : ""}.`, files: [path], source: `meeting:${v}` }); }
-        finally { rmSync(tmp, { recursive: true, force: true }); }
+        await saveMeeting(person, save, m, { notes, transcript }, v, VENDORS[v].name);
         seen.add(m.id); n++;
         patch(person.id, v, (x) => { x.seen = [...seen]; x.saved = (x.saved ?? 0) + 1; }); // a crash mid-run never saves a meeting twice
       }
@@ -242,4 +308,63 @@ export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<n
     console.error(`[meetings] ${person.id} ${v}: ${msg}`);
   } finally { patch(person.id, v, (x) => { delete x.syncing; }); }
   return saved;
+}
+
+/** One meeting as a markdown page in this person's library, filed like any other save. */
+async function saveMeeting(person: Who, save: Saver, m: Meeting, b: Body, source: string, from: string) {
+  const day = m.date ? (isNaN(Date.parse(m.date)) ? m.date : new Date(m.date).toISOString().slice(0, 10)) : "";
+  const md = [`# ${m.title}`, [day && `Date: ${day}`, m.attendees.length && `With: ${m.attendees.join(", ")}`, `From ${from}`].filter(Boolean).join("  \n"),
+    "", "## Notes", "", b.notes || "(no notes)", ...(b.transcript ? ["", "## Transcript", "", b.transcript] : [])].join("\n");
+  const tmp = join(tmpdir(), `meeting-${person.id}-${source}-${m.id.replace(/[^\w-]/g, "_")}-${randomBytes(4).toString("hex")}`); mkdirSync(tmp, { recursive: true });
+  const path = join(tmp, `${`${day} ${m.title}`.trim().replace(/[/\\:*?"<>|]+/g, "-").slice(0, 90) || "Meeting"}.md`); writeFileSync(path, md);
+  try { await save(person, { notes: `Meeting from ${from}: ${m.title}${day ? ` (${day})` : ""}.`, files: [path], source: `meeting:${source}` }); }
+  finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// ── Any other notetaker: a private "send here" link ─────────────────────────
+// The link is /in/<person id>.<secret>. Making a new one stops the old one. Kept with the person's sign-ins (600).
+type Inbound = { secret?: string; made?: string; last?: string; saved?: number };
+const inboundFile = (pid: string) => join(DIR, pid.replace(/[^a-z0-9_-]/gi, "_"), "inbound.json");
+function readInbound(pid: string): Inbound { try { return JSON.parse(readFileSync(inboundFile(pid), "utf8")); } catch { return {}; } }
+function writeInbound(pid: string, x: Inbound) { const f = inboundFile(pid); mkdirSync(join(f, ".."), { recursive: true, mode: 0o700 }); writeFileSync(f, JSON.stringify(x, null, 2), { mode: 0o600 }); }
+const linkOf = (pid: string, secret: string) => `${pid}.${secret}`;
+/** This person's link token, made the first time it's asked for. `fresh` makes a new one (the old one stops). */
+export function inboundToken(pid: string, fresh = false): string {
+  const x = readInbound(pid);
+  if (!x.secret || fresh) { x.secret = randomBytes(24).toString("base64url"); x.made = new Date().toISOString(); writeInbound(pid, x); }
+  return linkOf(pid, x.secret);
+}
+export function inboundStatus(pid: string) { const x = readInbound(pid); return { made: !!x.secret, last: x.last, saved: x.saved ?? 0 }; }
+/** The person a link belongs to, or null. Compared in constant time. */
+export function inboundPerson(token: string): string | null {
+  const i = token.lastIndexOf("."); if (i <= 0) return null;
+  const pid = token.slice(0, i), secret = readInbound(pid).secret; if (!secret) return null;
+  const a = Buffer.from(token), b = Buffer.from(linkOf(pid, secret));
+  return a.length === b.length && timingSafeEqual(a, b) ? pid : null;
+}
+const pick = (o: any, ...keys: string[]) => { for (const k of keys) { const v = k.split(".").reduce((x, p) => x?.[p], o); if (v != null && v !== "") return v; } return undefined; };
+const asText = (v: unknown): string => v == null ? "" : typeof v === "string" ? v
+  : Array.isArray(v) ? v.map((t: any) => typeof t === "string" ? t : t && (t.text || t.sentence) ? `${t.speaker_name ?? t.speaker?.display_name ?? t.speaker ?? "Speaker"}: ${t.text ?? t.sentence}` : JSON.stringify(t)).join("\n")
+  : typeof v === "object" ? (pick(v, "markdown_formatted", "markdown", "text", "overview") as string) ?? JSON.stringify(v) : String(v);
+
+/** A meeting posted to someone's link: JSON (title, notes or summary, transcript, date, attendees, app), a form, or plain text. */
+export async function receive(req: Request, person: Who, save: Saver): Promise<{ title: string }> {
+  const type = req.headers.get("content-type") ?? "";
+  let b: any;
+  if (type.includes("json")) b = await req.json().catch(() => { throw new Error("That wasn't readable JSON."); });
+  else if (type.includes("form")) b = Object.fromEntries((await req.formData()).entries());
+  else b = { notes: await req.text() };
+  if (Array.isArray(b)) b = b[0];
+  b = b?.data && typeof b.data === "object" && !Array.isArray(b.data) ? { ...b, ...b.data } : b ?? {};
+  const notes = asText(pick(b, "notes", "summary", "default_summary", "overview", "body", "text", "content"));
+  const transcript = asText(pick(b, "transcript", "sentences", "transcript_text"));
+  if ((notes + transcript).trim().length < 20) throw new Error("Nothing to save: send the meeting's notes, summary or transcript.");
+  const app = String(pick(b, "app", "source", "from") ?? "").trim().slice(0, 40) || "another notetaker";
+  const title = String(pick(b, "title", "meeting_title", "name", "subject", "topic") ?? "").trim().slice(0, 200) || `Meeting from ${app}`;
+  const att = pick(b, "attendees", "participants", "calendar_invitees");
+  const attendees = (Array.isArray(att) ? att : typeof att === "string" ? att.split(",") : []).map((a: any) => String(typeof a === "string" ? a : a?.name || a?.email || a?.displayName || "").trim()).filter(Boolean).slice(0, 50);
+  const date = String(pick(b, "date", "start_time", "started_at", "recording_start_time", "created_at") ?? new Date().toISOString());
+  await saveMeeting(person, save, { id: randomBytes(6).toString("hex"), title, date, attendees }, { notes, transcript }, "link", app);
+  const x = readInbound(person.id); x.last = new Date().toISOString(); x.saved = (x.saved ?? 0) + 1; writeInbound(person.id, x);
+  return { title };
 }

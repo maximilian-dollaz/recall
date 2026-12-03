@@ -101,7 +101,7 @@
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const CHIP = { on: 'On', ready: 'Ready to connect', 'needs-you': 'Needs you', shortcut: 'Uses the shortcut' };
-const NAMES = { drive: 'Google Drive', canva: 'Canva', granola: 'Granola', otter: 'Otter' };
+const NAMES = { drive: 'Google Drive', canva: 'Canva', granola: 'Granola', otter: 'Otter', fathom: 'Fathom' };
 const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
 
 function card(c) {
@@ -114,8 +114,36 @@ function card(c) {
     + '<p class="what">' + esc(c.what) + '</p>'
     + (c.needs ? '<p class="needs">Needs: ' + esc(c.needs) + '</p>' : '')
     + (c.last && when(c.last) ? '<p class="last">' + (c.id === 'metricool' ? 'Key saved ' : 'Last ') + esc(when(c.last)) + '</p>' : '')
+    + (c.key ? '<details class="more"' + (c.state === 'on' ? '' : ' open') + '><summary>' + esc(c.key.label) + '</summary><ol class="steps">' + c.key.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>'
+        + '<div class="field"><input class="inp" type="password" autocomplete="off" placeholder="Paste the key" data-key-for="' + esc(c.key.post) + '"></div>'
+        + '<button class="act go" data-save-key="' + esc(c.key.post) + '">Save and connect</button><p class="last" data-key-said></p></details>' : '')
+    + (c.link ? '<details class="more"><summary>Get my link</summary><ol class="steps">' + c.link.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>'
+        + '<div class="field"><div class="copyrow"><code data-link="' + esc(c.link.get) + '">Loading.</code><button class="copy" data-from-link>Copy</button></div></div>'
+        + '<button class="act" data-new-link="' + esc(c.link.get) + '">Make a new link (the old one stops)</button></details>' : '')
     + act + '</div>';
 }
+// A pasted key: checked by the server before it's kept; the box is emptied either way.
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-save-key]'); if (!b) return;
+  const box = b.closest('.card').querySelector('input[data-key-for]'), said = b.closest('.card').querySelector('[data-key-said]');
+  b.disabled = true; said.textContent = 'Checking the key.';
+  const r = await fetch(b.dataset.saveKey, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: box.value }) }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {}; box.value = ''; b.disabled = false;
+  if (r && r.ok) { $('#note').textContent = 'Connected. Your meetings are coming in.'; $('#note').hidden = false; load(); } else said.textContent = d.error || 'That did not work. Try again.';
+});
+// The private link: fetched only when the person opens it.
+async function showLink(code, post) {
+  const r = await fetch(code.dataset.link, post ? { method: 'POST' } : {}).catch(() => null);
+  const d = r && r.ok ? await r.json() : {}; code.textContent = d.url || 'The link did not load. Try again.';
+}
+document.addEventListener('toggle', (e) => { const c = e.target.querySelector && e.target.querySelector('code[data-link]'); if (c && e.target.open && c.textContent === 'Loading.') showLink(c); }, true);
+document.addEventListener('click', async (e) => {
+  const n = e.target.closest('button[data-new-link]'); if (n) { n.disabled = true; await showLink(n.closest('.card').querySelector('code[data-link]'), true); n.disabled = false; return; }
+  const c = e.target.closest('button[data-from-link]'); if (!c) return;
+  const text = c.closest('.copyrow').querySelector('code').textContent;
+  try { await navigator.clipboard.writeText(text); c.textContent = 'Copied'; } catch { c.textContent = 'Select it'; }
+  setTimeout(() => { c.textContent = 'Copy'; }, 2000);
+});
 
 async function load() {
   const r = await fetch('/api/connectors/all').catch(() => null);
@@ -169,7 +197,7 @@ $('#rt-save').addEventListener('click', async () => {
   b.disabled = false;
 });
 document.addEventListener('click', async (e) => {
-  const c = e.target.closest('button.copy'); if (!c) return;
+  const c = e.target.closest('button.copy:not([data-from-link])'); if (!c) return;
   const text = c.dataset.copy ?? document.getElementById(c.dataset.from)?.textContent ?? '';
   try { await navigator.clipboard.writeText(text); c.textContent = 'Copied'; } catch { c.textContent = 'Select it'; }
   setTimeout(() => { c.textContent = 'Copy'; }, 2000);

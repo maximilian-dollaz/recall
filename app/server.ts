@@ -966,6 +966,23 @@ async function meetingsReturn(req: Request, u: URL, v: meetings.Vendor): Promise
   return done(true, "Your meetings are coming in to Recall. You can close this page.");
 }
 
+/** POST /in/<link>: a meeting from any notetaker (Zapier or the app's own webhook). GET says what the link is for. */
+async function inboundDoor(req: Request, token: string): Promise<Response> {
+  const pid = meetings.inboundPerson(token);
+  if (!pid) return Response.json({ error: "This Recall link doesn't work any more. Copy the new one from Recall's Connectors page." }, { status: 404 });
+  if (req.method === "GET") return doorPage("Your Recall link", "This is a private link for sending meetings into your Recall. Paste it into Zapier or your notetaker's webhook setting. Keep it to yourself.");
+  if (req.method !== "POST") return new Response("not found", { status: 404 });
+  const people = await listPeople();
+  const email = Object.entries(people.people).find(([, r]) => r.id === pid && !r.alias_of)?.[0];
+  const p = email ? await whoIs("127.0.0.1", email) : null;
+  if (!p) return Response.json({ error: "This Recall link doesn't work any more." }, { status: 404 });
+  try { const r = await meetings.receive(req, p, meetingSaver(p)); console.log(`[meetings] ${p.id}: saved "${r.title.slice(0, 60)}" from their link`); return Response.json({ ok: true, saved: r.title }); }
+  catch (e) {
+    if ((e as any)?.code === "intake-full") return Response.json({ error: "Recall has 10 new items waiting for you. Open Recall's New tab, then send this again." }, { status: 429 });
+    return Response.json({ error: String((e as Error).message ?? e).slice(0, 200) }, { status: 400 });
+  }
+}
+
 /** Calls the inner API as one person, for the connector (mcp.ts): the same calls the page makes, as them. */
 const innerAs = (email: string): mcp.Inner => async (path, init = {}) => {
   const headers = new Headers({ "x-client-ip": "127.0.0.1", "x-tailscale-login": email });
@@ -1023,6 +1040,8 @@ const door = Bun.serve({
     // Back from Granola's sign-in. On an iPhone this can open in a browser that isn't signed in to Recall
     // (a home-screen app keeps its own sign-in), so the one-time state from the sign-in names the person.
     { const m = u.pathname.match(/^\/connect\/(granola|otter)\/callback$/); if (m && req.method === "GET") return meetingsReturn(req, u, m[1] as meetings.Vendor); }
+    // Any other notetaker: a person's private "send here" link saves one meeting into their library (meetings.ts).
+    { const m = u.pathname.match(/^\/in\/([A-Za-z0-9_.-]{20,120})$/); if (m) return inboundDoor(req, m[1]); }
     // Outside agents (Grok Bot): the person's agent key opens Recall's connector as that person (mcp.ts).
     if (u.pathname === "/mcp") {
       const agent = await mcp.emailForAgentKey(mcp.bearer(req));
@@ -1147,6 +1166,18 @@ const routed = Bun.serve({
     },
     "/api/connectors": withPerson(async (_req, p) => json(Object.fromEntries((Object.keys(meetings.VENDORS) as meetings.Vendor[]).map((v) => [v, meetings.status(v, p.id)])), 200)),
     "/api/connectors/:vendor/sync": { POST: withPerson(async (req, p) => { const v = (req as any).params?.vendor; if (!meetings.isVendor(v)) return json({ error: "unknown" }, 404); meetings.syncPerson(v, p, meetingSaver(p)).catch(() => {}); return json({ ok: true, started: true }, 200); }) },
+    // Fathom: the person pastes their own API key once; it's checked, then their meetings start coming in.
+    "/api/connectors/:vendor/key": { POST: withPerson(async (req, p) => {
+      const v = (req as any).params?.vendor; if (!meetings.isVendor(v) || !meetings.VENDORS[v].key) return json({ error: "unknown" }, 404);
+      const b: any = await req.json().catch(() => ({}));
+      try { await meetings.setKey(v, p.id, String(b.key ?? "")); } catch (e) { return json({ error: String((e as Error).message ?? e) }, 400); }
+      meetings.syncPerson(v, p, meetingSaver(p)).catch(() => {}); return json({ ok: true, ...meetings.status(v, p.id) }, 200);
+    }) },
+    // The "send here" link for any other notetaker. POST makes a new one (the old one stops working).
+    "/api/connectors/link": {
+      GET: withPerson(async (_req, p) => json({ url: `${PUBLIC_URL}/in/${meetings.inboundToken(p.id)}`, ...meetings.inboundStatus(p.id) }, 200)),
+      POST: withPerson(async (_req, p) => json({ url: `${PUBLIC_URL}/in/${meetings.inboundToken(p.id, true)}`, ...meetings.inboundStatus(p.id) }, 200)),
+    },
     "/api/connectors/:vendor/disconnect": { POST: withPerson(async (req, p) => { const v = (req as any).params?.vendor; if (!meetings.isVendor(v)) return json({ error: "unknown" }, 404); meetings.disconnect(v, p.id); return json({ ok: true }, 200); }) },
     // Remind (remind.ts): the card a notification opens, the list, and turning it on for a phone.
     "/remind": withPerson(async (req) => page(req, "remind.html")),
