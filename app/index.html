@@ -523,6 +523,10 @@ function show(which) {
   tabs[which]?.scrollIntoView({ inline: 'center', block: 'nearest' }); // seven tabs scroll sideways on a phone: the open one is always in view
   try { localStorage.setItem('cl-tab', which); } catch {}
 }
+// This version of Recall shows Save, Find, Clarify and Improve (Max, 4 Dec 2026). Today, Remind and Agents stay in the
+// code, ready to come back: RECALL_MORE_TABS=1 on the server shows them again.
+const MORE_TABS = !!window.RECALL_MORE_TABS;
+if (!MORE_TABS) for (const k of ['today', 'reminders', 'agents']) { tabs[k].remove(); delete tabs[k]; }
 for (const k of Object.keys(tabs)) tabs[k].onclick = () => show(k);
 window.showTab = (k) => { if (tabs[k]) show(k); };
 // The home-screen app stays open for days: refresh Find whenever it comes back to the front.
@@ -1463,7 +1467,7 @@ function boardItem(it, team, full_, thumb) {
       ${place ? `<p class="cap">In ${esc(place)}</p>` : ''}
       ${meta ? `<p class="cap">${meta}</p>` : ''}
       ${(it.tags || []).length ? `<div class="chips">${it.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
-      <div class="sh-links">${window.Visualize?.isOpen() ? '<button id="shviz">Add to Creator mode</button>' : ''}${team ? '' : '<button id="shmore">Details</button><button id="shagent">Hand to an agent</button><button id="shdel">Delete</button>'}</div>
+      <div class="sh-links">${window.Visualize?.isOpen() ? '<button id="shviz">Add to Creator mode</button>' : ''}${team ? '' : '<button id="shmore">Details</button>' + (MORE_TABS ? '<button id="shagent">Hand to an agent</button>' : '') + '<button id="shdel">Delete</button>'}</div>
     </div></div>`;
   const rest = sh.querySelector('.sh-rest'), arrow = sh.querySelector('.sh-more');
   // The whole thing, as soon as it opens (Max, 1 Dec): the transcript of a meeting or a recorded note, the text of a
@@ -1555,7 +1559,7 @@ async function openItem(id, quiet, passage) {
     <div class="actions">
       <button class="primary" id="share">Send</button>
       <button id="copy">Copy text</button>
-      <button id="toagent">Hand to an agent</button>
+      ${MORE_TABS ? '<button id="toagent">Hand to an agent</button>' : ''}
       ${d.url ? `<a href="${esc(d.url)}" target="_blank">Open link</a>` : ''}
       ${others.map(f => `<a href="/files/${encodeURIComponent(f)}" target="_blank">${esc(f.split('/').pop())}</a>`).join('')}
     </div>
@@ -1582,7 +1586,7 @@ async function openItem(id, quiet, passage) {
     } catch (e) { if (e.name !== 'AbortError') { $('#share').textContent = 'Couldn\'t share'; } }
   };
   // Hand this save to an agent: it works from the title, your note and the summary (agents.ts).
-  $('#toagent').onclick = async () => { const b = $('#toagent'); if (b.dataset.run) return openAgents(b.dataset.run); b.disabled = true; b.textContent = 'Handing over…';
+  if ($('#toagent')) $('#toagent').onclick = async () => { const b = $('#toagent'); if (b.dataset.run) return openAgents(b.dataset.run); b.disabled = true; b.textContent = 'Handing over…';
     const run = await handToAgent({ kind: 'item', id }); b.disabled = false;
     if (run) { b.dataset.run = run.id; b.textContent = 'With an agent. Open'; } else b.textContent = 'Hand to an agent'; };
   $('#copy').onclick = async () => { try { await navigator.clipboard.writeText((d.title + '\n\n' + (d.markdown||'')).trim()); $('#copy').textContent = 'Copied'; } catch { $('#copy').textContent = 'Select and copy'; } };
@@ -1688,8 +1692,8 @@ refreshCueCount(); setInterval(refreshCueCount, 30000);
 // Agents waiting on your call: the count on the Agents tab.
 window.setAgentCount = (n) => { const b = $('#agent-count'); b.textContent = n || ''; b.hidden = !n; };
 const refreshAgentCount = () => fetch('/api/agents?count=1').then(r => r.json()).then(d => setAgentCount(d.waiting)).catch(() => {});
-refreshAgentCount(); setInterval(refreshAgentCount, 30000);
-window.openAgents = (run) => { agentRun = run || null; show('agents'); };
+if (MORE_TABS) { refreshAgentCount(); setInterval(refreshAgentCount, 30000); }
+window.openAgents = (run) => { if (!tabs.agents) return; agentRun = run || null; show('agents'); };
 
 
 </script>

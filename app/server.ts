@@ -1104,13 +1104,16 @@ const isOwner = async (p: Person) => (await listPeople()).owner === p.email;
 const settingsPage = async (req: Request, p: Person) => await isOwner(p) ? keysPage(new URL(req.url).searchParams.get("key") ?? "") : new Response(`Only ${OWNER_NAME} can open this page.`, { status: 403 });
 const saveKey = async (req: Request, p: Person) => await isOwner(p) ? saveServiceKey(await req.json().catch(() => ({})), p.id) : json({ error: `Only ${OWNER_NAME} can change keys.` }, 403);
 
+// Today, Remind and Agents are off in this version of Recall (Max, 4 Dec 2026); RECALL_MORE_TABS=1 shows them again.
+const MORE_TABS = /^(1|true|yes|on)$/i.test(Bun.env.RECALL_MORE_TABS ?? "");
+
 // A page, checked against the copy the phone already has: unchanged → "304", nothing re-sent.
 // Each script and style address carries its file's version (?v=…): Cloudflare tells browsers to keep /static
 // files for hours, so a changed file must get a new address or a phone keeps running the old one with the new page.
 function page(req: Request, name: string): Response {
   // This install's address and owner, so the pages read right on anyone's Recall.
   const html = readFileSync(join(import.meta.dir, name), "utf8").replaceAll("{{HOST}}", PUBLIC_HOST).replaceAll("{{OWNER}}", OWNER_NAME)
-    .replace("</head>", `<script>window.RECALL_OWNER = ${JSON.stringify(OWNER_NAME)};</script></head>`).replace(/(["'])\/static\/ui\/([a-z0-9-]+\.(?:js|css))\1/g, (_m, q, f) => {
+    .replace("</head>", `<script>window.RECALL_OWNER = ${JSON.stringify(OWNER_NAME)};${MORE_TABS ? " window.RECALL_MORE_TABS = true;" : ""}</script></head>`).replace(/(["'])\/static\/ui\/([a-z0-9-]+\.(?:js|css))\1/g, (_m, q, f) => {
     try { return `${q}/static/ui/${f}?v=${Math.floor(statSync(join(import.meta.dir, "static/ui", f)).mtimeMs).toString(36)}${q}`; } catch { return `${q}/static/ui/${f}${q}`; }
   });
   const tag = `"${Bun.hash(html).toString(36)}"`;
