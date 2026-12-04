@@ -68,14 +68,15 @@
   <div class="list">
     <div class="card" id="grok">
       <div class="head"><div class="name">Grok Bot</div><span class="chip" id="grok-chip">Ready to connect</span></div>
-      <p class="what">Your Grok Bot can search your Recall, read your meetings, save notes and answer Recall's agents. It sees your library only, never anyone else's.</p>
+      <p class="what">Your Grok bots can search your Recall, read your meetings, save notes and hand work to each other. They see your library only, never anyone else's.</p>
       <button class="act go" id="grok-make">Make my Grok key</button>
       <div id="grok-made" hidden>
         <ol class="steps">
-          <li>On this computer, open <b>Grok Bot</b> and open your bot.</li>
+          <li>On this computer, open <b>Grok Bot</b> and open one of your team's bots.</li>
           <li>Open <b>Connect apps</b>. At the bottom, add a <b>custom connector</b>.</li>
           <li>Paste each line below into its box. Use the Copy buttons.</li>
-          <li>Save. Then ask your bot: <i>"Use Recall to list my recent meetings."</i></li>
+          <li>Save. Do the same for each of your team's bots while this key is on screen.</li>
+          <li>Then ask any of them: <i>"Use Recall to list my recent meetings."</i></li>
         </ol>
         <div class="field"><p class="lab">Name</p><div class="copyrow"><code>Recall</code><button class="copy" data-copy="Recall">Copy</button></div></div>
         <div class="field"><p class="lab">Server URL</p><div class="copyrow"><code id="grok-url"></code><button class="copy" data-from="grok-url">Copy</button></div></div>
@@ -83,19 +84,22 @@
         <div class="field"><p class="lab">Header value</p><div class="copyrow"><code id="grok-key"></code><button class="copy" data-from="grok-key">Copy</button></div></div>
         <p class="warn">This key is shown once. Anyone with it can read your Recall, so paste it only into your own Grok Bot. Lost it? Make a new one here; the old one stops working.</p>
       </div>
-      <details class="more" id="grok-routine">
-        <summary>Start your bot when a meeting lands (optional)</summary>
-        <ol class="steps">
-          <li>In Grok Bot, ask your bot: <i>"Make a routine with a webhook trigger that reads the new meeting from Recall and works on its action items."</i></li>
-          <li>Open the routine. Under <b>Webhook</b>, copy its URL and its key, and paste them here.</li>
-        </ol>
-        <div class="field"><p class="lab">Routine URL</p><input class="inp" id="rt-url" placeholder="https://…" autocomplete="off"></div>
-        <div class="field"><p class="lab">Routine key</p><input class="inp" id="rt-key" type="password" autocomplete="off"></div>
-        <button class="act" id="rt-save">Save and send a test</button>
-        <p class="last" id="rt-status"></p>
-      </details>
     </div>
   </div>
+  <h2>Your Grok team</h2>
+  <p class="lead">Three ready-made bots with one job each. They work together through your Recall, and they never send anything for you unless you ask.</p>
+  <div class="list" id="team"><p class="empty">Loading.</p></div>
+  <div class="card" id="board-card" style="margin-top:10px" hidden>
+    <div class="head"><div class="name">What your team is doing</div></div>
+    <div id="board"></div>
+  </div>
+  <details class="more" id="links" hidden>
+    <summary>Team links (only you see this)</summary>
+    <p class="what">Paste each bot's share link from Grok Bot (Share, Create a copy, Publish, Copy link). Everyone's Add to Grok button uses it.</p>
+    <div id="link-fields"></div>
+    <button class="act" id="links-save">Save links</button>
+    <p class="last" id="links-status"></p>
+  </details>
 </div>
 <script>
 const $ = (s) => document.querySelector(s);
@@ -205,8 +209,6 @@ async function grokStatus() {
   const r = await fetch('/api/agent-key').catch(() => null); const d = r && r.ok ? await r.json() : {};
   $('#grok-url').textContent = d.url || (location.origin + '/mcp');
   if (d.has_key) { $('#grok-chip').textContent = d.used ? 'On' : 'Key made'; $('#grok-chip').className = 'chip' + (d.used ? ' on' : ''); $('#grok-make').textContent = 'Make a new Grok key'; }
-  const rt = await fetch('/api/grok-routine').then((x) => x.json()).catch(() => ({}));
-  $('#rt-status').textContent = rt.connected ? ('Routine saved' + (rt.last ? '; last started ' + when(rt.last) : '') + (rt.last_error ? '. Last try failed: ' + rt.last_error : '')) : '';
 }
 $('#grok-make').addEventListener('click', async () => {
   const b = $('#grok-make'); b.disabled = true;
@@ -216,15 +218,55 @@ $('#grok-make').addEventListener('click', async () => {
   $('#grok-url').textContent = d.url; $('#grok-key').textContent = 'Bearer ' + d.key;
   $('#grok-made').hidden = false; b.hidden = true; $('#grok-chip').textContent = 'Key made';
 });
-$('#rt-save').addEventListener('click', async () => {
-  const b = $('#rt-save'); b.disabled = true;
-  const r = await fetch('/api/grok-routine', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: $('#rt-url').value, key: $('#rt-key').value }) }).catch(() => null);
+// The team: an Add to Grok button per bot, its wake-up (routine webhook), and what the bots handed each other.
+const STATUS = { open: 'Waiting', working: 'Working', needs_you: 'Needs you', done: 'Done' };
+const WHO = { insight: 'Insight', doer: 'Doer', followthrough: 'Follow-through', person: 'you' };
+async function teamLoad() {
+  const d = await fetch('/api/grok-team').then((x) => x.json()).catch(() => null);
+  if (!d || !d.bots) { $('#team').innerHTML = '<p class="empty">Could not load your team.</p>'; return; }
+  $('#team').innerHTML = d.bots.map((b) => {
+    const rt = b.routine || {};
+    const chip = rt.last_error ? '<span class="chip needs-you">Needs you</span>' : rt.connected ? '<span class="chip on">Awake</span>' : '<span class="chip">Not added yet</span>';
+    const add = b.link ? `<a class="act go" href="${esc(b.link)}" target="_blank" rel="noopener">Add ${esc(b.name)} to Grok</a>` : '<p class="needs">The Add to Grok link is coming soon.</p>';
+    const ask = b.id === 'followthrough' ? 'reads new meetings from Recall and keeps track of what was promised' : b.id === 'doer' ? 'reads its cards on the Recall team board and does them' : 'reads the new meeting from Recall and finds one insight';
+    const st = rt.connected ? ('Wake-up saved' + (rt.last ? '; last woke ' + when(rt.last) : '') + (rt.last_error ? '. Last try failed: ' + rt.last_error : '')) : '';
+    return `<div class="card"><div class="head"><div class="name">${esc(b.name)}</div>${chip}</div>
+      <p class="what">${esc(b.line)}</p><p class="needs">Wakes ${esc(b.wakes)}.</p>${add}
+      <details class="more"><summary>Wake ${esc(b.name)} from Recall</summary>
+        <ol class="steps"><li>In Grok Bot, open ${esc(b.name)}, then its routine with a <b>Webhook</b> trigger (the template comes with one${b.id === 'followthrough' ? '; skip this and it still runs each morning' : ''}). No routine? Ask it: <i>"Make a routine with a webhook trigger that ${ask}."</i></li>
+        <li>Under <b>Webhook</b>, copy its URL and its key, and paste them here.</li></ol>
+        <div class="field"><p class="lab">Routine URL</p><input class="inp" data-url="${b.id}" placeholder="https://…" autocomplete="off"></div>
+        <div class="field"><p class="lab">Routine key</p><input class="inp" data-key="${b.id}" type="password" autocomplete="off"></div>
+        <button class="act" data-save="${b.id}">Save and send a test</button>
+        <p class="last" data-status="${b.id}">${esc(st)}</p>
+      </details></div>`;
+  }).join('');
+  const cards = d.cards || [];
+  $('#board-card').hidden = !cards.length;
+  $('#board').innerHTML = cards.map((c) => `<p class="last"><b>${esc(STATUS[c.status] || c.status)}</b> · ${esc(WHO[c.from] || c.from)} → ${esc(WHO[c.to] || c.to)}: ${esc(c.title)}${c.result ? '<br>' + esc(c.result) : ''}</p>`).join('');
+  if (d.owner) {
+    $('#links').hidden = false;
+    $('#link-fields').innerHTML = d.bots.map((b) => `<div class="field"><p class="lab">${esc(b.name)}</p><input class="inp" data-link="${b.id}" value="${esc(b.link || '')}" placeholder="https://…" autocomplete="off"></div>`).join('');
+  }
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-save]'); if (!b) return;
+  const bot = b.dataset.save, say = (t) => { document.querySelector(`[data-status="${bot}"]`).textContent = t; };
+  b.disabled = true;
+  const r = await fetch('/api/grok-routine', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ bot, url: document.querySelector(`[data-url="${bot}"]`).value, key: document.querySelector(`[data-key="${bot}"]`).value }) }).catch(() => null);
   const d = r ? await r.json().catch(() => ({})) : {};
-  if (!r || !r.ok) { $('#rt-status').textContent = d.error || 'That did not work.'; b.disabled = false; return; }
-  $('#rt-key').value = '';
-  const t = await fetch('/api/grok-routine/test', { method: 'POST' }).catch(() => null);
-  $('#rt-status').textContent = t && t.ok ? 'Saved. Your bot got a test; new meetings will start it.' : 'Saved, but the test did not reach your bot. Check the URL and key.';
+  if (!r || !r.ok) { say(d.error || 'That did not work.'); b.disabled = false; return; }
+  document.querySelector(`[data-key="${bot}"]`).value = '';
+  const t = await fetch('/api/grok-routine/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ bot }) }).catch(() => null);
+  say(t && t.ok ? 'Saved. Your bot got a test message.' : 'Saved, but the test did not reach your bot. Check the URL and key.');
   b.disabled = false;
+});
+$('#links-save').addEventListener('click', async () => {
+  const body = {}; document.querySelectorAll('[data-link]').forEach((i) => { body[i.dataset.link] = i.value; });
+  const r = await fetch('/api/grok-team/links', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  $('#links-status').textContent = r && r.ok ? 'Saved. Everyone sees the Add to Grok buttons now.' : (d.error || 'That did not work.');
+  if (r && r.ok) teamLoad();
 });
 document.addEventListener('click', async (e) => {
   const c = e.target.closest('button.copy:not([data-from-link])'); if (!c) return;
@@ -233,6 +275,7 @@ document.addEventListener('click', async (e) => {
   setTimeout(() => { c.textContent = 'Copy'; }, 2000);
 });
 grokStatus();
+teamLoad();
 </script>
 </body>
 </html>
