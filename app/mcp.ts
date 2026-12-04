@@ -9,8 +9,12 @@
 //   How             Every tool is a call to this app's own inner API as that person, the same calls the page makes,
 //                   so the rules that hold for the page hold here.
 //
-// The other direction: when a meeting is filed, Recall can start a Grok Bot routine (its webhook URL and key,
-// pasted once by the person: POST /api/grok-routine). The routine then reads the meeting through this connector.
+// The other direction: Recall wakes the person's Grok team (team.ts). Each bot's routine has a webhook URL and key,
+// pasted once by the person (POST /api/grok-routine with the bot). A meeting lands → Insight and Follow-through start;
+// a card handed to a bot → that bot starts. The bots read what woke them through this connector.
+//
+// The team board tools (team_board, hand_off, update_card) are how the bots work together: each does its one job and
+// hands the rest on. The rules every bot keeps are in INSTRUCTIONS, so they hold for a bot someone made themselves too.
 
 import { join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
@@ -20,6 +24,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { DATA, TWIN } from "./paths.ts";
 import * as store from "./store.ts";
+import { BOTS, type Bot } from "./team.ts";
 
 // ── Agent keys ──────────────────────────────────────────────────────────────
 const KEYS = join(DATA, "library/agent-keys.json");
@@ -81,7 +86,22 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { directive: { type: "string", description: "What to move forward, in the person's words, with how they want it done." } }, required: ["directive"] }, annotations: { readOnlyHint: false, destructiveHint: false } },
   { name: "answer_agent", description: "Give the person's answer to a Recall agent that is waiting on them. Only send what the person actually said.",
     inputSchema: { type: "object", properties: { run_id: { type: "string" }, answer: { type: "string", description: "The person's answer, in their words." } }, required: ["run_id", "answer"] }, annotations: { readOnlyHint: false, destructiveHint: false } },
+  { name: "team_board", description: "The Grok team's board in Recall: work the bots (Insight, Doer, Follow-through) handed each other or the person. Read it when you wake to find the cards for you.",
+    inputSchema: { type: "object", properties: { for: { type: "string", description: "Only cards for this one: insight, doer, followthrough or person. Leave out for all." }, include_done: { type: "boolean", description: "Also show finished cards (default false)." } } }, annotations: { readOnlyHint: true } },
+  { name: "hand_off", description: "Hand a piece of work to a teammate bot (it wakes up and starts), or to the person when it needs their judgment. Put everything the teammate needs in details: they don't see your chat.",
+    inputSchema: { type: "object", properties: { from: { type: "string", description: "You: insight, doer or followthrough." }, to: { type: "string", description: "insight, doer, followthrough, or person." }, title: { type: "string", description: "The work, in one line." }, details: { type: "string", description: "What to do, why, what the person said yes to (in their words), and where the context is (Recall ids)." }, meeting_id: { type: "string", description: "The meeting it came from, if any." } }, required: ["from", "to", "title", "details"] }, annotations: { readOnlyHint: false, destructiveHint: false } },
+  { name: "update_card", description: "Move a card on the team board: working when you start, needs_you with one question when you hit a call only the person can make, done with what came of it (and where it's saved).",
+    inputSchema: { type: "object", properties: { card_id: { type: "string" }, status: { type: "string", enum: ["working", "needs_you", "done"] }, result: { type: "string", description: "For done: what you did and where it is. For needs_you: the one question." } }, required: ["card_id", "status"] }, annotations: { readOnlyHint: false, destructiveHint: false } },
 ] as const;
+
+/** What every bot on this connector is told, whoever made it. Max's hard limits first. */
+export const INSTRUCTIONS = [
+  "Recall is this person's memory: everything they saved, and every meeting they recorded. Search it before asking them something it may already hold.",
+  "Never send, post, email, message, invite, book, buy, share or publish anything on the person's behalf unless they asked for that exact thing. Drafts are always fine; when unsure, draft and ask.",
+  "Never comment on the person: not their flaws, behavior, tone, feelings, habits, or how they showed up in a meeting. Talk about the work, the ideas and the decisions. The same holds for the other people in their meetings.",
+  "Do your own job and hand the rest on with hand_off; teammates find their work on team_board.",
+  "Say where each claim comes from (the meeting or the item). Never invent quotes, numbers or names. Never say something was saved, handed off or done unless the tool said so.",
+].join(" ");
 
 const text = (v: unknown, isError = false) => ({ content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v, null, 2) }], ...(isError ? { isError: true } : {}) });
 
@@ -134,6 +154,22 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
       if (r.status !== 200) return text(r.body?.error ?? `Not sent (${r.status}).`, true);
       return text({ answered: true, run_id: id, status: r.body?.status });
     }
+    case "team_board": {
+      const q = new URLSearchParams(); if (args.for) q.set("to", str(args.for, 30)); if (!args.include_done) q.set("open", "1");
+      const r = await inner(`/api/team?${q}`); if (r.status !== 200) return text(`Couldn't read the board (${r.status}).`, true);
+      const cards = r.body?.cards ?? [];
+      return text(cards.length ? cards : "Nothing on the board for that.");
+    }
+    case "hand_off": {
+      const r = await inner("/api/team", { method: "POST", json: { from: args.from, to: args.to, title: args.title, details: args.details, meeting: args.meeting_id } });
+      if (r.status !== 200) return text(`Not handed off: ${r.body?.error ?? r.status}`, true);
+      return text({ handed_off: true, card_id: r.body.card.id, to: r.body.card.to, woke: r.body.woke });
+    }
+    case "update_card": {
+      const r = await inner("/api/team/move", { method: "POST", json: { id: args.card_id, status: args.status, result: args.result } });
+      if (r.status !== 200) return text(`Not updated: ${r.body?.error ?? r.status}`, true);
+      return text({ updated: true, card_id: r.body.card.id, status: r.body.card.status });
+    }
   }
   return text(`No tool named ${name}.`, true);
 }
@@ -141,7 +177,7 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
 /** One MCP request (Streamable HTTP, stateless: every request stands alone). */
 export async function handle(req: Request, inner: Inner): Promise<Response> {
   const server = new Server({ name: "recall", version: "1.0.0" }, { capabilities: { tools: {} },
-    instructions: "Recall is this person's memory: everything they saved, and every meeting they recorded. Search it before asking them something it may already hold. Never say something was saved or answered unless the tool said so." });
+    instructions: INSTRUCTIONS });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS as any }));
   server.setRequestHandler(CallToolRequestSchema, async (r) => {
     try { return await callTool(r.params.name, (r.params.arguments ?? {}) as Record<string, unknown>, inner) as any; }
@@ -153,33 +189,40 @@ export async function handle(req: Request, inner: Inner): Promise<Response> {
   finally { setTimeout(() => { transport.close().catch(() => {}); server.close().catch(() => {}); }, 1000); }
 }
 
-// ── Starting a Grok Bot routine when a meeting lands ────────────────────────
-// Each person pastes their routine's webhook URL and key once. Kept outside every library (never in git or GBrain), 600.
+// ── Waking a Grok Bot: its routine's webhook ────────────────────────────────
+// Each person pastes each bot's routine webhook URL and key once. Kept outside every library (never in git or GBrain), 600.
+// Insight's is the file the single "Grok routine" used before the team, so a routine pasted then keeps working.
 const ROUTINES = Bun.env.RECALL_ROUTINES ?? (TWIN ? join(DATA, "routines") : join(Bun.env.HOME ?? "", ".gbrain/serve/routines"));
 type Routine = { url: string; key: string; set: string; last?: string; last_error?: string };
-const rfile = (pid: string) => join(ROUTINES, `${pid.replace(/[^a-z0-9_-]/gi, "_")}.json`);
-function readRoutine(pid: string): Routine | null { try { return JSON.parse(readFileSync(rfile(pid), "utf8")); } catch { return null; } }
-function writeRoutine(pid: string, r: Routine) { mkdirSync(ROUTINES, { recursive: true, mode: 0o700 }); writeFileSync(rfile(pid), JSON.stringify(r, null, 2), { mode: 0o600 }); }
+const rfile = (pid: string, bot: Bot) => join(ROUTINES, `${pid.replace(/[^a-z0-9_-]/gi, "_")}${bot === "insight" ? "" : `.${bot}`}.json`);
+function readRoutine(pid: string, bot: Bot): Routine | null { try { return JSON.parse(readFileSync(rfile(pid, bot), "utf8")); } catch { return null; } }
+function writeRoutine(pid: string, bot: Bot, r: Routine) { mkdirSync(ROUTINES, { recursive: true, mode: 0o700 }); writeFileSync(rfile(pid, bot), JSON.stringify(r, null, 2), { mode: 0o600 }); }
 
-export function setRoutine(pid: string, url: string, key: string): string | null {
+export function setRoutine(pid: string, url: string, key: string, bot: Bot = "insight"): string | null {
   let u: URL; try { u = new URL(url.trim()); } catch { return "That isn't a web address."; }
   if (u.protocol !== "https:") return "The routine's address starts with https://.";
   if (!key.trim() || key.length > 500) return "Paste the routine's key too.";
-  writeRoutine(pid, { url: u.toString(), key: key.trim(), set: new Date().toISOString() }); return null;
+  writeRoutine(pid, bot, { url: u.toString(), key: key.trim(), set: new Date().toISOString() }); return null;
 }
-export const clearRoutine = (pid: string) => rmSync(rfile(pid), { force: true });
-export function routineStatus(pid: string) { const r = readRoutine(pid); return r ? { connected: true, host: new URL(r.url).host, set: r.set, last: r.last, last_error: r.last_error } : { connected: false }; }
+export const clearRoutine = (pid: string, bot: Bot = "insight") => rmSync(rfile(pid, bot), { force: true });
+export function routineStatus(pid: string, bot: Bot = "insight") { const r = readRoutine(pid, bot); return r ? { connected: true, host: new URL(r.url).host, set: r.set, last: r.last, last_error: r.last_error } : { connected: false }; }
 
-/** Start the person's routine with what just happened. Never throws; a failure is kept for the status. */
-export async function startRoutine(pid: string, event: Record<string, unknown>, post: typeof fetch = fetch): Promise<boolean> {
-  const r = readRoutine(pid); if (!r) return false;
+/** Wake one of the person's bots with what just happened. Never throws; a failure is kept for the status. */
+export async function startRoutine(pid: string, event: Record<string, unknown>, post: typeof fetch = fetch, bot: Bot = "insight"): Promise<boolean> {
+  const r = readRoutine(pid, bot); if (!r) return false;
   try {
     const res = await post(r.url, { method: "POST", headers: { authorization: `Bearer ${r.key}`, "content-type": "application/json" }, body: JSON.stringify(event), signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 120)}`);
-    writeRoutine(pid, { ...r, last: new Date().toISOString(), last_error: undefined });
-    console.log(`[mcp] ${pid}: started the Grok routine (${event.event})`); return true;
+    writeRoutine(pid, bot, { ...r, last: new Date().toISOString(), last_error: undefined });
+    console.log(`[mcp] ${pid}: woke ${BOTS[bot].name} (${event.event})`); return true;
   } catch (e) {
     const msg = String((e as Error).message ?? e).slice(0, 200);
-    writeRoutine(pid, { ...r, last_error: msg }); console.error(`[mcp] ${pid}: Grok routine: ${msg}`); return false;
+    writeRoutine(pid, bot, { ...r, last_error: msg }); console.error(`[mcp] ${pid}: ${BOTS[bot].name}: ${msg}`); return false;
   }
+}
+
+/** Wake several bots with the same event (each told it's for them). Resolves to the bots that took it. */
+export async function wake(pid: string, bots: Bot[], event: Record<string, unknown>, post: typeof fetch = fetch): Promise<Bot[]> {
+  const ok = await Promise.all(bots.map((b) => startRoutine(pid, { ...event, for: b, team_board: "team_board" }, post, b)));
+  return bots.filter((_, i) => ok[i]);
 }

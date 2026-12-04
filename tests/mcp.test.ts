@@ -63,7 +63,8 @@ test("the MCP handshake: initialize, list tools, call one", async () => {
   const init = await (await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } })).json();
   expect(init.result.serverInfo.name).toBe("recall");
   const list = await (await post({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })).json();
-  expect(list.result.tools.map((t: any) => t.name)).toEqual(["search_recall", "read_item", "recent_meetings", "save_to_recall", "waiting_on_me", "start_agent", "answer_agent"]);
+  expect(list.result.tools.map((t: any) => t.name)).toEqual(["search_recall", "read_item", "recent_meetings", "save_to_recall", "waiting_on_me", "start_agent", "answer_agent", "team_board", "hand_off", "update_card"]);
+  expect(init.result.instructions).toContain("Never send");
   const call = await (await post({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "recent_meetings", arguments: { limit: 5 } } })).json();
   expect(JSON.parse(call.result.content[0].text)[0].id).toBe("meetings/workshop");
 });

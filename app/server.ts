@@ -40,6 +40,7 @@ import * as remind from "./remind.ts";
 import * as share from "./share.ts";
 import * as agents from "./agents.ts";
 import * as mcp from "./mcp.ts";
+import * as team from "./team.ts";
 import * as create from "./create.ts";
 import { connectorRoutes } from "./connectors.ts";
 import * as intake from "./intake.ts";
@@ -388,12 +389,12 @@ async function process(job: Job, person: Person) {
   }
   if (dup && !care) await cues.add(person.dir, dupes.duplicateCue(dup, { title: finalTitle, snippet: filing.summary, thumb, kind: job.files.some((f) => /\/web-\d+\./.test(f)) ? "image" : kind }));
   filedAs.set(`${person.id}:${job.id}`, itemId);
-  // A meeting: tagged so the connector can list it, and the person's Grok routine (if they set one) starts on it (mcp.ts).
+  // A meeting: tagged so the connector can list it, and the person's Grok team wakes on it: Insight and Follow-through (team.ts).
   if (meeting && !job.keepLocal && !care) {
     gb.addTag(gb.scopeFor(person.source), itemId, "meeting").catch(() => {});
     // Only a recent meeting starts it: a first sync brings the whole history, and old meetings shouldn't each wake the bot.
     const held = /\((\d{4}-\d{2}-\d{2})\)\.?\s*$/.exec(job.notes ?? "")?.[1];
-    if (!held || Date.now() - Date.parse(held) < 3 * 864e5) mcp.startRoutine(person.id, { event: "new_meeting", id: itemId, title: finalTitle, summary: filing.summary, project: project?.name, saved_by: job.who, read_with: "read_item" }).catch(() => {});
+    if (!held || Date.now() - Date.parse(held) < 3 * 864e5) mcp.wake(person.id, ["insight", "followthrough"], { event: "new_meeting", id: itemId, title: finalTitle, summary: filing.summary, project: project?.name, saved_by: job.who, read_with: "read_item" }).catch(() => {});
   }
   indexCache.delete(person.id); projects.invalidate(person.dir); boards.invalidate();
   if (project) projects.projectView(person.dir, catalog, project.id).catch(() => {}); // topics update the moment it's filed
@@ -1101,6 +1102,7 @@ const withPerson = (fn: (req: Request, p: Person) => Promise<Response>) => async
 
 // Keys: paste a service key once (owner only); see service-keys.ts.
 const isOwner = async (p: Person) => (await listPeople()).owner === p.email;
+const botFrom = (req: Request) => team.botId(new URL(req.url).searchParams.get("bot")) ?? "insight";
 const settingsPage = async (req: Request, p: Person) => await isOwner(p) ? keysPage(new URL(req.url).searchParams.get("key") ?? "") : new Response(`Only ${OWNER_NAME} can open this page.`, { status: 403 });
 const saveKey = async (req: Request, p: Person) => await isOwner(p) ? saveServiceKey(await req.json().catch(() => ({})), p.id) : json({ error: `Only ${OWNER_NAME} can change keys.` }, 403);
 
@@ -1234,12 +1236,30 @@ const routed = Bun.serve({
       GET: withPerson(async (_req, p) => json({ ...mcp.agentKeyStatus(p.email, "Grok Bot"), url: `${PUBLIC_URL}/mcp` }, 200)),
       POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); return json({ key: await mcp.mintAgentKey(p.email, b.label ? String(b.label) : "Grok Bot"), url: `${PUBLIC_URL}/mcp` }, 200); }),
     },
+    // The Grok team (team.ts): each bot's routine (insight when no bot is named, as before the team), the board, the links.
     "/api/grok-routine": {
-      GET: withPerson(async (_req, p) => json(mcp.routineStatus(p.id), 200)),
-      POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); const err = mcp.setRoutine(p.id, String(b.url ?? ""), String(b.key ?? "")); return err ? json({ error: err }, 400) : json(mcp.routineStatus(p.id), 200); }),
-      DELETE: withPerson(async (_req, p) => { mcp.clearRoutine(p.id); return json({ connected: false }, 200); }),
+      GET: withPerson(async (req, p) => json(mcp.routineStatus(p.id, botFrom(req)), 200)),
+      POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); const bot = team.botId(b.bot) ?? "insight"; const err = mcp.setRoutine(p.id, String(b.url ?? ""), String(b.key ?? ""), bot); return err ? json({ error: err }, 400) : json(mcp.routineStatus(p.id, bot), 200); }),
+      DELETE: withPerson(async (req, p) => { mcp.clearRoutine(p.id, botFrom(req)); return json({ connected: false }, 200); }),
     },
-    "/api/grok-routine/test": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); const ok = await mcp.startRoutine(p.id, b.event && typeof b.event === "object" ? { ...b.event, test: true } : { event: "test", note: "Recall says hello." }); return json({ ok, ...mcp.routineStatus(p.id) }, ok ? 200 : 502); }) },
+    "/api/grok-routine/test": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); const bot = team.botId(b.bot) ?? "insight"; const ok = await mcp.startRoutine(p.id, b.event && typeof b.event === "object" ? { ...b.event, test: true } : { event: "test", for: bot, note: `Recall says hello. You're ${team.BOTS[bot].name}; this is only a test, so reply in one line that you're connected.` }, fetch, bot); return json({ ok, ...mcp.routineStatus(p.id, bot) }, ok ? 200 : 502); }) },
+    "/api/grok-team": {
+      GET: withPerson(async (_req, p) => { const links = team.links();
+        return json({ owner: await isOwner(p).catch(() => false), key: mcp.agentKeyStatus(p.email, "Grok Bot"), url: `${PUBLIC_URL}/mcp`,
+          bots: (Object.keys(team.BOTS) as team.Bot[]).map((id) => ({ id, ...team.BOTS[id], link: links[id] ?? null, routine: mcp.routineStatus(p.id, id) })),
+          cards: team.list(p.id).slice(0, 15) }, 200); }),
+    },
+    "/api/grok-team/links": { POST: withPerson(async (req, p) => { if (!await isOwner(p).catch(() => false)) return json({ error: `Only ${OWNER_NAME} can set the team's links.` }, 403); const err = await team.setLinks(await req.json().catch(() => ({}))); return err ? json({ error: err }, 400) : json({ links: team.links() }, 200); }) },
+    "/api/team": {
+      GET: withPerson(async (req, p) => { const q = new URL(req.url).searchParams; const to = q.get("to"); const who = to === "person" ? "person" : team.botId(to);
+        if (to && !who) return json({ error: "for is one of: insight, doer, followthrough, person." }, 400);
+        return json({ cards: team.list(p.id, { open: q.get("open") === "1", ...(who ? { to: who } : {}) }).slice(0, 50) }, 200); }),
+      // A card handed to a bot wakes that bot.
+      POST: withPerson(async (req, p) => { const card = await team.post(p.id, await req.json().catch(() => ({}))); if (typeof card === "string") return json({ error: card }, 400);
+        const woke = card.to === "person" ? [] : await mcp.wake(p.id, [card.to], { event: "handoff", card_id: card.id, from: card.from, title: card.title, read_with: "team_board" });
+        return json({ card, woke: woke.length > 0 }, 200); }),
+    },
+    "/api/team/move": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); const card = await team.move(p.id, b.id, b.status, b.result); return typeof card === "string" ? json({ error: card }, 400) : json({ card }, 200); }) },
     "/api/meetings/recent": withPerson(async (req, p) => json({ meetings: await recentMeetings(p, Math.min(30, Number(new URL(req.url).searchParams.get("limit")) || 10)) }, 200)),
     // What Claude has cost this month, per person (usage.ts). Owner only.
     "/api/usage": withPerson(async (req, p) => (await isOwner(p).catch(() => false)) ? json(usage.report(new URL(req.url).searchParams.get("month") || undefined), 200) : json({ error: "Only the owner sees costs." }, 403)),
