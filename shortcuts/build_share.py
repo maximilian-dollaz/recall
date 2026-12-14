@@ -24,6 +24,7 @@ FINDER = MAC and (FINDER_LIVE or "finder" in sys.argv[4:] or not URL.startswith(
 PROMPT = "What is this? What's it for, and why do you love it?"
 U = lambda: str(uuid.uuid4()).upper()
 IF_G, IF_END, SAID, SAID_G, ASK, DATE, DEV, REP_G, LINK, LINK_G, LINK_END, OK, OK_G = (U() for _ in range(13))
+KIND, TXT_G, TXT_END = (U() for _ in range(3))
 FRONT, FRONT_G, PICKED, PICKED_G = (U() for _ in range(4))
 
 def out(name, uid): return {"OutputName": name, "OutputUUID": uid, "Type": "ActionOutput"}
@@ -87,15 +88,21 @@ actions = [
     act("date", UUID=DATE),
     act("getdevicedetails", UUID=DEV),
     act("repeat.each", GroupingIdentifier=REP_G, WFControlFlowMode=0, WFInput=attach(out("If Result", IF_END))),
-    # A link is saved as a link (Recall fetches its picture); anything else as a file.
+    # Words (a note from Apple Notes, text from any app) go as words: Recall keeps the whole text, even when it has
+    # links inside. Otherwise a link is saved as a link (Recall fetches its picture), and anything else as a file.
+    act("getitemtype", UUID=KIND, WFInput=attach(REPEAT_ITEM)),
+    act("conditional", GroupingIdentifier=TXT_G, WFControlFlowMode=0, WFCondition=99, WFConditionalActionString=text("text"), WFInput=var(out("Type", KIND))),
+    post(field("text", token(REPEAT_ITEM))),
+    act("conditional", GroupingIdentifier=TXT_G, WFControlFlowMode=1),
     act("detect.link", UUID=LINK, WFInput=attach(REPEAT_ITEM)),
     act("conditional", GroupingIdentifier=LINK_G, WFControlFlowMode=0, WFInput=var(out("URLs", LINK)), **is_link),
     post(field("url", token(out("URLs", LINK)))),
     act("conditional", GroupingIdentifier=LINK_G, WFControlFlowMode=1),
     post({"WFItemType": 5, "WFKey": text("files"), "WFValue": {"Value": attach(REPEAT_ITEM), "WFSerializationType": "WFTokenAttachmentParameterState"}}),
     act("conditional", UUID=LINK_END, GroupingIdentifier=LINK_G, WFControlFlowMode=2),
+    act("conditional", UUID=TXT_END, GroupingIdentifier=TXT_G, WFControlFlowMode=2),
     # The library answers {"ok": true}. Anything else: say so and stop, so nothing is silently lost.
-    act("getvalueforkey", UUID=OK, WFDictionaryKey="ok", WFInput=attach(out("If Result", LINK_END))),
+    act("getvalueforkey", UUID=OK, WFDictionaryKey="ok", WFInput=attach(out("If Result", TXT_END))),
     act("conditional", GroupingIdentifier=OK_G, WFControlFlowMode=0, WFCondition=101, WFInput=var(out("Dictionary Value", OK))),
     act("alert", WFAlertActionTitle="Not saved", WFAlertActionMessage=text("Recall didn't take that one. Check your connection and run it again; anything already saved stays saved."), WFAlertActionCancelButtonShown=False),
     act("exit"),

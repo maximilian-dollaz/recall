@@ -116,8 +116,10 @@ const CHIP = { on: 'On', ready: 'Ready to connect', 'needs-you': 'Needs you', sh
 const NAMES = { drive: 'Google Drive', canva: 'Canva', granola: 'Granola', otter: 'Otter', fathom: 'Fathom' };
 const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
 
+// The shortcut link: a Mac gets the Mac shortcut (an iPad says it's a Mac too, but it has a touch screen).
+const MAC = /Macintosh/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1);
 function card(c) {
-  const a = c.action;
+  const a = c.action && c.action.href === '/my-shortcut' && MAC ? { ...c.action, href: '/my-shortcut?for=mac' } : c.action;
   // One button at most. A sign-in is the primary action; anything else is a plain button.
   const act = !a ? '' : a.post
     ? '<button class="act" data-post="' + esc(a.href) + '">' + esc(a.label) + '</button>'

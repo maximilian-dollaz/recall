@@ -200,7 +200,11 @@ async function save(req: Request, person: Person) {
   const form = await req.formData();
   let notes = String(form.get("notes") ?? "").trim();
   // Links: pasted or dropped (several at once is fine). Images dragged off a web page arrive as image_url.
-  const links = [...new Set(form.getAll("url").map((v) => String(v).trim()).filter((v) => /^https?:\/\//i.test(v)))];
+  // Words shared from an app (a note from Apple Notes, a passage from anywhere): kept whole as a text file named by its
+  // first line, links inside and all. Words that are only a link are saved as that link.
+  const shared = String(form.get("text") ?? "").replace(/\r\n?/g, "\n").replace(/\uFFFC/g, "").trim().slice(0, 2_000_000);
+  const sharedLink = /^https?:\/\/\S+$/i.test(shared) ? shared : "";
+  const links = [...new Set([...form.getAll("url").map((v) => String(v).trim()), sharedLink].filter((v) => /^https?:\/\//i.test(v)))];
   const imageUrls = [...new Set(form.getAll("image_url").map((v) => String(v).trim()).filter((v) => /^https?:\/\//i.test(v)))].slice(0, 30);
   const url = links[0] ?? "";
   const keepLocal = form.get("local") === "on" || form.get("local") === "true";
@@ -210,6 +214,11 @@ async function save(req: Request, person: Person) {
   const remindWhen = remind === "when" ? String(form.get("remind_when") ?? "").trim() : "";
   const pageTitle = String(form.get("title") ?? "").trim().slice(0, 300); // the browser tab's own title (the extension sends it)
   const uploads = form.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
+  if (shared && !sharedLink) {
+    const first = shared.split("\n").find((l) => l.trim())?.trim() ?? "Note";
+    const name = first.replace(/[/\\:*?"<>|#]+/g, "-").replace(/\s+/g, " ").slice(0, 80).trim() || "Note";
+    uploads.push(new File([shared + "\n"], `${name}.md`, { type: "text/markdown" }));
+  }
   // The shortcut's recorded note ("voice"): turned into words now, so the project is known from the first moment.
   const voice = form.get("voice");
   if (!notes && voice instanceof File && voice.size) notes = await spokenNote(voice, person);

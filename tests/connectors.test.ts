@@ -48,7 +48,7 @@ test("nothing configured: every connector is listed, honest, and nothing is sent
   expect(by.otter.state).toBe("ready"); expect(by.otter.action?.href).toBe("/connect/otter");
   expect(by.fathom.state).toBe("ready"); expect(by.fathom.action).toBeUndefined(); expect(by.fathom.key?.post).toBe("/api/connectors/fathom/key");
   expect(by.link.state).toBe("ready"); expect(by.link.link?.get).toBe("/api/connectors/link");
-  expect(by["apple-notes"].state).toBe("needs-you");
+  expect(by["apple-notes"].state).toBe("shortcut"); expect(by["apple-notes"].action?.href).toBe("/my-shortcut");
   expect(by.drive.state).toBe("needs-you"); expect(by.drive.needs).toBe("A Google setup step, done by the owner"); expect(by.drive.action).toBeUndefined(); expect(by.drive.pick).toBeUndefined();
   expect(by.photos.state).toBe("shortcut"); expect(by.voice.action?.href).toBe("/guide");
   expect(by.metricool.state).toBe("needs-you"); expect(by.metricool.action).toBeUndefined(); // no button that leads nowhere
@@ -232,9 +232,9 @@ const meetings = await import("../app/meetings.ts");
 type Saved = { notes: string; source: string; md: string };
 const saver = (into: Saved[]) => async (_p: unknown, input: { notes: string; files: string[]; source: string }) => { into.push({ notes: input.notes, source: input.source, md: readFileSync(input.files[0], "utf8") }); };
 const fathomMeeting = (id: number, title: string) => ({ recording_id: id, title, meeting_title: title, share_url: `https://fathom.video/share/${id}`, created_at: "2026-12-02T17:00:00Z", recording_start_time: "2026-12-02T17:00:00Z",
-  calendar_invitees: [{ name: "Amanda", email: "a@x.com" }, { name: null, email: "colin@x.com" }],
+  calendar_invitees: [{ name: "Dana", email: "a@x.com" }, { name: null, email: "sam@x.com" }],
   default_summary: { markdown_formatted: `## ${title}\nWe chose the bar's menu.` },
-  action_items: [{ description: "Send the menu to Colin", completed: false, assignee: { name: "Max" } }],
+  action_items: [{ description: "Send the menu to Sam", completed: false, assignee: { name: "Max" } }],
   transcript: [{ speaker: { display_name: "Max" }, text: "Let's pick the menu.", timestamp: "00:00:05" }] });
 
 test("Fathom: a wrong key is refused and never kept; a right one is kept and checked with X-Api-Key", async () => {
@@ -260,8 +260,8 @@ test("Fathom: every page of meetings is saved once, with summary, action items, 
   expect(calls[0].url.searchParams.get("include_action_items")).toBe("true");
   const w = saved.find((x) => x.md.startsWith("# Workshop"))!;
   expect(w.source).toBe("meeting:fathom");
-  expect(w.md).toContain("Date: 2026-12-02"); expect(w.md).toContain("With: Amanda, colin@x.com"); expect(w.md).toContain("From Fathom");
-  expect(w.md).toContain("We chose the bar's menu."); expect(w.md).toContain("- [ ] Send the menu to Colin (Max)");
+  expect(w.md).toContain("Date: 2026-12-02"); expect(w.md).toContain("With: Dana, sam@x.com"); expect(w.md).toContain("From Fathom");
+  expect(w.md).toContain("We chose the bar's menu."); expect(w.md).toContain("- [ ] Send the menu to Sam (Max)");
   expect(w.md).toContain("[00:00:05] Max: Let's pick the menu.");
   // The next sync asks only for what's new, and never saves the same meeting twice.
   const again = mockFetch(() => ({ items: [fathomMeeting(1, "Workshop")], next_cursor: null }));
@@ -287,9 +287,9 @@ test("send-here link: only the current link opens the person; a new one stops th
 test("send-here link: JSON from Zapier, a form, or plain text is saved as a meeting; nothing to save is refused", async () => {
   const saved: Saved[] = [];
   const post = (body: BodyInit, type: string) => new Request("https://recall.test/in/x", { method: "POST", body, headers: { "content-type": type } });
-  await meetings.receive(post(JSON.stringify({ title: "Fireflies sync", summary: "We agreed on the opening date.", transcript: [{ speaker_name: "Nick", text: "Opening is March 1." }], app: "Fireflies", attendees: "Nick, Antonio", date: "2026-12-01" }), "application/json"), me, saver(saved));
+  await meetings.receive(post(JSON.stringify({ title: "Fireflies sync", summary: "We agreed on the opening date.", transcript: [{ speaker_name: "Nick", text: "Opening is March 1." }], app: "Fireflies", attendees: "Nick, Lee", date: "2026-12-01" }), "application/json"), me, saver(saved));
   expect(saved[0].source).toBe("meeting:link");
-  expect(saved[0].md).toContain("# Fireflies sync"); expect(saved[0].md).toContain("From Fireflies"); expect(saved[0].md).toContain("With: Nick, Antonio");
+  expect(saved[0].md).toContain("# Fireflies sync"); expect(saved[0].md).toContain("From Fireflies"); expect(saved[0].md).toContain("With: Nick, Lee");
   expect(saved[0].md).toContain("We agreed on the opening date."); expect(saved[0].md).toContain("Nick: Opening is March 1.");
   await meetings.receive(post(new URLSearchParams({ title: "Zoom call", notes: "Notes from a form post, long enough." }).toString(), "application/x-www-form-urlencoded"), me, saver(saved));
   expect(saved[1].md).toContain("# Zoom call");
@@ -305,6 +305,8 @@ test("Drive picker: settings only with the owner's setup; picked Docs, PDFs and 
   setKey("googlepicker", "fake-picker-key-0123:123456789012");
   expect(connectors.pickerConfig()).toMatchObject({ apiKey: "fake-picker-key-0123", appId: "123456789012", scope: "https://www.googleapis.com/auth/drive.file" });
   expect(connectors.pickerConfig()!.clientId).toBeTruthy(); // Sign in with Google's own client id
+  setKey("googlepicker", "fake-picker-key-0123:123456789012:picker.apps.googleusercontent.com");
+  expect(connectors.pickerConfig()!.clientId).toBe("picker.apps.googleusercontent.com"); // or the picker's own client
   const calls = mockFetch((c) => {
     if (c.url.hostname === "docs.googleapis.com") return new Response("off", { status: 403 }); // Docs API off: the Doc comes whole
     if (c.url.pathname.endsWith("/export")) return new Response("doc words");
