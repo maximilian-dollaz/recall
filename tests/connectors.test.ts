@@ -305,6 +305,8 @@ test("Drive picker: settings only with the owner's setup; picked Docs, PDFs and 
   setKey("googlepicker", "fake-picker-key-0123:123456789012");
   expect(connectors.pickerConfig()).toMatchObject({ apiKey: "fake-picker-key-0123", appId: "123456789012", scope: "https://www.googleapis.com/auth/drive.file" });
   expect(connectors.pickerConfig()!.clientId).toBeTruthy(); // Sign in with Google's own client id
+  setKey("googlepicker", "fake-picker-key-0123:123456789012:picker.apps.googleusercontent.com");
+  expect(connectors.pickerConfig()!.clientId).toBe("picker.apps.googleusercontent.com"); // or the picker's own client
   const calls = mockFetch((c) => {
     if (c.url.hostname === "docs.googleapis.com") return new Response("off", { status: 403 }); // Docs API off: the Doc comes whole
     if (c.url.pathname.endsWith("/export")) return new Response("doc words");

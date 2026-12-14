@@ -80,8 +80,10 @@ function googleClientId(): string {
   return id;
 }
 export function pickerConfig(): { clientId: string; apiKey: string; appId: string; scope: string } | null {
-  const [k, n] = files.key("googlepicker").split(":");
-  const apiKey = Bun.env.GOOGLE_PICKER_KEY || k || "", appId = Bun.env.GOOGLE_PROJECT_NUMBER || n || "", clientId = googleClientId();
+  // "<API key>:<project number>[:<client id>]": the picker can have its own Google client (in its own Cloud project),
+  // apart from the one Sign in with Google uses. The key, the number and the client must be from the same project.
+  const [k, n, c] = files.key("googlepicker").split(":");
+  const apiKey = Bun.env.GOOGLE_PICKER_KEY || k || "", appId = Bun.env.GOOGLE_PROJECT_NUMBER || n || "", clientId = Bun.env.GOOGLE_PICKER_CLIENT_ID || c || googleClientId();
   return clientId && apiKey && appId ? { clientId, apiKey, appId, scope: PICK_SCOPE } : null;
 }
 type Picked = { id: string; name: string; mimeType: string };
