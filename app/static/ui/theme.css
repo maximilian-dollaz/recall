@@ -473,7 +473,7 @@ section.card:not([hidden]) { animation:viewin var(--t-state) var(--ease) }
 .dock.skel .panel { cursor:default; pointer-events:none; animation:skel 1.618s ease-in-out infinite }
 .dock.skel .panel:nth-child(2) { animation-delay:.118s } .dock.skel .panel:nth-child(3) { animation-delay:.236s } .dock.skel .panel:nth-child(4) { animation-delay:.354s }
 @keyframes skel { 50% { opacity:.55 } }
-/* The Dream board's folders: names readable on the painting. */
+/* The Team board's folders: names readable on the painting. */
 .fname { text-shadow:var(--shade) } .fmeta { color:var(--fg-2); text-shadow:var(--shade) }
 /* Toast: leaves the way it came. */
 .toast { gap:var(--s4); padding:var(--s2) var(--s2) var(--s2) var(--s5); min-height:44px; font-size:.875rem; transition:opacity var(--t-micro) var(--ease), transform var(--t-micro) var(--ease) }

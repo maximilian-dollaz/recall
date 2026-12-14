@@ -34,6 +34,15 @@
   textarea, input[type=text], input[type=url], input[type=search] { width:100%; font:inherit; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--bg); color:var(--fg) }
   textarea { min-height:120px; resize:vertical } label.small { display:block; font-size:.85rem; color:var(--muted); margin:14px 0 6px }
   .row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:14px; flex-wrap:wrap }
+  /* The Company Brain switch (item view and Clarify cards): one tap shares, one tap takes it back. */
+  .cbrain { display:flex; align-items:center; gap:13px; margin:0 0 13px; padding:10px 13px; border:1px solid var(--line); border-radius:13px; cursor:pointer; min-height:44px; box-sizing:border-box }
+  .cbrain input { position:absolute; opacity:0; width:1px; height:1px }
+  .cbrain .trk { flex:none; position:relative; width:46px; height:28px; border-radius:14px; background:var(--line); transition:background .2s }
+  .cbrain .trk::after { content:""; position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.25); transition:transform .2s }
+  .cbrain input:checked + .trk { background:var(--accent) } .cbrain input:checked + .trk::after { transform:translateX(18px) }
+  .cbrain input:focus-visible + .trk { outline:2px solid var(--accent); outline-offset:2px }
+  .cbrain .cbt { display:flex; flex-direction:column; min-width:0 } .cbrain .cbt b { font-weight:600 } .cbrain .cbt small { color:var(--muted); font-size:.82rem }
+  .cue .cbrain { margin:8px 0 0; padding:8px 10px }
   .toggle { display:inline-flex; align-items:center; gap:10px; cursor:pointer; color:var(--muted); font-size:.95rem } .toggle input{width:18px;height:18px;accent-color:var(--lock)}
   .primary { font:inherit; font-weight:600; padding:12px 22px; border-radius:12px; border:0; background:var(--accent); color:var(--on-accent); cursor:pointer } .primary:disabled{opacity:.5;cursor:default}
   .receipt { margin-top:16px; padding:14px 16px; border-radius:12px; background:var(--accent-soft); display:none } .receipt.show{display:block} .receipt .t{font-weight:600}
@@ -1014,7 +1023,7 @@ function teamCard(rows) {
   const thumbs = []; for (let i = 0; i < 12; i++) rows.forEach(r => { if (r.thumbs[i] && thumbs.length < 12) thumbs.push(r.thumbs[i]); });
   const people = [...new Set(rows.flatMap(r => r.people))];
   const faces = [...new Map(rows.flatMap(r => r.contributors || []).map(c => [c.id, c])).values()];
-  return { id: TEAM, name: 'Dream board', team: true, thumbs, thumb: teamThumb, faces, meta: `${rows.length} project${rows.length === 1 ? '' : 's'}${people.length ? ' · ' + people.join(', ') : ''}` };
+  return { id: TEAM, name: 'Team board', team: true, thumbs, thumb: teamThumb, faces, meta: `${rows.length} project${rows.length === 1 ? '' : 's'}${people.length ? ' · ' + people.join(', ') : ''}` };
 }
 function wireHome() {
   const st = $('#projstage'); if (!st) return;
@@ -1106,22 +1115,22 @@ function openTeamBoard(fromEl) { ++openSeq; clearTimeout(pendingPoll); growBoard
 function teamLevel() {
   const el = boardEl; if (!el) return; boardLevel = 'team'; backTo = null; // Create stays open while you move around the board
   const people = [...new Set(teamRows.flatMap(r => r.people))];
-  el.querySelector('.bd-top').innerHTML = `<button class="bd-close" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><div class="bd-title"><h2>Dream board</h2><span>${teamRows.length} project${teamRows.length === 1 ? '' : 's'}${people.length ? ' · ' + esc(people.join(', ')) : ''}</span></div><div class="bd-actions"><button id="dinvite">Invite</button><button id="dcreate">Creator mode</button></div>`;
+  el.querySelector('.bd-top').innerHTML = `<button class="bd-close" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><div class="bd-title"><h2>Team board</h2><span>${teamRows.length} project${teamRows.length === 1 ? '' : 's'}${people.length ? ' · ' + esc(people.join(', ')) : ''}</span></div><div class="bd-actions"><button id="dinvite">Invite</button><button id="dcreate">Creator mode</button></div>`;
   el.querySelector('#dinvite').onclick = () => openInvite(teamBoard);
   createToggle(el.querySelector('#dcreate'), el, { boardId: teamBoard, team: true });
   const body = el.querySelector('.bd-body');
-  body.innerHTML = teamRows.length ? `<div class="folders">${teamRows.map(folderHtml).join('')}</div>` : '<div class="status">Nothing is shared yet. Open a project and click Share to Dream board.</div>';
+  body.innerHTML = teamRows.length ? `<div class="folders">${teamRows.map(folderHtml).join('')}</div>` : '<div class="status">Nothing is shared yet. Open a project and click Share to Team board.</div>';
   body.classList.remove('arrive'); void body.offsetWidth; body.classList.add('arrive');
   el.querySelector('.bd-close').onclick = closeBoard;
   body.querySelectorAll('.folder').forEach(b => b.onclick = () => openProject(b.dataset.dock, true));
 }
 // Create mode: the panel slides in from the right. While it's open, clicking a picture or a note adds it to the
 // panel instead of opening it (dragging still works too).
-// Invite: the team link, ready to copy or share. Whoever opens it and signs in with Google joins the Dream board.
-// Max also gets the friends link (Friends): whoever opens that gets their own Recall, not the Dream board.
+// Invite: the team link, ready to copy or share. Whoever opens it and signs in with Google joins the Team board.
+// Max also gets the friends link (Friends): whoever opens that gets their own Recall, not the Team board.
 const INV = {
-  team: { h: 'Invite to the Dream board', p: 'Send this link to your team. Anyone who opens it and signs in with Google joins the Dream board.', copied: 'Copied. Paste it in your team chat.', share: 'Open this link and sign in with Google to join the Dream board on Recall.' },
-  friends: { h: 'Invite friends to Recall', p: 'Send this link to friends. Anyone who opens it and signs in with Google gets their own Recall. They don\'t see the Dream board.', copied: 'Copied. Send it to your friends.', share: 'Open this link and sign in with Google to get your own Recall.' },
+  team: { h: 'Invite to the Team board', p: 'Send this link to your team. Anyone who opens it and signs in with Google joins the Team board.', copied: 'Copied. Paste it in your team chat.', share: 'Open this link and sign in with Google to join the Team board on Recall.' },
+  friends: { h: 'Invite friends to Recall', p: 'Send this link to friends. Anyone who opens it and signs in with Google gets their own Recall. They don\'t see the Team board.', copied: 'Copied. Send it to your friends.', share: 'Open this link and sign in with Google to get your own Recall.' },
 };
 function openInvite(boardId) {
   let d = document.getElementById('invite');
@@ -1273,7 +1282,7 @@ async function shareSheet(ctx) {
     <h4 class="sh-h">For an agent</h4>
     <div class="sh-chan"><button type="button" data-c="agent" disabled>Copy agent link</button><button type="button" data-c="agentmsg" disabled>Copy for an agent</button><button type="button" data-c="all" disabled>Copy all text</button></div>
     <input id="shlink" type="text" readonly aria-label="Link" value="Making the link…">
-    ${pteam ? `<h4 class="sh-h">Team</h4><div class="sh-chan"><button type="button" data-c="team" class="${d.shared ? '' : 'primary'}">${d.shared ? 'Stop sharing to Dream board' : 'Share to Dream board'}</button></div>` : ''}
+    ${pteam ? `<h4 class="sh-h">Team</h4><div class="sh-chan"><button type="button" data-c="team" class="${d.shared ? '' : 'primary'}">${d.shared ? 'Stop sharing to Team board' : 'Share to Team board'}</button></div>` : ''}
     <p class="inv-msg small muted" role="status"></p>
     <div class="inv-act"><button type="button" class="quiet" id="shstop" hidden>Stop this link</button><button type="button" class="quiet" id="shclose">Close</button></div></div>`;
   document.body.append(dlg);
@@ -1556,6 +1565,7 @@ async function openItem(id, quiet, passage) {
     ${said ? `<p class="said">${esc(said)}</p>` : ''}
     ${d.from ? `<p class="muted" style="margin:0 0 12px">From <a href="#" data-item="${esc(d.from.id)}" data-passage="${esc(d.from.quote || '')}" style="color:var(--accent);font-weight:600;text-decoration:none">${esc(d.from.title)}</a></p>` : ''}
     ${projName ? `<p class="muted" style="margin:0 0 12px">For <button class="proj-link" data-proj="${esc(d.project)}" style="all:unset;color:var(--accent);cursor:pointer;font-weight:600">${esc(projName)}</button></p>` : ''}
+    ${d.company ? brainSwitch(d.company.on, d.company.why) : ''}
     <div class="actions">
       <button class="primary" id="share">Send</button>
       <button id="copy">Copy text</button>
@@ -1573,6 +1583,7 @@ async function openItem(id, quiet, passage) {
     </details>`;
   $('#back').onclick = () => { if (backTo) return backTo(); b.innerHTML = ''; loadShelves(); if (qbox.value.trim()) { instant(); doSearch(); } };
   wireMove(b, [id], () => openItem(id, true));
+  wireBrain(b, [id]);
   $('#reader').innerHTML = md((d.markdown || '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, ''));
   const text = (d.title + (cap ? '\n' + cap : '') + (d.url ? '\n' + d.url : '')).trim();
   // Send: the phone's own share sheet (iMessage, WhatsApp, Mail…) with the picture attached when there is one.
@@ -1601,6 +1612,23 @@ async function openItem(id, quiet, passage) {
     const hit = [...$('#reader').querySelectorAll('p,li,h2,h3')].find(el => key(el.textContent).includes(words));
     if (hit) { b.querySelector('details.more').open = true; hit.classList.add('hit'); setTimeout(() => hit.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); }
   }
+}
+// The Company Brain switch: on, everyone on the team board sees it; off, it leaves (company.ts).
+const BRAIN_WHY = { said: 'On because your note asked for it.', text: 'On because it says so inside.', meeting: 'On because every meeting goes in.', hand: '' };
+function brainSwitch(on, why) {
+  const sub = on ? (BRAIN_WHY[why] || 'Everyone on the team board can see this.') : 'Only you can see this.';
+  return `<label class="cbrain"><input type="checkbox" role="switch" ${on ? 'checked' : ''} data-brain><span class="trk" aria-hidden="true"></span><span class="cbt"><b>Company Brain</b><small>${esc(sub)}</small></span></label>`;
+}
+function wireBrain(root, ids) {
+  const box = root.querySelector('[data-brain]'); if (!box) return;
+  box.onchange = async () => {
+    const on = box.checked; box.disabled = true;
+    const r = await fetch('/api/item/company', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids, on }) }).then(r => r.json()).catch(() => ({}));
+    box.disabled = false;
+    if (!r.ok) { box.checked = !on; toast(r.error || "Couldn't change it. Try again."); return; }
+    boardDirty = true; const small = box.closest('.cbrain').querySelector('small'); if (small) small.textContent = on ? 'Everyone on the team board can see this.' : 'Only you can see this.';
+    toast(on ? 'In the Company Brain' : 'Out of the Company Brain', async () => { box.checked = !on; box.onchange(); });
+  };
 }
 // tiny markdown: headings, bold, lists, paragraphs, images, links
 function md(s) {
@@ -1655,10 +1683,11 @@ async function loadCues() {
   // One item: the picture and the title open it. A group: the title shows its items, each of which opens.
   list.innerHTML = cueRows.map(c => { const one = (c.open || []).length === 1 ? c.open[0] : '', many = (c.itemTitles || []).length > 1 ? c.itemTitles : [];
     const pic = c.thumb ? `<img class="cthumb" src="${myThumb(c.thumb)}" alt="">` : `<div class="cthumb blank">${CUE_ICON[c.kind] || '•'}</div>`;
-    return `<div class="cue" data-cue="${esc(c.id)}">${one ? `<button class="copen" data-open="${esc(one)}" aria-label="Open ${esc(c.title)}">${pic}</button>` : pic}<div>${one ? `<b class="copen" role="button" tabindex="0" data-open="${esc(one)}">${esc(c.title)}</b>` : `<b>${esc(c.title)}</b>`}<div class="csnip">${esc(caption(c.snippet))}</div>${many.length ? `<details class="citems"><summary>Show the ${many.length} meetings</summary><ul>${many.map((t, i) => `<li><button data-open="${esc(c.open[i])}">${esc(t)}</button></li>`).join('')}</ul></details>` : ''}<p class="cq">${esc(c.question)}</p><div class="copts">${c.options.map((o, i) => `<button data-opt="${esc(o.id)}"><kbd>${i + 1}</kbd>${esc(o.label)}</button>`).join('')}</div>${c.kind === 'project' ? '<form class="cname"><input name="p" placeholder="Or type a project name" autocomplete="off" aria-label="Project name"><button type="submit">Use</button></form>' : ''}<div class="cfoot"><button class="cdel" data-del>${many.length > 1 ? `Delete all ${many.length}` : 'Delete'}</button></div></div></div>`; }).join('');
+    return `<div class="cue" data-cue="${esc(c.id)}">${one ? `<button class="copen" data-open="${esc(one)}" aria-label="Open ${esc(c.title)}">${pic}</button>` : pic}<div>${one ? `<b class="copen" role="button" tabindex="0" data-open="${esc(one)}">${esc(c.title)}</b>` : `<b>${esc(c.title)}</b>`}<div class="csnip">${esc(caption(c.snippet))}</div>${many.length ? `<details class="citems"><summary>Show the ${many.length} meetings</summary><ul>${many.map((t, i) => `<li><button data-open="${esc(c.open[i])}">${esc(t)}</button></li>`).join('')}</ul></details>` : ''}<p class="cq">${esc(c.question)}</p><div class="copts">${c.options.map((o, i) => `<button data-opt="${esc(o.id)}"><kbd>${i + 1}</kbd>${esc(o.label)}</button>`).join('')}</div>${c.kind === 'project' ? '<form class="cname"><input name="p" placeholder="Or type a project name" autocomplete="off" aria-label="Project name"><button type="submit">Use</button></form>' : ''}${c.company !== undefined ? brainSwitch(c.company, '') : ''}<div class="cfoot"><button class="cdel" data-del>${many.length > 1 ? `Delete all ${many.length}` : 'Delete'}</button></div></div></div>`; }).join('');
   list.querySelectorAll('.cue').forEach(card => card.querySelectorAll('[data-opt]').forEach(btn => btn.onclick = () => answerCue(card, btn.dataset.opt)));
   list.querySelectorAll('.cue [data-open]').forEach(x => { const go = () => openFromClarify(x.dataset.open); x.onclick = go; x.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }; });
   list.querySelectorAll('.cue [data-del]').forEach(btn => btn.onclick = () => deleteCue(btn.closest('.cue')));
+  list.querySelectorAll('.cue').forEach(card => { const c = cueRows.find(x => x.id === card.dataset.cue); if (c && c.company !== undefined) wireBrain(card, c.open || []); });
   list.querySelectorAll('.cue .cname').forEach(f => f.onsubmit = (e) => { e.preventDefault(); const v = f.p.value.trim(); if (v) answerCue(f.closest('.cue'), 'name:' + v); });
 }
 // Open a card's item in the item view (on the Find tab, without loading Find's home); Back returns to Clarify.

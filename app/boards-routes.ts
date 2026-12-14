@@ -148,23 +148,23 @@ export function boardRoutes(withPerson: WithPerson) {
       console.log(`[boards] ${p.id} made an invite to ${b.id}`);
       return json({ ok: true, link, expires: inv.expires, mailto: inviteMail(b, p, link, email) }, 200);
     }) },
-    // The Invite button: the team link, for anyone on the Dream board to pass on in the team's own chat. Whoever
-    // opens it and signs in with Google gets their own library and joins the Dream board (google.ts).
+    // The Invite button: the team link, for anyone on the Team board to pass on in the team's own chat. Whoever
+    // opens it and signs in with Google gets their own library and joins the Team board (google.ts).
     "/api/boards/:id/link": member(async (_req, p, b) => b.id === boards.defaultId()
-      // The owner also gets the friends link: their own Recall, not the Dream board.
+      // The owner also gets the friends link: their own Recall, not the Team board.
       ? json({ ok: true, link: `${PUBLIC}/team/${await teamCode()}`, ...(boards.canEdit(p.id, b.id) ? { friends: `${PUBLIC}/invite/${await friendCode()}` } : {}) }, 200)
-      : json({ error: "Only the Dream board has a team link." }, 404)),
+      : json({ error: "Only the Team board has a team link." }, 404)),
     // Kept for later, not on screen: invites sent to typed emails (through Resend) or phone numbers.
     // The Invite box: emails and phone numbers, typed or pasted together. Each one gets its own one-use link.
     // An email is sent by Recall when sending is set up (mailer.ts), otherwise it comes back as a ready email;
-    // a phone number comes back as a ready text, for the inviter's own Messages. On the default (Dream) board
+    // a phone number comes back as a ready text, for the inviter's own Messages. On the default (Team) board
     // any member may invite, as anyone there can already pass on the team link; on other boards, the owner.
     "/api/boards/:id/invites": { POST: member(async (req, p, b) => {
       if (!(boards.canEdit(p.id, b.id) || b.id === boards.defaultId())) return json({ error: "Only the board's owner can invite people." }, 403);
       const parts = String((await body(req)).to ?? "").split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean).slice(0, 20);
       if (!parts.length) return json({ error: "Type an email or a phone number." });
       const replyTo = /@invite\.recall$/.test(p.email) ? undefined : p.email;
-      const where = b.id === boards.defaultId() ? "the Dream board" : `the ${b.name} board`;
+      const where = b.id === boards.defaultId() ? "the Team board" : `the ${b.name} board`;
       const results = [];
       for (const to of parts) {
         const email = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(to) ? to.toLowerCase() : "";

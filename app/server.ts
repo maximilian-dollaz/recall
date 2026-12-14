@@ -28,6 +28,8 @@ import * as organize from "./organize.ts";
 import { join_ as joinDoor, joinPage, sessionEmail, page as doorPage, mintHandoff, helloDoor, helloManifest, startPair, pairPage, approvePair, pollPair } from "./door.ts";
 import { teamEntry, googleSignIn, signInPage, privacyPage } from "./google.ts";
 import * as boards from "./board.ts";
+import * as company from "./company.ts";
+import { libraries } from "./identity.ts";
 import { boardRoutes, boardDoor } from "./boards-routes.ts";
 import { findRoutes } from "./recent.ts";
 import * as dupes from "./dupes.ts";
@@ -59,7 +61,7 @@ const json = (data: unknown, status = 400) => Response.json(data, { status });
 const recent = new Map<string, string[]>(); // per person: recent searches (for "when we work on X")
 
 // ── Pages ──────────────────────────────────────────────────────────────────
-function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string }) {
+function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why }) {
   const fm = [
     "---",
     `title: ${JSON.stringify(f.title)}`,
@@ -68,6 +70,7 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
     f.project ? `project: ${f.project}` : null,
     f.batch ? `batch: ${f.batch}` : null,
     f.duplicate_of ? `duplicate_of: ${f.duplicate_of}` : null,
+    f.company ? `company: true\ncompany_why: ${f.company}` : null, // in the Company Brain (company.ts)
     `kind: ${f.kind}`,
     `state: ${f.state ?? "idea"}`,
     f.bring_back ? `bring_back: ${f.bring_back}` : null,
@@ -90,7 +93,7 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
 }
 
 // ── Save: instant acknowledge, background filing ───────────────────────────
-type Job = { source?: string; id: string; person: string; notes: string; url: string; keepLocal: boolean; remind: string; remindWhen: string; who: string; files: string[]; created: string; attempts?: number; privacyDecided?: boolean; project?: string; batch?: string; title?: string; device?: "phone" | "computer" };
+type Job = { source?: string; id: string; person: string; notes: string; url: string; keepLocal: boolean; remind: string; remindWhen: string; who: string; files: string[]; created: string; attempts?: number; privacyDecided?: boolean; project?: string; batch?: string; title?: string; device?: "phone" | "computer"; company?: boolean };
 // Behind the person's Google sign-in: fetched from here, these are only ever the sign-in page.
 const SIGNED_IN = /^https:\/\/(docs|drive)\.google\.com\//i;
 
@@ -180,7 +183,7 @@ intake.use({
   },
 });
 // Visualize canvases: one per team board (members), and one of your own per person ("me-<id>").
-// Creator mode spends Max's Higgsfield/OpenAI money, so it's for the team: people on the Dream board (friends aren't).
+// Creator mode spends Max's Higgsfield/OpenAI money, so it's for the team: people on the Team board (friends aren't).
 const canVisualize = (personId: string, boardId: string) => boards.canSee(personId, boards.defaultId()) && (boardId === `me-${personId}` || boards.canSee(personId, boardId));
 
 async function spokenNote(voice: File, person: Person): Promise<string> {
@@ -343,8 +346,11 @@ async function process(job: Job, person: Person) {
   if (job.keepLocal) {
     vaultFor(person.dir).put({ id: job.id, title: finalTitle, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body, files: rel, created: job.created });
   } else {
+    // The Company Brain: switched on while it waited in Clarify, asked for in the person's words or in the thing
+    // itself ("Save to Company Brain"), or a meeting (company.ts). The care rule already made distress private.
+    const toCompany: company.Why | undefined = job.company ? "hand" : company.decide({ notes, body: whole, meeting: !!job.source?.startsWith("meeting:"), title: finalTitle, private: care }) ?? undefined;
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
-    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id });
+    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany });
     await gb.putPage(scope, slug, md);
     for (const t of filing.tags) await gb.addTag(scope, slug, t).catch(() => {});
     if (project) await gb.addTag(scope, slug, `project:${project.id}`).catch(() => {});
@@ -696,7 +702,48 @@ async function item(person: Person, id: string): Promise<any> {
   return { id, title: get("title") || p.title || id, shelf: get("shelf") || id.split("/")[0], tags, summary: "", local: false, state: get("state") || "idea",
     from: from && fromTitle ? { id: from.of, title: fromTitle, quote: content.match(/## The passage\n\n([\s\S]*?)\n\n## From/)?.[1]?.trim() } : undefined,
     bring_back: describeReminder({ due: get("bring_back") || undefined, when: get("bring_back_when") || undefined }),
-    markdown: content.replace(/^---[\s\S]*?\n---\n?/, ""), files, url: get("url"), project: get("project") || undefined };
+    markdown: content.replace(/^---[\s\S]*?\n---\n?/, ""), files, url: get("url"), project: get("project") || undefined,
+    company: companyOf(person, { ...company.read(content), title: get("title") || id, tags, notes: content.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim() }) };
+}
+
+// ── The Company Brain switch (company.ts) ─────────────────────────────────────
+/** The switch as an item view shows it: only for people on the team board. */
+function companyOf(person: Person, it: { company?: boolean; why?: company.Why; title: string; tags?: string[]; notes?: string }) {
+  if (!boards.canSee(person.id, boards.defaultId())) return undefined;
+  const on = company.isOn(it); const why = typeof it.company === "boolean" ? it.why : on ? "meeting" : undefined;
+  return { on, why };
+}
+/** Flip the switch on some of this person's own items. A save still waiting in Clarify keeps it for when it's filed. */
+async function setCompany(person: Person, ids: string[], on: boolean) {
+  if (!boards.canSee(person.id, boards.defaultId())) return json({ error: "Only people on the team board have a Company Brain." }, 403);
+  const scope = gb.scopeFor(person.source); const done: string[] = []; let tips: company.Suggestion[] = [];
+  for (const id of ids.slice(0, 200)) {
+    if (id.startsWith("vault:")) continue; // private stays private
+    if (id.startsWith("pending:")) {
+      const jobId = id.slice(8); if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]{1,8}$/.test(jobId)) continue;
+      for (const folder of ["held", "inbox"]) { const path = join(person.dir, folder, `${jobId}.json`); if (!existsSync(path)) continue;
+        const job: Job = JSON.parse(readFileSync(path, "utf8")); job.company = on; await Bun.write(path, JSON.stringify(job)); done.push(id); break; }
+      continue;
+    }
+    const p = await gb.getPage(scope, id).catch(() => null); if (!p) continue;
+    const content: string = p.content ?? p.markdown ?? "";
+    const fm = content.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+    const was = company.read(content); const tags = fmList(fm, "tags"); const title = fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^"|"$/g, "") || id;
+    const notes = content.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim() ?? "";
+    if (company.isOn({ ...was, title, tags, notes }) === on && typeof was.company === "boolean") { done.push(id); continue; }
+    await gb.putPage(scope, id, company.mark(content, on, "hand")); done.push(id);
+    tips = await company.logFlip({ person: person.id, item: id, on, was: typeof was.company === "boolean" ? (was.why ?? "hand") : "default", title, meeting: company.isMeeting({ tags, notes }), notes });
+  }
+  projects.invalidate(person.dir); indexCache.delete(person.id); boards.invalidate();
+  if (tips.length) await askOwner(tips[0]).catch((e) => console.error(`[company] ${String(e).slice(0, 200)}`));
+  return json({ ok: true, done, on }, 200);
+}
+/** A pattern in the hand flips: one Clarify card for whoever runs the team board. */
+async function askOwner(t: company.Suggestion) {
+  const owner = boards.getBoard(boards.defaultId())?.owner; if (!owner) return;
+  const lib = (await libraries()).find((l) => l.id === owner || l.person.id === owner); if (!lib) return;
+  await cues.add(lib.person.dir, { kind: "company", item: t.key, title: "Company Brain", snippet: t.kind === "phrase" ? `Taught by hand ${t.n} times.` : `Taken out by hand ${t.n} times.`, question: t.question,
+    options: [{ id: "yes", label: t.kind === "phrase" ? "Yes, send those" : "Yes, keep them out" }, { id: "no", label: "No" }] });
 }
 
 async function setState(person: Person, id: string, state: string) {
@@ -762,6 +809,8 @@ async function resolveCue(person: Person, id: string, option: string) {
       await addReminder(person.dir, { id: c.item, title: c.title, summary: c.snippet, local: c.item.startsWith("vault:"), saved: today(), due }); }
   } else if (c.kind === "duplicate") {
     if (option === "one") { const g = dupes.groupOf(person.dir, ROOT, c.item); if (g?.extras.length) { const r = await trash.deleteItems(person, g.extras, findDeps); return json({ ok: true, undo: r.undo, deleted: r.deleted }, 200); } }
+  } else if (c.kind === "company") {
+    await company.answer(c.item, option === "yes"); boards.invalidate();
   } else if (c.kind === "project") {
     // A group question answers for every item in it; "name:" is a project typed or spoken on the card, "new:" one offered.
     const items = c.items ?? [c.item];
@@ -1146,6 +1195,7 @@ const routed = Bun.serve({
     "/api/search": withPerson(async (req, p) => json(await find(p, new URL(req.url).searchParams.get("q") ?? ""), 200)),
     "/api/item": withPerson(async (req, p) => { const r = await item(p, new URL(req.url).searchParams.get("id") ?? ""); return r ? json(r, 200) : json({ error: "not found" }, 404); }),
     "/api/move": { POST: withPerson(async (req, p) => { const b = await req.json(); return move(p, b.id, b.to); }) },
+    "/api/item/company": { POST: withPerson(async (req, p) => { const b = await req.json(); return setCompany(p, Array.isArray(b.ids) ? b.ids.map(String) : [], !!b.on); }) },
     "/api/item/project": { POST: withPerson(async (req, p) => { const b = await req.json(); return moveToProject(p, Array.isArray(b.ids) ? b.ids : [], String(b.project ?? "")); }) },
     "/api/move/preview": { POST: withPerson(async (req, p) => { const b = await req.json(); return movePreview(p, String(b.text ?? "")); }) },
     ...visualizeRoutes(withPerson, { queueSave, canSee: canVisualize, chat }),
@@ -1168,8 +1218,13 @@ const routed = Bun.serve({
     "/api/project": withPerson(async (req, p) => { const id = new URL(req.url).searchParams.get("id") ?? ""; const catalog = await loadCatalog(); return json({ ...(await projects.projectView(p.dir, catalog, id)), shared: boards.isShared(id, p.id, catalog), alwaysShared: boards.alwaysShared(catalog, id) }, 200); }),
     "/api/topic/rename": { POST: withPerson(async (req, p) => { const b = await req.json(); return json({ ok: await topics.rename(p.dir, String(b.project), String(b.topic), String(b.name ?? "")) }, 200); }) },
     // Each card carries what it's about (open), and a group card the titles of its items.
-    "/api/cues": withPerson(async (_req, p) => { const titles = new Map(projects.scanPages(p.dir).map((x) => [x.id, x.title]));
-      return json({ cues: (await cues.list(p.dir)).map((c) => ({ ...c, open: cueItems(c), ...(c.items ? { itemTitles: c.items.map((i) => titles.get(i) ?? i) } : {}) })) }, 200); }),
+    "/api/cues": withPerson(async (_req, p) => { const pages = new Map(projects.scanPages(p.dir).map((x) => [x.id, x])); const titles = new Map([...pages].map(([id, x]) => [id, x.title]));
+      // The Company Brain switch on each card about saves: on when every one of its saves is on.
+      const member = boards.canSee(p.id, boards.defaultId()); const rules = company.rules();
+      const on = (id: string) => { if (id.startsWith("pending:")) { for (const f of ["held", "inbox"]) { try { return !!JSON.parse(readFileSync(join(p.dir, f, `${id.slice(8)}.json`), "utf8")).company; } catch {} } return false; }
+        const it = pages.get(id); return !!it && company.isOn(it, rules); };
+      return json({ cues: (await cues.list(p.dir)).map((c) => ({ ...c, open: cueItems(c), ...(c.items ? { itemTitles: c.items.map((i) => titles.get(i) ?? i) } : {}),
+        ...(member && (c.kind === "privacy" || c.kind === "project") ? { company: cueItems(c).every(on) } : {}) })) }, 200); }),
     "/api/cues/resolve": { POST: withPerson(async (req, p) => { const b = await req.json(); return resolveCue(p, String(b.id), String(b.option)); }) },
     "/api/topic/move": { POST: withPerson(async (req, p) => { const b = await req.json(); return json({ ok: await topics.move(p.dir, String(b.project), String(b.item), String(b.topic)) }, 200); }) },
     "/guide": (req: Request) => guidePage(req),
