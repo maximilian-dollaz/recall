@@ -24,6 +24,7 @@ import { reconcile, type TopicView } from "./topics.ts";
 import { read, update, writeNow } from "./store.ts";
 import type { Catalog } from "./librarian.ts";
 import { TEAM_ID, TEAM_NAME } from "./config.ts";
+import * as company from "./company.ts";
 
 export type Post = { id: string; person: string; who: string; notes: string; title: string; files: string[]; saved: string; batch: string; pending: boolean; item: ProjectItem };
 
@@ -227,6 +228,8 @@ const VISUAL = /\.(png|jpe?g|gif|webp|heic|heif|tiff?|bmp)$/i;
 export const AVATARS = join(ROOT, "library/avatars");
 export const avatarUrl = (personId: string) => existsSync(join(AVATARS, `${personId}.jpg`)) ? `/avatar/${encodeURIComponent(personId)}` : null;
 type Collected = { at: number; byProject: Map<string, Post[]>; allowed: Set<string>; pins: Post[]; names: Map<string, string> };
+// Items sent to the Company Brain one at a time show in their own project's panel; with no project, in this one.
+export const LOOSE = "company-brain"; const LOOSE_NAME = "Not in a project";
 const cache = new Map<string, Collected>();
 export function invalidate() { cache.clear(); }
 
@@ -237,6 +240,8 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
   const allowed = new Set<string>(); const names = new Map<string, string>(); const all = new Map<string, Post>();
   const always = boardId === defaultId() ? teamIds(catalog) : new Set<string>();
   const hidden = new Set(b?.hidden ?? []); const main = mainIds();
+  const brain = boardId === defaultId(); const rules = company.rules(); // only the team board is the Company Brain
+  const into = (pid: string) => { let l = byProject.get(pid); if (!l) byProject.set(pid, l = []); return l; };
   for (const lib of b ? await libraries() : []) {
     const person = lib.person; if (!roleIn(b!, person.id, main)) continue; // only members are on a board
     names.set(person.id, person.name);
@@ -245,12 +250,16 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
     const feeds = new Map<string, Set<string>>(); const feed = (own: string, to: string) => { if (!feeds.has(own)) feeds.set(own, new Set()); feeds.get(own)!.add(to); };
     for (const [pid, bp] of Object.entries(b!.projects)) for (const [id, s] of Object.entries(bp.shares)) if ((main.get(id) ?? id) === person.id) feed(s.from, pid);
     for (const id of always) feed(id, id);
-    if (!feeds.size) continue;
+    if (!feeds.size && !brain) continue;
     for (const it of scanPages(lib.dir)) {
-      const to = it.project ? feeds.get(it.project) : undefined; if (!to) continue;
+      // The item's own switch wins: off takes it off even from a shared project; on puts it on by itself.
+      let to = it.project ? feeds.get(it.project) : undefined;
+      if (brain && it.company === false) continue;
+      if (brain && company.isOn(it, rules)) to = new Set([...(to ?? []), it.project ?? LOOSE]);
+      if (!to) continue;
       const id = `${lib.id}:${it.id}`; if (hidden.has(id)) continue;
       const post: Post = { id, person: person.id, who: person.name, notes: it.notes ?? "", title: it.title, files: it.files, saved: it.saved, batch: it.batch ?? it.id, pending: false, item: { ...it, id, by: person.name, person: person.id } as ProjectItem };
-      for (const pid of to) byProject.get(pid)?.push(post);
+      for (const pid of to) into(pid).push(post);
       all.set(id, post); it.files.forEach((f) => allowed.add(f));
     }
     // Saves still being filed that already know their project (the person named it): on the board at once,
@@ -273,6 +282,17 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
   cache.set(boardId, c); return c;
 }
 
+/** The board's panels: its shared projects, then any project that has only single items sent to the Company Brain
+ *  (newest activity first), then the items in no project. */
+function panelsOf(catalog: Catalog, boardId: string, byProject: Map<string, Post[]>): Project[] {
+  const base = teamProjects(catalog, boardId); const have = new Set(base.map((p) => p.id));
+  const known = new Map(projectsOf(catalog).map((p) => [p.id, p]));
+  const latest = (id: string) => (byProject.get(id) ?? []).reduce((m, x) => x.saved > m ? x.saved : m, "");
+  const extra = [...byProject.keys()].filter((id) => !have.has(id) && id !== LOOSE && byProject.get(id)!.length).sort((a, c) => latest(c).localeCompare(latest(a)));
+  const name = (id: string) => known.get(id) ?? { id, name: id.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) };
+  return [...base, ...extra.map(name), ...(byProject.get(LOOSE)?.length ? [{ id: LOOSE, name: LOOSE_NAME }] : [])];
+}
+
 const countKinds = (items: ProjectItem[]) => { const counts: Record<string, number> = {}; for (const it of items) counts[it.kind] = (counts[it.kind] ?? 0) + 1; return counts; };
 /** Who is in a project on the board: each person once, with their picture and how many saves are theirs. */
 function contributors(posts: Post[], b: Board | null, projectId: string) {
@@ -286,7 +306,7 @@ function contributors(posts: Post[], b: Board | null, projectId: string) {
 /** The board's panels: every shared project, with a few pictures and counts (same shape as a person's own projects). */
 export async function teamPanels(catalog: Catalog, boardId = defaultId()) {
   const { byProject } = await collect(catalog, boardId); const b = getBoard(boardId);
-  return teamProjects(catalog, boardId).map((p) => {
+  return panelsOf(catalog, boardId, byProject).map((p) => {
     const posts = byProject.get(p.id) ?? []; const items = posts.map((x) => x.item);
     const newest = (it: ProjectItem) => it.placed ?? it.saved; // placed by hand counts from when it was placed, as on the person's own panel
     const pics = items.filter((it) => it.thumb).sort((a, c) => newest(c).localeCompare(newest(a)));
@@ -311,8 +331,8 @@ function only(groups: TopicView[], keep: Set<string>): TopicView[] {
 /** One shared project, opened: the topics formed from everyone's items together, and each person's own
  *  contribution as its own group (name, picture, count, their items, their topics). */
 export async function teamProject(catalog: Catalog, id: string, boardId = defaultId()) {
-  const p = teamProjects(catalog, boardId).find((x) => x.id === id); if (!p) return null;
   const { byProject } = await collect(catalog, boardId);
+  const p = panelsOf(catalog, boardId, byProject).find((x) => x.id === id); if (!p) return null;
   const posts = byProject.get(id) ?? [];
   const items = posts.map((x) => x.item).sort((a, b) => b.saved.localeCompare(a.saved));
   const dir = boardDir(boardId); mkdirSync(dir, { recursive: true });
@@ -327,10 +347,10 @@ export async function teamProject(catalog: Catalog, id: string, boardId = defaul
 
 /** One project's board: posts from the same shortcut run (same person, same sentence) are one card. */
 export async function board(catalog: Catalog, projectId: string, boardId = defaultId()) {
-  const projects = teamProjects(catalog, boardId);
+  const { byProject } = await collect(catalog, boardId);
+  const projects = panelsOf(catalog, boardId, byProject);
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
   if (!project) return { projects: [], project: null, cards: [], people: [] };
-  const { byProject } = await collect(catalog, boardId);
   const cards = new Map<string, { key: string; person: string; who: string; notes: string; title: string; files: string[]; saved: string; pending: boolean }>();
   for (const p of byProject.get(project.id) ?? []) {
     const key = `${p.person}|${p.batch}`;
