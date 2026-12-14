@@ -4,8 +4,8 @@
 //   Comes in   Granola, Otter      meetings.ts (already built); shown here with their real status
 //              Fathom              meetings.ts: the person pastes their own Fathom API key once
 //              Any other notetaker meetings.ts: a private "send here" link for Zapier or the app's own webhook
-//              Apple Notes         no web API exists, so a script on the Mac reads Notes and saves each note
-//                                  (tools/sync-apple-notes.ts)
+//              Apple Notes         no web API exists: in Notes, Share, then Save to Recall (the person picks each note).
+//                                  tools/sync-apple-notes.ts still reads every note on one Mac, for the owner only.
 //              Google Drive        this file: the person picks the Docs, PDFs and pictures they want with Google's own
 //                                  file picker, on their own time (Max, 3 Dec 2026: no bulk sync of a whole Drive).
 //                                  The picker asks Google for drive.file, which reaches only the picked files, so it
@@ -258,8 +258,10 @@ export function all(person: { id: string }, opts: { keyBoxes?: string[] } = {}):
       "Send the fields title, notes (or summary), transcript and app. Recall saves it like any other meeting.",
     ] } });
   const notesLast = safe(appleNotesLast, undefined);
-  out.push({ id: "apple-notes", name: "Apple Notes", what: "Notes you write or change on the Mac are saved. Locked notes are skipped.", direction: "in",
-    ...(notesLast ? { state: "on", last: notesLast } : { state: "needs-you", needs: "One setup step on the Mac, done by the owner" }) });
+  // Apple Notes has no web API. A person adds the notes they choose (Max, 3 Dec 2026: no bulk sync): in Notes, Share,
+  // then Save to Recall. The shortcut sends a note's words as text, so its links stay inside it.
+  out.push({ id: "apple-notes", name: "Apple Notes", what: "Open a note, tap Share, then Save to Recall. Works on iPhone, iPad and Mac. Recall gets only the notes you share.", direction: "in",
+    state: notesLast ? "on" : "shortcut", ...(notesLast ? { last: notesLast } : {}), action: { label: "Add Save to Recall", href: "/my-shortcut" } });
   const d = safe(() => driveStatus(person.id), { connected: false, saved: 0, syncing: false } as ReturnType<typeof driveStatus>);
   out.push({ id: "drive", name: "Google Drive", what: "Pick the Docs, PDFs and pictures you want Recall to have, whenever you like. Recall reads only what you pick.", direction: "in",
     ...(!safe(pickerConfig, null) ? { state: "needs-you", needs: PICK_NEEDS, ...box("googlepicker", "Add the Google Picker key") }
