@@ -40,6 +40,7 @@ import * as remind from "./remind.ts";
 import * as share from "./share.ts";
 import * as agents from "./agents.ts";
 import * as mcp from "./mcp.ts";
+import * as oauth from "./oauth.ts";
 import * as create from "./create.ts";
 import { connectorRoutes } from "./connectors.ts";
 import * as intake from "./intake.ts";
@@ -1059,10 +1060,12 @@ const door = Bun.serve({
     // Any other notetaker: a person's private "send here" link saves one meeting into their library (meetings.ts).
     { const m = u.pathname.match(/^\/in\/([A-Za-z0-9_.-]{20,120})$/); if (m) return inboundDoor(req, m[1]); }
     // Outside agents (Grok Bot): the person's agent key opens Recall's connector as that person (mcp.ts).
+    // Claude and other MCP apps sign in with OAuth instead of a pasted key (oauth.ts); the token is an agent key.
+    { const o = await oauth.door(req, PUBLIC_URL, () => sessionEmail(req), (r) => signInPage(r)); if (o) return o; }
     if (u.pathname === "/mcp") {
-      const agent = await mcp.emailForAgentKey(mcp.bearer(req));
-      if (!agent) return Response.json({ error: "This Recall connector needs its key: Authorization: Bearer <key>." }, { status: 401, headers: { "www-authenticate": "Bearer" } });
-      return mcp.handle(req, innerAs(agent));
+      const agent = await mcp.agentForKey(mcp.bearer(req));
+      if (!agent) return oauth.challenge(PUBLIC_URL);
+      return mcp.handle(req, innerAs(agent.email), agent.agent);
     }
     const email = await sessionEmail(req);
     if (!email) return signInPage(req, "", 401);

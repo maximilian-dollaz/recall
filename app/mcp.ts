@@ -46,7 +46,10 @@ export function agentKeyStatus(email: string, label: string) {
 }
 
 /** The login behind an agent key, or null. An unreadable keys file keeps the door shut. */
-export async function emailForAgentKey(key: string): Promise<string | null> {
+export async function emailForAgentKey(key: string): Promise<string | null> { return (await agentForKey(key))?.email ?? null; }
+
+/** Who an agent key belongs to, and the app it was made for ("Grok Bot", "Claude · ab12cd"), or null. */
+export async function agentForKey(key: string): Promise<{ email: string; agent: string } | null> {
   if (!/^rk_[A-Za-z0-9_-]{20,64}$/.test(key)) return null;
   const h = hash(key);
   let row: AgentKey | undefined;
@@ -54,7 +57,7 @@ export async function emailForAgentKey(key: string): Promise<string | null> {
   if (!row) return null;
   const today = new Date().toISOString().slice(0, 10);
   if (row.used?.slice(0, 10) !== today) await store.update<Record<string, AgentKey>>(KEYS, {}, (all) => { if (all[h]) all[h].used = new Date().toISOString(); }).catch(() => {});
-  return row.email;
+  return { email: row.email, agent: (row.label ?? "Grok Bot").replace(/\s+·\s+\S+$/, "") };
 }
 
 export const bearer = (req: Request) => req.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
@@ -73,8 +76,13 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { id: { type: "string", description: "The id from search_recall or recent_meetings." }, offset: { type: "number", description: "Where to start reading (characters). Leave out for the start." } }, required: ["id"] }, annotations: { readOnlyHint: true } },
   { name: "recent_meetings", description: "The person's most recent meetings in Recall (from Granola or Otter), newest first, with who was in them.",
     inputSchema: { type: "object", properties: { limit: { type: "number", description: "How many (default 10, at most 30)." } } }, annotations: { readOnlyHint: true } },
-  { name: "save_to_recall", description: "Save a note into the person's Recall. Recall's librarian files it into the right project. Use it to keep finished work, decisions, or anything the person asks you to keep.",
-    inputSchema: { type: "object", properties: { note: { type: "string", description: "The note itself. Start with what it is and what it's for." }, url: { type: "string", description: "A link to save with it, if there is one." } }, required: ["note"] }, annotations: { readOnlyHint: false, destructiveHint: false } },
+  { name: "save_to_recall", description: "Save something into the person's Recall: a note, a decision, or a whole piece of work (an artifact, document, plan, code, a draft). Recall's librarian files it into the right project by itself. To keep a piece of work, put all of it in content (never a summary) and say in note what it is and what it's for. Only call this when the person asked to save or said yes to saving.",
+    inputSchema: { type: "object", properties: {
+      note: { type: "string", description: "A line or two: what this is and what it's for. With no content, the note itself is what's saved." },
+      title: { type: "string", description: "A short name for it, like the artifact's or document's title." },
+      content: { type: "string", description: "The whole piece of work, word for word: the artifact's or document's full text, Markdown, HTML or code. Saved as a file." },
+      format: { type: "string", enum: ["markdown", "html", "text"], description: "What content is (default markdown). An HTML artifact is html." },
+      url: { type: "string", description: "A link to save with it, if there is one (a published artifact's link, a source)." } }, required: ["note"] }, annotations: { readOnlyHint: false, destructiveHint: false } },
   { name: "waiting_on_me", description: "What Recall's own agents are waiting on the person for: each run's question and options, plus runs still working. Answer one with answer_agent.",
     inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
   { name: "start_agent", description: "Hand a piece of work to one of Recall's own agents (research, feasibility, drafts, finding people). It works on its own and stops at the first judgment call with one question for the person.",
@@ -85,7 +93,7 @@ const TOOLS = [
 
 const text = (v: unknown, isError = false) => ({ content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v, null, 2) }], ...(isError ? { isError: true } : {}) });
 
-export async function callTool(name: string, args: Record<string, unknown>, inner: Inner) {
+export async function callTool(name: string, args: Record<string, unknown>, inner: Inner, agent = "Grok Bot") {
   switch (name) {
     case "search_recall": {
       const q = str(args.query, 300); if (!q) return text("Say what to look for.", true);
@@ -110,8 +118,16 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
     }
     case "save_to_recall": {
       const note = str(args.note, 20_000); if (!note) return text("Write the note to save.", true);
-      const f = new FormData(); f.set("notes", note); f.set("who", "Grok Bot");
+      const f = new FormData(); f.set("notes", note); f.set("who", agent.slice(0, 40) || "Grok Bot");
       const url = str(args.url, 2000); if (/^https?:\/\//i.test(url)) f.append("url", url);
+      const content = String(args.content ?? "").slice(0, 2_000_000);
+      if (content.trim()) {
+        const title = str(args.title, 120) || note.split("\n")[0];
+        const name = title.replace(/[/\\:*?"<>|#]+/g, "-").replace(/\s+/g, " ").slice(0, 80).trim() || "Saved from " + agent;
+        const ext = args.format === "html" ? "html" : args.format === "text" ? "txt" : "md";
+        f.append("files", new File([content], `${name}.${ext}`, { type: ext === "html" ? "text/html" : ext === "txt" ? "text/plain" : "text/markdown" }));
+        f.set("title", title);
+      }
       const r = await inner("/api/save", { method: "POST", form: f });
       if (r.status !== 200 || r.body?.error) return text(`Not saved: ${r.body?.error ?? r.status}`, true);
       return text({ saved: true, id: r.body?.id ? `pending:${r.body.id}` : undefined, note: "Recall's librarian is filing it now." });
@@ -138,13 +154,17 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
   return text(`No tool named ${name}.`, true);
 }
 
+// What every connected app is told (Claude reads this): Recall is the person's memory, and finished work gets offered a home.
+export const INSTRUCTIONS = `Recall is this person's memory: everything they saved, and every meeting they recorded. Search it before asking them something it may already hold.
+When you finish something they may want to keep (an artifact, a document, a plan, a decision, a useful piece of code or research), ask once in a short line at the end: "Save this to Recall?" Don't ask again for the same thing, and don't ask for small talk or quick answers. On yes, call save_to_recall with the whole piece of work in content (word for word, never a summary), a title, and a one-line note on what it is and what it's for. Recall files it into the right project by itself, so don't ask where it should go.
+Never say something was saved or answered unless the tool said so.`;
+
 /** One MCP request (Streamable HTTP, stateless: every request stands alone). */
-export async function handle(req: Request, inner: Inner): Promise<Response> {
-  const server = new Server({ name: "recall", version: "1.0.0" }, { capabilities: { tools: {} },
-    instructions: "Recall is this person's memory: everything they saved, and every meeting they recorded. Search it before asking them something it may already hold. Never say something was saved or answered unless the tool said so." });
+export async function handle(req: Request, inner: Inner, agent = "Grok Bot"): Promise<Response> {
+  const server = new Server({ name: "recall", version: "1.1.0" }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS as any }));
   server.setRequestHandler(CallToolRequestSchema, async (r) => {
-    try { return await callTool(r.params.name, (r.params.arguments ?? {}) as Record<string, unknown>, inner) as any; }
+    try { return await callTool(r.params.name, (r.params.arguments ?? {}) as Record<string, unknown>, inner, agent) as any; }
     catch (e) { console.error(`[mcp] ${r.params.name}: ${String(e).slice(0, 200)}`); return text("Recall had a problem with that. Try again in a minute.", true) as any; }
   });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

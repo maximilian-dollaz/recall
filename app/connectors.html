@@ -66,6 +66,18 @@
   <div class="list" id="out"></div>
   <h2>Your agents</h2>
   <div class="list">
+    <div class="card" id="claude">
+      <div class="head"><div class="name">Claude</div><span class="chip">No key needed</span></div>
+      <p class="what">Claude can save your work into Recall and search it, in the Claude app on your phone and computer, on claude.ai and in Claude Code. Add it once; it works everywhere you use Claude. It sees your library only.</p>
+      <ol class="steps">
+        <li>Open <a href="https://claude.ai/settings/connectors" target="_blank" rel="noopener"><b>Claude's Connectors</b></a> and tap <b>Add custom connector</b>.</li>
+        <li>Name it <b>Recall</b> and paste this address:</li>
+      </ol>
+      <div class="field"><div class="copyrow"><code id="claude-url"></code><button class="copy" data-from="claude-url">Copy</button></div></div>
+      <ol class="steps" start="3">
+        <li>Tap <b>Add</b>, then <b>Connect</b>. Recall asks once: tap <b>Allow</b>.</li>
+      </ol>
+    </div>
     <div class="card" id="grok">
       <div class="head"><div class="name">Grok Bot</div><span class="chip" id="grok-chip">Ready to connect</span></div>
       <p class="what">Your Grok Bot can search your Recall, read your meetings, save notes and answer Recall's agents. It sees your library only, never anyone else's.</p>
@@ -204,6 +216,7 @@ load();
 async function grokStatus() {
   const r = await fetch('/api/agent-key').catch(() => null); const d = r && r.ok ? await r.json() : {};
   $('#grok-url').textContent = d.url || (location.origin + '/mcp');
+  $('#claude-url').textContent = d.url || (location.origin + '/mcp');
   if (d.has_key) { $('#grok-chip').textContent = d.used ? 'On' : 'Key made'; $('#grok-chip').className = 'chip' + (d.used ? ' on' : ''); $('#grok-make').textContent = 'Make a new Grok key'; }
   const rt = await fetch('/api/grok-routine').then((x) => x.json()).catch(() => ({}));
   $('#rt-status').textContent = rt.connected ? ('Routine saved' + (rt.last ? '; last started ' + when(rt.last) : '') + (rt.last_error ? '. Last try failed: ' + rt.last_error : '')) : '';
