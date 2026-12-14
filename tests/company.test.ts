@@ -1,7 +1,14 @@
 // The Company Brain rules (company.ts): what turns the switch on by itself, and the rules the team's corrections
 // suggest. Pure: every call is given its rules, so nothing reads or writes anyone's library. `bun test tests/company.test.ts`
 import { test, expect } from "bun:test";
-import { asks, decide, isOn, mark, read, skipped, suggest, type Rules, type Flip } from "../app/company.ts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Rules, Flip } from "../app/company.ts";
+// company.ts knows the data folder: point it at a scratch one first, so no later test file finds the real library set.
+const temp = (p?: string) => !!p && (p.startsWith(tmpdir()) || p.startsWith("/var/folders/") || p.startsWith("/tmp/"));
+if (!temp(Bun.env.RECALL_DATA)) Bun.env.RECALL_DATA = mkdtempSync(join(tmpdir(), "recall-company-"));
+const { asks, decide, isOn, mark, read, skipped, suggest } = await import("../app/company.ts");
 
 const R = (x: Partial<Rules> = {}): Rules => ({ meetings: true, phrases: [], skipMeetings: [], declined: [], flips: [], ...x });
 
