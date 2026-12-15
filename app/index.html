@@ -34,6 +34,33 @@
   textarea, input[type=text], input[type=url], input[type=search] { width:100%; font:inherit; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--bg); color:var(--fg) }
   textarea { min-height:120px; resize:vertical } label.small { display:block; font-size:.85rem; color:var(--muted); margin:14px 0 6px }
   .row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:14px; flex-wrap:wrap }
+  /* Me / company (Max, 15 Dec 2026): the name next to the logo opens a small menu, on hover on a computer and on a tap on
+     a phone, that switches Find between your own Recall and the company's. */
+  .acct { position:relative } .acct h1 { margin:0 }
+  .acct-btn { all:unset; display:inline-flex; align-items:center; gap:2px; cursor:default; border-radius:10px; padding:3px 5px; margin:-3px -5px; font:inherit }
+  .acct-btn:not([disabled]) { cursor:pointer } .acct-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+  .acct-btn .caret { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; color:var(--muted); transition:transform .2s; margin-left:2px }
+  .acct-btn[aria-expanded="true"] .caret { transform:rotate(180deg) }
+  header { position:relative; z-index:50 }
+  .acct-menu { position:absolute; z-index:60; top:calc(100% + 8px); left:-5px; min-width:230px; padding:5px; border:1px solid var(--rim, var(--line)); border-radius:13px; background:color-mix(in srgb, var(--bg) 95%, transparent); -webkit-backdrop-filter:blur(34px) saturate(1.15); backdrop-filter:blur(34px) saturate(1.15); box-shadow:var(--lift, 0 13px 34px rgba(0,0,0,.35)), var(--halo-on, none); display:grid; gap:3px; animation:acctIn .15s ease-out; font-family:var(--font-ui, inherit); text-shadow:none }
+  .acct::after { content:""; position:absolute; left:0; right:0; top:100%; height:10px } /* the gap under the name keeps the hover */
+  .acct-menu[hidden] { display:none }
+  @keyframes acctIn { from { opacity:0; transform:translateY(-5px) } }
+  .acct-menu button { all:unset; display:flex; flex-direction:column; gap:1px; padding:10px 13px 10px 34px; min-height:44px; box-sizing:border-box; border-radius:8px; cursor:pointer; position:relative }
+  .acct-menu button[aria-checked="true"]::before { content:""; position:absolute; left:13px; top:50%; width:8px; height:8px; margin-top:-4px; border-radius:50%; background:var(--accent) }
+  .acct-menu button:hover, .acct-menu button:focus-visible { background:var(--accent-soft) }
+  .acct-menu .am-name { font-weight:600; color:var(--fg) } .acct-menu small { color:var(--muted); font-size:.8rem }
+  .stage-label.sl-row { display:flex; align-items:center; justify-content:space-between; gap:13px } .stage-label.sl-row > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .stage-label .sl-act { all:unset; flex:none; min-height:32px; padding:0 5px; cursor:pointer; color:var(--accent); font-weight:600; text-transform:none; letter-spacing:0 }
+  /* The Company Brain switch (item view and Clarify cards): one tap shares, one tap takes it back. */
+  .cbrain { display:flex; align-items:center; gap:13px; margin:0 0 13px; padding:10px 13px; border:1px solid var(--line); border-radius:13px; cursor:pointer; min-height:44px; box-sizing:border-box }
+  .cbrain input { position:absolute; opacity:0; width:1px; height:1px }
+  .cbrain .trk { flex:none; position:relative; width:46px; height:28px; border-radius:14px; background:var(--line); transition:background .2s }
+  .cbrain .trk::after { content:""; position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.25); transition:transform .2s }
+  .cbrain input:checked + .trk { background:var(--accent) } .cbrain input:checked + .trk::after { transform:translateX(18px) }
+  .cbrain input:focus-visible + .trk { outline:2px solid var(--accent); outline-offset:2px }
+  .cbrain .cbt { display:flex; flex-direction:column; min-width:0 } .cbrain .cbt b { font-weight:600 } .cbrain .cbt small { color:var(--muted); font-size:.82rem }
+  .cue .cbrain { margin:8px 0 0; padding:8px 10px }
   .toggle { display:inline-flex; align-items:center; gap:10px; cursor:pointer; color:var(--muted); font-size:.95rem } .toggle input{width:18px;height:18px;accent-color:var(--lock)}
   .primary { font:inherit; font-weight:600; padding:12px 22px; border-radius:12px; border:0; background:var(--accent); color:var(--on-accent); cursor:pointer } .primary:disabled{opacity:.5;cursor:default}
   .receipt { margin-top:16px; padding:14px 16px; border-radius:12px; background:var(--accent-soft); display:none } .receipt.show{display:block} .receipt .t{font-weight:600}
@@ -433,7 +460,8 @@
 <div class="wrap">
   <div id="signedout" class="status" hidden style="background:var(--lock-soft);color:var(--fg);padding:12px 14px;border-radius:12px;margin-bottom:12px">This browser is signed out. Open your invite link again to get back in.</div>
   <header>
-    <h1>Recall<span id="who"></span></h1>
+    <div class="acct" id="acct"><h1><button id="acct-btn" class="acct-btn" aria-haspopup="menu" aria-expanded="false" disabled>Recall<span id="who"></span><svg class="caret" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M7 10l5 5 5-5"/></svg></button></h1>
+      <div class="acct-menu" id="acct-menu" role="menu" hidden><button role="menuitemradio" data-space="me" aria-checked="true"><span class="am-name" id="am-me">You</span><small>Your Recall</small></button><button role="menuitemradio" data-space="team" aria-checked="false"><span class="am-name" id="am-team">Company</span><small>Everything the team shared</small></button></div></div>
     <nav>
       <button id="tab-today">Today</button>
       <button id="tab-save" aria-current="page">Save</button>
@@ -521,6 +549,7 @@ const tabs = { today: $('#tab-today'), save: $('#tab-save'), find: $('#tab-find'
 function show(which) {
   document.body.classList.toggle('wide', which === 'find');
   for (const k of Object.keys(tabs)) { $('#' + k).hidden = which !== k; if (which === k) tabs[k].setAttribute('aria-current', 'page'); else tabs[k].removeAttribute('aria-current'); }
+  try { drawSpace(); } catch {} // the name by the logo follows the tab (company only on Find)
   if (which === 'cues') loadCues();
   if (which === 'reminders' && window.loadRemind) window.loadRemind($('#remind-body'));
   if (which === 'today' && window.loadToday) window.loadToday($('#today-body'));
@@ -870,6 +899,7 @@ function render(list, note) {
   wire(box);
 }
 function instant() {
+  if (inTeam()) return teamSearch();
   const q = qbox.value.trim();
   if (!q) { $('#results').innerHTML = ''; $('#browse').hidden = false; return; }
   if (isMoveCommand(q)) return;
@@ -906,6 +936,7 @@ async function movePreview(q) {
   draw();
 }
 async function doSearch() {
+  if (inTeam()) return;
   const q = qbox.value.trim(); if (!q) return; lastQ = q;
   if (isMoveCommand(q)) return movePreview(q);
   ctrl?.abort(); ctrl = new AbortController();
@@ -954,10 +985,11 @@ async function loadShelves(quiet = false) {
   const d = await (await fetch('/api/browse')).json(); if (my !== openSeq) return;
   clearTimeout(pendingPoll); if (d.pending) pendingPoll = setTimeout(() => { if (!$('#find').hidden && !qbox.value.trim()) { loadShelves(true); loadIndex(); } }, 5000);
   try { projectRows = (await (await fetch('/api/projects')).json()).projects || projectRows; } catch {} if (my !== openSeq) return;
-  try { const t = await (await fetch('/api/team')).json(); teamRows = t.projects || []; if (t.board) teamBoard = t.board; if ('member' in t) teamMember = !!t.member; } catch {} if (my !== openSeq) return;
-  teamSig = JSON.stringify(teamRows);
+  try { const t = await (await fetch('/api/team')).json(); teamRows = t.projects || []; if (t.board) teamBoard = t.board; if (t.name) teamName = t.name; if ('member' in t) teamMember = !!t.member; } catch {} if (my !== openSeq) return;
+  teamSig = JSON.stringify(teamRows); drawSpace();
+  if (inTeam()) return companyHome(b, quiet);
   refreshRecent();
-  const cards = [...(teamRows.length ? [teamCard(teamRows)] : []), ...projectRows.map(p => ({ id: p.id, name: p.name, thumbs: p.thumbs || (p.cover ? [p.cover] : []), meta: `${p.count} item${p.count===1?'':'s'}`, counts: p.counts || {} }))];
+  const cards = [...(teamRows.length && !teamMember ? [teamCard(teamRows)] : []), ...projectRows.map(p => ({ id: p.id, name: p.name, thumbs: p.thumbs || (p.cover ? [p.cover] : []), meta: `${p.count} item${p.count===1?'':'s'}`, counts: p.counts || {} }))];
   // The + at the end of the grid makes a project with the name you type (Max, 15 Dec 2026).
   const addTile = `<div class="addproj" id="addproj" role="button" tabindex="0" aria-label="New project"><span class="plus" aria-hidden="true">+</span><small>New project</small></div>`;
   const projHtml = `<div class="stage" id="projstage"><div class="stage-label">Your projects</div>${dockHtml(cards, myThumb, true).replace(/<\/div>$/, addTile + '</div>')}</div>`;
@@ -968,6 +1000,17 @@ async function loadShelves(quiet = false) {
   homeSig = html; backTo = null;
   const y = scrollY; b.innerHTML = html; if (quiet) scrollTo(0, y);
   wire(b); wireHome();
+}
+// The company's home: its projects as the same grid, who's in it, and Invite. A project opens as its team board.
+function companyHome(b, quiet) {
+  const people = [...new Set(teamRows.flatMap(r => r.people || []))];
+  const cards = teamRows.map(r => ({ id: r.id, name: r.name, thumbs: r.thumbs || [], thumb: teamThumb, meta: `${r.count} item${r.count === 1 ? '' : 's'}${(r.people || []).length ? ' · ' + r.people.join(', ') : ''}`, counts: r.counts || {}, noShare: true }));
+  const html = `<div class="stage" id="projstage"><div class="stage-label sl-row"><span>${people.length ? esc(people.join(', ')) : esc(teamName)}</span><button class="sl-act" id="spinvite">Invite</button></div>${cards.length ? dockHtml(cards, teamThumb, true) : `<div class="status">Nothing in ${esc(teamName)} yet. Open anything you saved and turn on Company Brain.</div>`}</div>`;
+  if (quiet && html === homeSig) return;
+  homeSig = html; backTo = null; const y = scrollY; b.innerHTML = html; if (quiet) scrollTo(0, y);
+  const st = $('#projstage');
+  wireDock(st, (id, p) => openProject(id, true, p));
+  $('#spinvite').onclick = () => openInvite(teamBoard);
 }
 function busyHome() { return !!boardEl || document.body.classList.contains('carrying') || !!document.querySelector('.dock.hovering') || !$('#recentbar').hidden; }
 // The recent-saves strip under the search box: opens when you click into the empty box; tiles drag onto projects.
@@ -1011,18 +1054,68 @@ function panelHtml(c, on, thumb = myThumb, grid = false) {
   }
   const mosaic = cells ? `<div class="mosaic${!grid && th.length <= 2 ? ' one' : !grid && th.length % 2 ? ' odd' : ''}">${tiles}</div>` : '';
   const chips = Object.entries(c.counts || {}).filter(([, n]) => n).map(([k, n]) => `<span class="pchip">${KIND_ICON[k] || '·'} ${n} ${esc(((KIND[k] || k).toLowerCase()).replace(n === 1 ? /s$/ : /$^/, ''))}</span>`).join('');
-  const shareBtn = grid && !c.team ? `<span class="pshare" role="button" tabindex="0" data-share="${esc(c.id)}" aria-label="Share ${esc(c.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M5 13v6a1 1 0 001 1h12a1 1 0 001-1v-6"/></svg></span>` : '';
+  const shareBtn = grid && !c.team && !c.noShare ? `<span class="pshare" role="button" tabindex="0" data-share="${esc(c.id)}" aria-label="Share ${esc(c.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M5 13v6a1 1 0 001 1h12a1 1 0 001-1v-6"/></svg></span>` : '';
   return `<button class="panel${on ? ' on' : ''}${cells ? '' : ' empty'}${c.team ? ' teampanel' : ''}" data-dock="${esc(c.id)}" aria-label="${esc(c.name)}">${shareBtn}${mosaic}${(c.faces || []).length ? `<span class="faces">${c.faces.slice(0, 4).map(face).join('')}</span>` : ''}<div class="ptext">${c.team ? '<span class="pkicker">Shared</span>' : ''}<span class="pname">${esc(c.name)}</span><span class="pmeta">${esc(c.meta || '')}</span><div class="pkinds">${chips}</div></div></button>`;
 }
 function dockHtml(cards, thumb = myThumb, grid = false) { return `<div class="dock${grid ? ' homegrid' : ''}">${cards.map((c, i) => panelHtml(c, !grid && i === (c.on ?? 0), thumb, grid)).join('')}</div>`; }
 // The team board, kept current: whatever anyone adds or shares shows up within a few seconds, without a reload.
 const TEAM = '__team';
+// Me / company (Max, 15 Dec 2026): Find shows your own Recall or the company's, switched at the top like an account.
+// The company side is the team board: its projects as the home grid, and the search box searches what's shared.
+let space = 'me'; try { space = localStorage.getItem('cl-space') === 'team' ? 'team' : 'me'; } catch {}
+let teamName = 'Company', teamItemsRows = null;
+const inTeam = () => space === 'team' && teamMember;
+function drawSpace() {
+  const btn = $('#acct-btn'), menu = $('#acct-menu'), onFind = !$('#find').hidden;
+  btn.disabled = !teamMember; btn.querySelector('.caret').toggleAttribute('hidden', !teamMember); if (!teamMember) closeAcct();
+  // The name says whose Recall Find is showing: yours, or the company's while you're in it.
+  $('#who').textContent = ' · ' + (inTeam() && onFind ? teamName : (me.name || ''));
+  $('#am-me').textContent = me.name || 'You'; $('#am-team').textContent = teamName;
+  menu.querySelectorAll('[data-space]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.space === (inTeam() ? 'team' : 'me'))));
+  qbox.placeholder = inTeam() ? `Search ${teamName}…` : "Describe what you're looking for…";
+  document.body.classList.toggle('in-team', inTeam());
+}
+function openAcct() { if (!teamMember) return; $('#acct-menu').hidden = false; $('#acct-btn').setAttribute('aria-expanded', 'true'); }
+function closeAcct() { $('#acct-menu').hidden = true; $('#acct-btn').setAttribute('aria-expanded', 'false'); }
+{ const acct = $('#acct'), btn = $('#acct-btn'); let shut = 0;
+  const hover = () => matchMedia('(hover: hover)').matches;
+  acct.addEventListener('mouseenter', () => { if (!hover()) return; clearTimeout(shut); openAcct(); });
+  acct.addEventListener('mouseleave', () => { if (!hover()) return; shut = setTimeout(closeAcct, 250); });
+  btn.onclick = (e) => { e.stopPropagation(); $('#acct-menu').hidden ? openAcct() : closeAcct(); }; // a tap on a phone
+  document.addEventListener('click', (e) => { if (!acct.contains(e.target)) closeAcct(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#acct-menu').hidden) { closeAcct(); btn.focus(); } });
+  $('#acct-menu').querySelectorAll('[data-space]').forEach(b => b.onclick = () => {
+    closeAcct(); const want = b.dataset.space;
+    if ((want === 'team') !== inTeam()) {
+      space = want; try { localStorage.setItem('cl-space', space); } catch {}
+      if (boardEl) closeBoard();
+      qbox.value = ''; grow(); $('#results').innerHTML = ''; hideRecent(); teamItemsRows = null; homeSig = '';
+    }
+    show('find'); drawSpace(); // either choice opens Find on that side
+  });
+}
+// Who's on the team board, and its name, as soon as the page opens (the menu needs them before Find is opened).
+fetch('/api/team').then(r => r.json()).then(t => { if (t.name) teamName = t.name; if ('member' in t) teamMember = !!t.member; if (t.board) teamBoard = t.board; teamRows = t.projects || teamRows; drawSpace(); }).catch(() => {});
+async function teamItemsNow() { if (!teamItemsRows) teamItemsRows = await fetch('/api/team/items').then(r => r.json()).then(d => d.items || []).catch(() => []); return teamItemsRows; }
+// Searching the company: every word, in the title, the note, the summary, the tags, the project or who saved it.
+async function teamSearch() {
+  const q = qbox.value.trim(); const R = $('#results');
+  if (!q) { R.innerHTML = ''; const b = $('#browse'); b.hidden = false; if (!b.querySelector('#projstage')) loadShelves(); return; }
+  $('#browse').hidden = true;
+  const words = q.toLowerCase().split(/\s+/).filter(w => w.length > 1);
+  const rows = await teamItemsNow(); if (qbox.value.trim() !== q) return;
+  const hay = (it) => [it.title, it.notes, it.summary, it.key, (it.tags || []).join(' '), it.panelName, it.by].filter(Boolean).join(' ').toLowerCase();
+  const hits = rows.filter(it => { const h = hay(it); return words.every(w => h.includes(w)); }).slice(0, 60);
+  if (!hits.length) { R.innerHTML = `<div class="status">Nothing in ${esc(teamName)} matches “${esc(q)}”.</div>`; return; }
+  R.innerHTML = `<div class="list">${hits.map(it => teamTileHtml({ ...it, by: [it.by, it.panelName].filter(Boolean).join(' · ') })).join('')}</div>`;
+  R.querySelectorAll('[data-id]').forEach(x => x.onclick = () => { const it = hits.find(h => h.id === x.dataset.id); R.innerHTML = ''; openTeamItem(it, () => { $('#browse').innerHTML = ''; teamSearch(); }); });
+}
 // The team board is one panel: a few pictures from each shared project, interleaved, and who's in it.
 function teamCard(rows) {
   const thumbs = []; for (let i = 0; i < 12; i++) rows.forEach(r => { if (r.thumbs[i] && thumbs.length < 12) thumbs.push(r.thumbs[i]); });
   const people = [...new Set(rows.flatMap(r => r.people))];
   const faces = [...new Map(rows.flatMap(r => r.contributors || []).map(c => [c.id, c])).values()];
-  return { id: TEAM, name: 'Dream board', team: true, thumbs, thumb: teamThumb, faces, meta: `${rows.length} project${rows.length === 1 ? '' : 's'}${people.length ? ' · ' + people.join(', ') : ''}` };
+  return { id: TEAM, name: 'Team board', team: true, thumbs, thumb: teamThumb, faces, meta: `${rows.length} project${rows.length === 1 ? '' : 's'}${people.length ? ' · ' + people.join(', ') : ''}` };
 }
 function wireHome() {
   const st = $('#projstage'); if (!st) return;
@@ -1079,7 +1172,8 @@ async function refreshTeam() {
   if (document.hidden || $('#find').hidden || view !== 'home' || document.body.classList.contains('carrying') || qbox.value.trim()) return;
   const rows = await fetch('/api/team').then(r => r.json()).then(d => d.projects || []).catch(() => null);
   if (!rows || JSON.stringify(rows) === teamSig) return;
-  const had = teamRows.length; teamSig = JSON.stringify(rows); teamRows = rows;
+  const had = teamRows.length; teamSig = JSON.stringify(rows); teamRows = rows; teamItemsRows = null;
+  if (inTeam()) { if (!boardEl) companyHome($('#browse'), true); return; }
   if (boardEl) { if (boardFrom === TEAM && boardLevel === 'team') teamLevel(); return; }
   const old = document.querySelector(`.panel[data-dock="${TEAM}"]`);
   if (!old || !rows.length || !had) return loadShelves(); // the panel comes or goes: redraw the row
@@ -1159,22 +1253,22 @@ function openTeamBoard(fromEl) { ++openSeq; clearTimeout(pendingPoll); growBoard
 function teamLevel() {
   const el = boardEl; if (!el) return; boardLevel = 'team'; backTo = null; // Create stays open while you move around the board
   const people = [...new Set(teamRows.flatMap(r => r.people))];
-  el.querySelector('.bd-top').innerHTML = `<button class="bd-close" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><div class="bd-title"><h2>Dream board</h2><span>${teamRows.length} project${teamRows.length === 1 ? '' : 's'}${people.length ? ' · ' + esc(people.join(', ')) : ''}</span></div><div class="bd-actions"><button id="dinvite">Invite</button><button id="dcreate">Creator mode</button></div>`;
+  el.querySelector('.bd-top').innerHTML = `<button class="bd-close" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><div class="bd-title"><h2>Team board</h2><span>${teamRows.length} project${teamRows.length === 1 ? '' : 's'}${people.length ? ' · ' + esc(people.join(', ')) : ''}</span></div><div class="bd-actions"><button id="dinvite">Invite</button><button id="dcreate">Creator mode</button></div>`;
   el.querySelector('#dinvite').onclick = () => openInvite(teamBoard);
   createToggle(el.querySelector('#dcreate'), el, { boardId: teamBoard, team: true });
   const body = el.querySelector('.bd-body');
-  body.innerHTML = teamRows.length ? `<div class="folders">${teamRows.map(folderHtml).join('')}</div>` : '<div class="status">Nothing is shared yet. Open a project and click Share to Dream board.</div>';
+  body.innerHTML = teamRows.length ? `<div class="folders">${teamRows.map(folderHtml).join('')}</div>` : '<div class="status">Nothing is shared yet. Open a project and click Share to Team board.</div>';
   body.classList.remove('arrive'); void body.offsetWidth; body.classList.add('arrive');
   el.querySelector('.bd-close').onclick = closeBoard;
   body.querySelectorAll('.folder').forEach(b => b.onclick = () => openProject(b.dataset.dock, true));
 }
 // Create mode: the panel slides in from the right. While it's open, clicking a picture or a note adds it to the
 // panel instead of opening it (dragging still works too).
-// Invite: the team link, ready to copy or share. Whoever opens it and signs in with Google joins the Dream board.
-// Max also gets the friends link (Friends): whoever opens that gets their own Recall, not the Dream board.
+// Invite: the team link, ready to copy or share. Whoever opens it and signs in with Google joins the Team board.
+// Max also gets the friends link (Friends): whoever opens that gets their own Recall, not the Team board.
 const INV = {
-  team: { h: 'Invite to the Dream board', p: 'Send this link to your team. Anyone who opens it and signs in with Google joins the Dream board.', copied: 'Copied. Paste it in your team chat.', share: 'Open this link and sign in with Google to join the Dream board on Recall.' },
-  friends: { h: 'Invite friends to Recall', p: 'Send this link to friends. Anyone who opens it and signs in with Google gets their own Recall. They don\'t see the Dream board.', copied: 'Copied. Send it to your friends.', share: 'Open this link and sign in with Google to get your own Recall.' },
+  team: { h: 'Invite to the Team board', p: 'Send this link to your team. Anyone who opens it and signs in with Google joins the Team board.', copied: 'Copied. Paste it in your team chat.', share: 'Open this link and sign in with Google to join the Team board on Recall.' },
+  friends: { h: 'Invite friends to Recall', p: 'Send this link to friends. Anyone who opens it and signs in with Google gets their own Recall. They don\'t see the Team board.', copied: 'Copied. Send it to your friends.', share: 'Open this link and sign in with Google to get your own Recall.' },
 };
 function openInvite(boardId) {
   let d = document.getElementById('invite');
@@ -1327,7 +1421,7 @@ async function shareSheet(ctx) {
     <h4 class="sh-h">For an agent</h4>
     <div class="sh-chan"><button type="button" data-c="agent" disabled>Copy agent link</button><button type="button" data-c="agentmsg" disabled>Copy for an agent</button><button type="button" data-c="all" disabled>Copy all text</button></div>
     <input id="shlink" type="text" readonly aria-label="Link" value="Making the link…">
-    ${pteam ? `<h4 class="sh-h">Team</h4><div class="sh-chan"><button type="button" data-c="team" class="${d.shared ? '' : 'primary'}">${d.shared ? 'Stop sharing to Dream board' : 'Share to Dream board'}</button></div>` : ''}
+    ${pteam ? `<h4 class="sh-h">Team</h4><div class="sh-chan"><button type="button" data-c="team" class="${d.shared ? '' : 'primary'}">${d.shared ? 'Stop sharing to Team board' : 'Share to Team board'}</button></div>` : ''}
     <p class="inv-msg small muted" role="status"></p>
     <div class="inv-act"><button type="button" class="quiet" id="shstop" hidden>Stop this link</button><button type="button" class="quiet" id="shclose">Close</button></div></div>`;
   document.body.append(dlg);
@@ -1610,6 +1704,7 @@ async function openItem(id, quiet, passage) {
     ${said ? `<p class="said">${esc(said)}</p>` : ''}
     ${d.from ? `<p class="muted" style="margin:0 0 12px">From <a href="#" data-item="${esc(d.from.id)}" data-passage="${esc(d.from.quote || '')}" style="color:var(--accent);font-weight:600;text-decoration:none">${esc(d.from.title)}</a></p>` : ''}
     ${projName ? `<p class="muted" style="margin:0 0 12px">For <button class="proj-link" data-proj="${esc(d.project)}" style="all:unset;color:var(--accent);cursor:pointer;font-weight:600">${esc(projName)}</button></p>` : ''}
+    ${d.company ? brainSwitch(d.company.on, d.company.why) : ''}
     <div class="actions">
       <button class="primary" id="share">Send</button>
       <button id="copy">Copy text</button>
@@ -1627,6 +1722,7 @@ async function openItem(id, quiet, passage) {
     </details>`;
   $('#back').onclick = () => { if (backTo) return backTo(); b.innerHTML = ''; loadShelves(); if (qbox.value.trim()) { instant(); doSearch(); } };
   wireMove(b, [id], () => openItem(id, true));
+  wireBrain(b, [id]);
   $('#reader').innerHTML = md((d.markdown || '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, ''));
   const text = (d.title + (cap ? '\n' + cap : '') + (d.url ? '\n' + d.url : '')).trim();
   // Send: the phone's own share sheet (iMessage, WhatsApp, Mail…) with the picture attached when there is one.
@@ -1655,6 +1751,23 @@ async function openItem(id, quiet, passage) {
     const hit = [...$('#reader').querySelectorAll('p,li,h2,h3')].find(el => key(el.textContent).includes(words));
     if (hit) { b.querySelector('details.more').open = true; hit.classList.add('hit'); setTimeout(() => hit.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); }
   }
+}
+// The Company Brain switch: on, everyone on the team board sees it; off, it leaves (company.ts).
+const BRAIN_WHY = { said: 'On because your note asked for it.', text: 'On because it says so inside.', meeting: 'On because every meeting goes in.', hand: '' };
+function brainSwitch(on, why) {
+  const sub = on ? (BRAIN_WHY[why] || 'Everyone on the team board can see this.') : 'Only you can see this.';
+  return `<label class="cbrain"><input type="checkbox" role="switch" ${on ? 'checked' : ''} data-brain><span class="trk" aria-hidden="true"></span><span class="cbt"><b>Company Brain</b><small>${esc(sub)}</small></span></label>`;
+}
+function wireBrain(root, ids) {
+  const box = root.querySelector('[data-brain]'); if (!box) return;
+  box.onchange = async () => {
+    const on = box.checked; box.disabled = true;
+    const r = await fetch('/api/item/company', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids, on }) }).then(r => r.json()).catch(() => ({}));
+    box.disabled = false;
+    if (!r.ok) { box.checked = !on; toast(r.error || "Couldn't change it. Try again."); return; }
+    boardDirty = true; const small = box.closest('.cbrain').querySelector('small'); if (small) small.textContent = on ? 'Everyone on the team board can see this.' : 'Only you can see this.';
+    toast(on ? 'In the Company Brain' : 'Out of the Company Brain', async () => { box.checked = !on; box.onchange(); });
+  };
 }
 // tiny markdown: headings, bold, lists, paragraphs, images, links
 function md(s) {
@@ -1693,7 +1806,7 @@ fetch('/api/connectors').then(r => r.ok ? r.json() : null).then(c => {
 }).catch(() => {});
 { const q = new URLSearchParams(location.search).get('connected');
   if (q) { const name = { granola: 'Granola', otter: 'Otter' }[q]; if (name) toast(name + ' connected. Your meetings are coming in.', null, 8000); history.replaceState(null, '', location.pathname); } }
-fetch('/api/me').then(r => r.ok ? r.json() : null).then(m => { if (m?.name) { me = m; const w = document.getElementById('who'); w.textContent = ' · ' + m.name; } }).catch(() => {});
+fetch('/api/me').then(r => r.ok ? r.json() : null).then(m => { if (m?.name) { me = m; drawSpace(); } }).catch(() => {});
 
 // ── Cues ──
 const CUE_ICON = { privacy: '🔒', when: '⏱', project: '◈' };
@@ -1709,10 +1822,11 @@ async function loadCues() {
   // One item: the picture and the title open it. A group: the title shows its items, each of which opens.
   list.innerHTML = cueRows.map(c => { const one = (c.open || []).length === 1 ? c.open[0] : '', many = (c.itemTitles || []).length > 1 ? c.itemTitles : [];
     const pic = c.thumb ? `<img class="cthumb" src="${myThumb(c.thumb)}" alt="">` : `<div class="cthumb blank">${CUE_ICON[c.kind] || '•'}</div>`;
-    return `<div class="cue" data-cue="${esc(c.id)}">${one ? `<button class="copen" data-open="${esc(one)}" aria-label="Open ${esc(c.title)}">${pic}</button>` : pic}<div>${one ? `<b class="copen" role="button" tabindex="0" data-open="${esc(one)}">${esc(c.title)}</b>` : `<b>${esc(c.title)}</b>`}<div class="csnip">${esc(caption(c.snippet))}</div>${many.length ? `<details class="citems"><summary>Show the ${many.length} meetings</summary><ul>${many.map((t, i) => `<li><button data-open="${esc(c.open[i])}">${esc(t)}</button></li>`).join('')}</ul></details>` : ''}<p class="cq">${esc(c.question)}</p><div class="copts">${c.options.map((o, i) => `<button data-opt="${esc(o.id)}"><kbd>${i + 1}</kbd>${esc(o.label)}</button>`).join('')}</div>${c.kind === 'project' ? '<form class="cname"><input name="p" placeholder="Or type a project name" autocomplete="off" aria-label="Project name"><button type="submit">Use</button></form>' : ''}<div class="cfoot"><button class="cdel" data-del>${many.length > 1 ? `Delete all ${many.length}` : 'Delete'}</button></div></div></div>`; }).join('');
+    return `<div class="cue" data-cue="${esc(c.id)}">${one ? `<button class="copen" data-open="${esc(one)}" aria-label="Open ${esc(c.title)}">${pic}</button>` : pic}<div>${one ? `<b class="copen" role="button" tabindex="0" data-open="${esc(one)}">${esc(c.title)}</b>` : `<b>${esc(c.title)}</b>`}<div class="csnip">${esc(caption(c.snippet))}</div>${many.length ? `<details class="citems"><summary>Show the ${many.length} meetings</summary><ul>${many.map((t, i) => `<li><button data-open="${esc(c.open[i])}">${esc(t)}</button></li>`).join('')}</ul></details>` : ''}<p class="cq">${esc(c.question)}</p><div class="copts">${c.options.map((o, i) => `<button data-opt="${esc(o.id)}"><kbd>${i + 1}</kbd>${esc(o.label)}</button>`).join('')}</div>${c.kind === 'project' ? '<form class="cname"><input name="p" placeholder="Or type a project name" autocomplete="off" aria-label="Project name"><button type="submit">Use</button></form>' : ''}${c.company !== undefined ? brainSwitch(c.company, '') : ''}<div class="cfoot"><button class="cdel" data-del>${many.length > 1 ? `Delete all ${many.length}` : 'Delete'}</button></div></div></div>`; }).join('');
   list.querySelectorAll('.cue').forEach(card => card.querySelectorAll('[data-opt]').forEach(btn => btn.onclick = () => answerCue(card, btn.dataset.opt)));
   list.querySelectorAll('.cue [data-open]').forEach(x => { const go = () => openFromClarify(x.dataset.open); x.onclick = go; x.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }; });
   list.querySelectorAll('.cue [data-del]').forEach(btn => btn.onclick = () => deleteCue(btn.closest('.cue')));
+  list.querySelectorAll('.cue').forEach(card => { const c = cueRows.find(x => x.id === card.dataset.cue); if (c && c.company !== undefined) wireBrain(card, c.open || []); });
   list.querySelectorAll('.cue .cname').forEach(f => f.onsubmit = (e) => { e.preventDefault(); const v = f.p.value.trim(); if (v) answerCue(f.closest('.cue'), 'name:' + v); });
 }
 // Open a card's item in the item view (on the Find tab, without loading Find's home); Back returns to Clarify.
