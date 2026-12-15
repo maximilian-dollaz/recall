@@ -34,6 +34,13 @@
   textarea, input[type=text], input[type=url], input[type=search] { width:100%; font:inherit; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--bg); color:var(--fg) }
   textarea { min-height:120px; resize:vertical } label.small { display:block; font-size:.85rem; color:var(--muted); margin:14px 0 6px }
   .row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:14px; flex-wrap:wrap }
+  /* Me / company: one switch at the top of Find, like changing accounts. Same projects grid, same search box. */
+  .space { display:flex; gap:3px; padding:3px; margin:0 0 13px; border:1px solid var(--line); border-radius:999px; background:var(--bg) }
+  .space button { all:unset; flex:1; min-width:0; min-height:40px; box-sizing:border-box; padding:0 13px; border-radius:999px; text-align:center; font-weight:600; font-size:.95rem; color:var(--muted); cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; transition:background .2s,color .2s }
+  .space button[aria-selected="true"] { background:var(--accent); color:var(--on-accent) }
+  .space button:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+  .stage-label.sl-row { display:flex; align-items:center; justify-content:space-between; gap:13px } .stage-label.sl-row > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .stage-label .sl-act { all:unset; flex:none; min-height:32px; padding:0 5px; cursor:pointer; color:var(--accent); font-weight:600; text-transform:none; letter-spacing:0 }
   /* The Company Brain switch (item view and Clarify cards): one tap shares, one tap takes it back. */
   .cbrain { display:flex; align-items:center; gap:13px; margin:0 0 13px; padding:10px 13px; border:1px solid var(--line); border-radius:13px; cursor:pointer; min-height:44px; box-sizing:border-box }
   .cbrain input { position:absolute; opacity:0; width:1px; height:1px }
@@ -485,6 +492,7 @@
   </section>
 
   <section id="find" class="card" hidden>
+    <div id="space" class="space" role="tablist" aria-label="Whose Recall" hidden><button role="tab" data-space="me" aria-selected="true">Me</button><button role="tab" data-space="team" aria-selected="false"><span id="space-name">Company</span></button></div>
     <textarea id="q" rows="1" placeholder="Describe what you're looking for…" autocomplete="off" enterkeyhint="search"></textarea>
     <div id="recentbar" hidden></div>
     <div id="results"></div>
@@ -879,6 +887,7 @@ function render(list, note) {
   wire(box);
 }
 function instant() {
+  if (inTeam()) return teamSearch();
   const q = qbox.value.trim();
   if (!q) { $('#results').innerHTML = ''; $('#browse').hidden = false; return; }
   if (isMoveCommand(q)) return;
@@ -915,6 +924,7 @@ async function movePreview(q) {
   draw();
 }
 async function doSearch() {
+  if (inTeam()) return;
   const q = qbox.value.trim(); if (!q) return; lastQ = q;
   if (isMoveCommand(q)) return movePreview(q);
   ctrl?.abort(); ctrl = new AbortController();
@@ -963,10 +973,11 @@ async function loadShelves(quiet = false) {
   const d = await (await fetch('/api/browse')).json(); if (my !== openSeq) return;
   clearTimeout(pendingPoll); if (d.pending) pendingPoll = setTimeout(() => { if (!$('#find').hidden && !qbox.value.trim()) { loadShelves(true); loadIndex(); } }, 5000);
   try { projectRows = (await (await fetch('/api/projects')).json()).projects || projectRows; } catch {} if (my !== openSeq) return;
-  try { const t = await (await fetch('/api/team')).json(); teamRows = t.projects || []; if (t.board) teamBoard = t.board; if ('member' in t) teamMember = !!t.member; } catch {} if (my !== openSeq) return;
-  teamSig = JSON.stringify(teamRows);
+  try { const t = await (await fetch('/api/team')).json(); teamRows = t.projects || []; if (t.board) teamBoard = t.board; if (t.name) teamName = t.name; if ('member' in t) teamMember = !!t.member; } catch {} if (my !== openSeq) return;
+  teamSig = JSON.stringify(teamRows); drawSpace();
+  if (inTeam()) return companyHome(b, quiet);
   refreshRecent();
-  const cards = [...(teamRows.length ? [teamCard(teamRows)] : []), ...projectRows.map(p => ({ id: p.id, name: p.name, thumbs: p.thumbs || (p.cover ? [p.cover] : []), meta: `${p.count} item${p.count===1?'':'s'}`, counts: p.counts || {} }))];
+  const cards = [...(teamRows.length && !teamMember ? [teamCard(teamRows)] : []), ...projectRows.map(p => ({ id: p.id, name: p.name, thumbs: p.thumbs || (p.cover ? [p.cover] : []), meta: `${p.count} item${p.count===1?'':'s'}`, counts: p.counts || {} }))];
   // The + at the end of the grid makes a project with the name you type (Max, 15 Dec 2026).
   const addTile = `<div class="addproj" id="addproj" role="button" tabindex="0" aria-label="New project"><span class="plus" aria-hidden="true">+</span><small>New project</small></div>`;
   const projHtml = `<div class="stage" id="projstage"><div class="stage-label">Your projects</div>${dockHtml(cards, myThumb, true).replace(/<\/div>$/, addTile + '</div>')}</div>`;
@@ -977,6 +988,17 @@ async function loadShelves(quiet = false) {
   homeSig = html; backTo = null;
   const y = scrollY; b.innerHTML = html; if (quiet) scrollTo(0, y);
   wire(b); wireHome();
+}
+// The company's home: its projects as the same grid, who's in it, and Invite. A project opens as its team board.
+function companyHome(b, quiet) {
+  const people = [...new Set(teamRows.flatMap(r => r.people || []))];
+  const cards = teamRows.map(r => ({ id: r.id, name: r.name, thumbs: r.thumbs || [], thumb: teamThumb, meta: `${r.count} item${r.count === 1 ? '' : 's'}${(r.people || []).length ? ' · ' + r.people.join(', ') : ''}`, counts: r.counts || {}, noShare: true }));
+  const html = `<div class="stage" id="projstage"><div class="stage-label sl-row"><span>${people.length ? esc(people.join(', ')) : esc(teamName)}</span><button class="sl-act" id="spinvite">Invite</button></div>${cards.length ? dockHtml(cards, teamThumb, true) : `<div class="status">Nothing in ${esc(teamName)} yet. Open anything you saved and turn on Company Brain.</div>`}</div>`;
+  if (quiet && html === homeSig) return;
+  homeSig = html; backTo = null; const y = scrollY; b.innerHTML = html; if (quiet) scrollTo(0, y);
+  const st = $('#projstage');
+  wireDock(st, (id, p) => openProject(id, true, p));
+  $('#spinvite').onclick = () => openInvite(teamBoard);
 }
 function busyHome() { return !!boardEl || document.body.classList.contains('carrying') || !!document.querySelector('.dock.hovering') || !$('#recentbar').hidden; }
 // The recent-saves strip under the search box: opens when you click into the empty box; tiles drag onto projects.
@@ -1020,12 +1042,44 @@ function panelHtml(c, on, thumb = myThumb, grid = false) {
   }
   const mosaic = cells ? `<div class="mosaic${!grid && th.length <= 2 ? ' one' : !grid && th.length % 2 ? ' odd' : ''}">${tiles}</div>` : '';
   const chips = Object.entries(c.counts || {}).filter(([, n]) => n).map(([k, n]) => `<span class="pchip">${KIND_ICON[k] || '·'} ${n} ${esc(((KIND[k] || k).toLowerCase()).replace(n === 1 ? /s$/ : /$^/, ''))}</span>`).join('');
-  const shareBtn = grid && !c.team ? `<span class="pshare" role="button" tabindex="0" data-share="${esc(c.id)}" aria-label="Share ${esc(c.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M5 13v6a1 1 0 001 1h12a1 1 0 001-1v-6"/></svg></span>` : '';
+  const shareBtn = grid && !c.team && !c.noShare ? `<span class="pshare" role="button" tabindex="0" data-share="${esc(c.id)}" aria-label="Share ${esc(c.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M5 13v6a1 1 0 001 1h12a1 1 0 001-1v-6"/></svg></span>` : '';
   return `<button class="panel${on ? ' on' : ''}${cells ? '' : ' empty'}${c.team ? ' teampanel' : ''}" data-dock="${esc(c.id)}" aria-label="${esc(c.name)}">${shareBtn}${mosaic}${(c.faces || []).length ? `<span class="faces">${c.faces.slice(0, 4).map(face).join('')}</span>` : ''}<div class="ptext">${c.team ? '<span class="pkicker">Shared</span>' : ''}<span class="pname">${esc(c.name)}</span><span class="pmeta">${esc(c.meta || '')}</span><div class="pkinds">${chips}</div></div></button>`;
 }
 function dockHtml(cards, thumb = myThumb, grid = false) { return `<div class="dock${grid ? ' homegrid' : ''}">${cards.map((c, i) => panelHtml(c, !grid && i === (c.on ?? 0), thumb, grid)).join('')}</div>`; }
 // The team board, kept current: whatever anyone adds or shares shows up within a few seconds, without a reload.
 const TEAM = '__team';
+// Me / company (Max, 15 Dec 2026): Find shows your own Recall or the company's, switched at the top like an account.
+// The company side is the team board: its projects as the home grid, and the search box searches what's shared.
+let space = 'me'; try { space = localStorage.getItem('cl-space') === 'team' ? 'team' : 'me'; } catch {}
+let teamName = 'Company', teamItemsRows = null;
+const inTeam = () => space === 'team' && teamMember;
+function drawSpace() {
+  const sw = $('#space'); sw.hidden = !teamMember; $('#space-name').textContent = teamName;
+  sw.querySelectorAll('[data-space]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.space === (inTeam() ? 'team' : 'me'))));
+  qbox.placeholder = inTeam() ? `Search ${teamName}…` : "Describe what you're looking for…";
+  document.body.classList.toggle('in-team', inTeam());
+}
+$('#space').querySelectorAll('[data-space]').forEach(b => b.onclick = () => {
+  if ((b.dataset.space === 'team') === inTeam()) return;
+  space = b.dataset.space; try { localStorage.setItem('cl-space', space); } catch {}
+  if (boardEl) closeBoard();
+  qbox.value = ''; grow(); $('#results').innerHTML = ''; hideRecent(); teamItemsRows = null; homeSig = '';
+  drawSpace(); loadShelves();
+});
+async function teamItemsNow() { if (!teamItemsRows) teamItemsRows = await fetch('/api/team/items').then(r => r.json()).then(d => d.items || []).catch(() => []); return teamItemsRows; }
+// Searching the company: every word, in the title, the note, the summary, the tags, the project or who saved it.
+async function teamSearch() {
+  const q = qbox.value.trim(); const R = $('#results');
+  if (!q) { R.innerHTML = ''; const b = $('#browse'); b.hidden = false; if (!b.querySelector('#projstage')) loadShelves(); return; }
+  $('#browse').hidden = true;
+  const words = q.toLowerCase().split(/\s+/).filter(w => w.length > 1);
+  const rows = await teamItemsNow(); if (qbox.value.trim() !== q) return;
+  const hay = (it) => [it.title, it.notes, it.summary, it.key, (it.tags || []).join(' '), it.panelName, it.by].filter(Boolean).join(' ').toLowerCase();
+  const hits = rows.filter(it => { const h = hay(it); return words.every(w => h.includes(w)); }).slice(0, 60);
+  if (!hits.length) { R.innerHTML = `<div class="status">Nothing in ${esc(teamName)} matches “${esc(q)}”.</div>`; return; }
+  R.innerHTML = `<div class="list">${hits.map(it => teamTileHtml({ ...it, by: [it.by, it.panelName].filter(Boolean).join(' · ') })).join('')}</div>`;
+  R.querySelectorAll('[data-id]').forEach(x => x.onclick = () => { const it = hits.find(h => h.id === x.dataset.id); R.innerHTML = ''; openTeamItem(it, () => { $('#browse').innerHTML = ''; teamSearch(); }); });
+}
 // The team board is one panel: a few pictures from each shared project, interleaved, and who's in it.
 function teamCard(rows) {
   const thumbs = []; for (let i = 0; i < 12; i++) rows.forEach(r => { if (r.thumbs[i] && thumbs.length < 12) thumbs.push(r.thumbs[i]); });
@@ -1088,7 +1142,8 @@ async function refreshTeam() {
   if (document.hidden || $('#find').hidden || view !== 'home' || document.body.classList.contains('carrying') || qbox.value.trim()) return;
   const rows = await fetch('/api/team').then(r => r.json()).then(d => d.projects || []).catch(() => null);
   if (!rows || JSON.stringify(rows) === teamSig) return;
-  const had = teamRows.length; teamSig = JSON.stringify(rows); teamRows = rows;
+  const had = teamRows.length; teamSig = JSON.stringify(rows); teamRows = rows; teamItemsRows = null;
+  if (inTeam()) { if (!boardEl) companyHome($('#browse'), true); return; }
   if (boardEl) { if (boardFrom === TEAM && boardLevel === 'team') teamLevel(); return; }
   const old = document.querySelector(`.panel[data-dock="${TEAM}"]`);
   if (!old || !rows.length || !had) return loadShelves(); // the panel comes or goes: redraw the row

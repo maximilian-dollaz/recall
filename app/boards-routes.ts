@@ -69,7 +69,9 @@ export function boardRoutes(withPerson: WithPerson) {
 
   return {
     // ── The default board, at the addresses today's UI uses (members only now) ──
-    "/api/team": withPerson(async (_req, p) => json({ board: boards.defaultId(), member: onDefault(p), projects: onDefault(p) ? await boards.teamPanels(await loadCatalog()) : [] }, 200)),
+    "/api/team": withPerson(async (_req, p) => json({ board: boards.defaultId(), name: onDefault(p) ? boards.getBoard(boards.defaultId())?.name : undefined, member: onDefault(p), projects: onDefault(p) ? await boards.teamPanels(await loadCatalog()) : [] }, 200)),
+    // The company view's search: everything on the team board, for people on it (the Me / company switch in Find).
+    "/api/team/items": withPerson(async (_req, p) => onDefault(p) ? json({ items: await boards.teamItems(await loadCatalog()) }, 200) : json({ error: "not on the team board" }, 403)),
     "/api/team/project": withPerson(async (req, p) => {
       const r = onDefault(p) ? await boards.teamProject(await loadCatalog(), query(req, "id")) : null;
       return r ? json(r, 200) : json({ error: "not shared" }, 404);

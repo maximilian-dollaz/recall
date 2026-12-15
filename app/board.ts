@@ -314,6 +314,14 @@ export async function teamPanels(catalog: Catalog, boardId = defaultId()) {
     return { id: p.id, name: p.name, count: items.length, thumbs: pics.slice(0, 12).map((it) => it.thumb!), counts: countKinds(items), people: who.map((x) => x.name), contributors: who.map(({ since: _, ...x }) => x) };
   });
 }
+/** Everything on a board, once each, newest first, with the panel it sits in: what the company view searches. */
+export async function teamItems(catalog: Catalog, boardId = defaultId()) {
+  const { byProject } = await collect(catalog, boardId);
+  const names = new Map(panelsOf(catalog, boardId, byProject).map((p) => [p.id, p.name]));
+  const out = new Map<string, ProjectItem & { panel: string; panelName: string }>();
+  for (const [pid, posts] of byProject) for (const x of posts) if (!x.pending && !out.has(x.id)) out.set(x.id, { ...x.item, panel: pid, panelName: names.get(pid) ?? pid });
+  return [...out.values()].sort((a, b) => (b.saved_at ?? b.saved).localeCompare(a.saved_at ?? a.saved));
+}
 /** Saves dragged out onto the board itself. */
 export async function boardPins(catalog: Catalog, boardId = defaultId()) { return (await collect(catalog, boardId)).pins.map((p) => p.item); }
 
