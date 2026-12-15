@@ -318,3 +318,30 @@ test("signing in with a board invite cookie joins that board, and only that one"
   expect(boards.canSee(pal.id, boards.defaultId())).toBe(false);
   expect((await signIn("pal@x.test", "")).status).toBe(200); // after that, any browser
 });
+
+// ── The Company Brain: one item at a time on the team board (company.ts) ──
+test("Company Brain: on puts one save on the team board, off takes it off a shared project, meetings go in", async () => {
+  const page = (lib: string, slug: string, fm: string, body = "") => write(`${lib}/projects/${slug}.md`, `---\ntitle: "${slug}"\nkind: note\nsaved: 2026-12-10\ntags: []\n${fm}---\n\n> ${slug}\n${body}`);
+  page("libraries/pat", "pat-idea", "company: true\ncompany_why: hand\n");
+  page("libraries/pat", "pat-off", "project: frequency\ncompany: false\ncompany_why: hand\n");
+  page("libraries/pat", "pat-standup", "", "\n## Why I saved this\n\nMeeting from Granola: Standup (2026-12-01).\n");
+  page("libraries/pat", "pat-dull", "");
+  page("libraries/lee", "lee-plan", "project: lees-zero\ncompany: true\ncompany_why: text\n");
+  const projects = await import("../app/projects.ts");
+  for (const lib of ["libraries/pat", "libraries/lee"]) projects.invalidate(join(D, lib));
+  boards.invalidate();
+  const c = await catalog();
+  const panels = await boards.teamPanels(c);
+  const ids = panels.map((p) => p.id);
+  expect(ids).toContain("lees-zero");      // a project with only one item sent shows as its own panel
+  expect(ids).toContain(boards.LOOSE);     // and items in no project have theirs
+  const loose = (await boards.teamProject(c, boards.LOOSE))!.items.map((i) => i.id);
+  expect(loose).toContain("pat:projects/pat-idea");
+  expect(loose).toContain("pat:projects/pat-standup"); // every meeting
+  expect(loose).not.toContain("pat:projects/pat-dull");
+  const freq = (await boards.teamProject(c, "frequency"))!.items.map((i) => i.id);
+  expect(freq).toContain("pat:projects/pat-lamp");
+  expect(freq).not.toContain("pat:projects/pat-off"); // off wins over a shared project
+  expect((await boards.teamProject(c, "lees-zero"))!.items.map((i) => i.id)).toEqual(["lee:projects/lee-plan"]);
+  expect(await boards.canFetch(c, "pat", "libraries/lee/files/lee-bar/1.jpg")).toBe(false); // lee's other saves stay theirs
+});
