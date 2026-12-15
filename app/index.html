@@ -40,7 +40,6 @@
   .acct-btn { all:unset; display:inline-flex; align-items:center; gap:2px; cursor:default; border-radius:10px; padding:3px 5px; margin:-3px -5px; font:inherit }
   .acct-btn:not([disabled]) { cursor:pointer } .acct-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
   .acct-btn .caret { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; color:var(--muted); transition:transform .2s; margin-left:2px }
-  .acct-btn .caret:not([hidden]) { display:inline-block !important }
   .acct-btn[aria-expanded="true"] .caret { transform:rotate(180deg) }
   header { position:relative; z-index:50 }
   .acct-menu { position:absolute; z-index:60; top:calc(100% + 8px); left:-5px; min-width:230px; padding:5px; border:1px solid var(--rim, var(--line)); border-radius:13px; background:color-mix(in srgb, var(--bg) 95%, transparent); -webkit-backdrop-filter:blur(34px) saturate(1.15); backdrop-filter:blur(34px) saturate(1.15); box-shadow:var(--lift, 0 13px 34px rgba(0,0,0,.35)), var(--halo-on, none); display:grid; gap:3px; animation:acctIn .15s ease-out; font-family:var(--font-ui, inherit); text-shadow:none }
@@ -1068,7 +1067,7 @@ let teamName = 'Company', teamItemsRows = null;
 const inTeam = () => space === 'team' && teamMember;
 function drawSpace() {
   const btn = $('#acct-btn'), menu = $('#acct-menu'), onFind = !$('#find').hidden;
-  btn.disabled = !teamMember; btn.querySelector('.caret').hidden = !teamMember; if (!teamMember) closeAcct();
+  btn.disabled = !teamMember; btn.querySelector('.caret').toggleAttribute('hidden', !teamMember); if (!teamMember) closeAcct();
   // The name says whose Recall Find is showing: yours, or the company's while you're in it.
   $('#who').textContent = ' · ' + (inTeam() && onFind ? teamName : (me.name || ''));
   $('#am-me').textContent = me.name || 'You'; $('#am-team').textContent = teamName;
