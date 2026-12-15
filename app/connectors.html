@@ -50,6 +50,8 @@
   .copy { flex:none; min-width:72px; min-height:44px; border-radius:10px; border:1px solid var(--rim); background:var(--glass); color:var(--fg); font:inherit; font-weight:600; cursor:pointer }
   .warn { margin:10px 0 0; color:var(--muted); font-size:.85rem }
   .inp { width:100%; min-height:48px; padding:12px 14px; border-radius:12px; border:1.5px solid var(--lit-rim); background:rgba(242,236,225,.10); color:var(--fg); font:inherit }
+  /* Google's Drive picker: always centred in the window, whatever was scrolled (it places itself in the page otherwise). */
+  .picker-dialog-bg { position:fixed !important; inset:0 !important; width:auto !important; height:auto !important }
   .inp::placeholder { color:var(--fg-2); opacity:.9 } .inp:focus { outline:2px solid var(--accent); outline-offset:1px }
   details.more { margin-top:14px } details.more summary { cursor:pointer; color:var(--fg-2); min-height:44px; display:flex; align-items:center }
   [hidden] { display:none !important }
@@ -163,18 +165,23 @@ async function drivePick(b) {
     if (!token) token = await new Promise((ok, no) => google.accounts.oauth2.initTokenClient({ client_id: cfg.clientId, scope: cfg.scope,
       callback: (r) => r.access_token ? ok(r.access_token) : no(new Error('Google did not give access.')), error_callback: () => no(new Error('Google sign-in was closed.')) }).requestAccessToken());
     const picked = await new Promise((ok) => {
-      // Four tabs, like Drive itself: every file newest first (no folders to dig through), My Drive's folders,
-      // what others shared, and starred. Search works in each. Shared drives are included.
+      // Three tabs, like Drive itself: every file newest first (no folders to dig through), My Drive's folders,
+      // and what others shared. Search works in each. Shared drives are included.
       const DV = google.picker.DocsView, V = google.picker.ViewId.DOCS;
       const recent = new DV(V).setIncludeFolders(false).setSelectFolderEnabled(false).setLabel('Recent');
       const mine = new DV(V).setIncludeFolders(true).setSelectFolderEnabled(false).setParent('root').setLabel('My Drive');
       const shared = new DV(V).setIncludeFolders(true).setSelectFolderEnabled(false).setOwnedByMe(false).setLabel('Shared with me');
-      const starred = new DV(V).setStarred(true).setSelectFolderEnabled(false).setLabel('Starred');
       const builder = new google.picker.PickerBuilder();
-      [recent, mine, shared, starred].forEach((v) => builder.addView(v));
-      builder.enableFeature(google.picker.Feature.MULTISELECT_ENABLED).enableFeature(google.picker.Feature.SUPPORT_DRIVES).setOAuthToken(token).setDeveloperKey(cfg.apiKey).setAppId(cfg.appId)
+      [recent, mine, shared].forEach((v) => builder.addView(v));
+      const picker = builder.enableFeature(google.picker.Feature.MULTISELECT_ENABLED).enableFeature(google.picker.Feature.SUPPORT_DRIVES).setOAuthToken(token).setDeveloperKey(cfg.apiKey).setAppId(cfg.appId)
         .setTitle('Pick what Recall should have').setMaxItems(20).setCallback((d) => { if (d.action === google.picker.Action.PICKED) ok(d.docs.map((x) => ({ id: x.id, name: x.name, mimeType: x.mimeType }))); else if (d.action === google.picker.Action.CANCEL) ok([]); })
-        .build().setVisible(true);
+        .setSize(Math.min(1051, innerWidth - 16), Math.min(650, innerHeight - 24))
+        .build();
+      picker.setVisible(true);
+      // Google places its picker in the page, where scrolling can push its tabs out of view: pin it to the window.
+      const pin = () => { const d = document.querySelector('.picker-dialog'); if (!d) return requestAnimationFrame(pin);
+        d.style.position = 'fixed'; d.style.top = Math.max(8, (innerHeight - d.offsetHeight) / 2) + 'px'; d.style.left = Math.max(8, (innerWidth - d.offsetWidth) / 2) + 'px'; };
+      requestAnimationFrame(pin);
     });
     if (!picked.length) { tell(''); return; }
     tell('Adding ' + picked.length + (picked.length === 1 ? ' file.' : ' files.'));
