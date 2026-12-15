@@ -49,7 +49,8 @@
   .copyrow code { flex:1; min-width:0; overflow-wrap:anywhere; font:500 .86rem/1.4 ui-monospace, Menlo, monospace; background:var(--chip-bg); border:1px solid var(--rim); border-radius:10px; padding:10px 12px; color:var(--fg) }
   .copy { flex:none; min-width:72px; min-height:44px; border-radius:10px; border:1px solid var(--rim); background:var(--glass); color:var(--fg); font:inherit; font-weight:600; cursor:pointer }
   .warn { margin:10px 0 0; color:var(--muted); font-size:.85rem }
-  .inp { width:100%; min-height:44px; padding:10px 12px; border-radius:10px; border:1px solid var(--rim); background:var(--glass); color:var(--fg); font:inherit }
+  .inp { width:100%; min-height:48px; padding:12px 14px; border-radius:12px; border:1.5px solid var(--lit-rim); background:rgba(242,236,225,.10); color:var(--fg); font:inherit }
+  .inp::placeholder { color:var(--fg-2); opacity:.9 } .inp:focus { outline:2px solid var(--accent); outline-offset:1px }
   details.more { margin-top:14px } details.more summary { cursor:pointer; color:var(--fg-2); min-height:44px; display:flex; align-items:center }
   [hidden] { display:none !important }
 </style>
