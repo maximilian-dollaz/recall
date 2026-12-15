@@ -34,11 +34,23 @@
   textarea, input[type=text], input[type=url], input[type=search] { width:100%; font:inherit; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--bg); color:var(--fg) }
   textarea { min-height:120px; resize:vertical } label.small { display:block; font-size:.85rem; color:var(--muted); margin:14px 0 6px }
   .row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:14px; flex-wrap:wrap }
-  /* Me / company: one switch at the top of Find, like changing accounts. Same projects grid, same search box. */
-  .space { display:flex; gap:3px; padding:3px; margin:0 0 13px; border:1px solid var(--line); border-radius:999px; background:var(--bg) }
-  .space button { all:unset; flex:1; min-width:0; min-height:40px; box-sizing:border-box; padding:0 13px; border-radius:999px; text-align:center; font-weight:600; font-size:.95rem; color:var(--muted); cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; transition:background .2s,color .2s }
-  .space button[aria-selected="true"] { background:var(--accent); color:var(--on-accent) }
-  .space button:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+  /* Me / company (Max, 15 Dec 2026): the name next to the logo opens a small menu, on hover on a computer and on a tap on
+     a phone, that switches Find between your own Recall and the company's. */
+  .acct { position:relative } .acct h1 { margin:0 }
+  .acct-btn { all:unset; display:inline-flex; align-items:center; gap:2px; cursor:default; border-radius:10px; padding:3px 5px; margin:-3px -5px; font:inherit }
+  .acct-btn:not([disabled]) { cursor:pointer } .acct-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+  .acct-btn .caret { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; color:var(--muted); transition:transform .2s; margin-left:2px }
+  .acct-btn .caret:not([hidden]) { display:inline-block !important }
+  .acct-btn[aria-expanded="true"] .caret { transform:rotate(180deg) }
+  header { position:relative; z-index:50 }
+  .acct-menu { position:absolute; z-index:60; top:calc(100% + 8px); left:-5px; min-width:230px; padding:5px; border:1px solid var(--rim, var(--line)); border-radius:13px; background:color-mix(in srgb, var(--bg) 95%, transparent); -webkit-backdrop-filter:blur(34px) saturate(1.15); backdrop-filter:blur(34px) saturate(1.15); box-shadow:var(--lift, 0 13px 34px rgba(0,0,0,.35)), var(--halo-on, none); display:grid; gap:3px; animation:acctIn .15s ease-out; font-family:var(--font-ui, inherit); text-shadow:none }
+  .acct::after { content:""; position:absolute; left:0; right:0; top:100%; height:10px } /* the gap under the name keeps the hover */
+  .acct-menu[hidden] { display:none }
+  @keyframes acctIn { from { opacity:0; transform:translateY(-5px) } }
+  .acct-menu button { all:unset; display:flex; flex-direction:column; gap:1px; padding:10px 13px 10px 34px; min-height:44px; box-sizing:border-box; border-radius:8px; cursor:pointer; position:relative }
+  .acct-menu button[aria-checked="true"]::before { content:""; position:absolute; left:13px; top:50%; width:8px; height:8px; margin-top:-4px; border-radius:50%; background:var(--accent) }
+  .acct-menu button:hover, .acct-menu button:focus-visible { background:var(--accent-soft) }
+  .acct-menu .am-name { font-weight:600; color:var(--fg) } .acct-menu small { color:var(--muted); font-size:.8rem }
   .stage-label.sl-row { display:flex; align-items:center; justify-content:space-between; gap:13px } .stage-label.sl-row > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
   .stage-label .sl-act { all:unset; flex:none; min-height:32px; padding:0 5px; cursor:pointer; color:var(--accent); font-weight:600; text-transform:none; letter-spacing:0 }
   /* The Company Brain switch (item view and Clarify cards): one tap shares, one tap takes it back. */
@@ -449,7 +461,8 @@
 <div class="wrap">
   <div id="signedout" class="status" hidden style="background:var(--lock-soft);color:var(--fg);padding:12px 14px;border-radius:12px;margin-bottom:12px">This browser is signed out. Open your invite link again to get back in.</div>
   <header>
-    <h1>Recall<span id="who"></span></h1>
+    <div class="acct" id="acct"><h1><button id="acct-btn" class="acct-btn" aria-haspopup="menu" aria-expanded="false" disabled>Recall<span id="who"></span><svg class="caret" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M7 10l5 5 5-5"/></svg></button></h1>
+      <div class="acct-menu" id="acct-menu" role="menu" hidden><button role="menuitemradio" data-space="me" aria-checked="true"><span class="am-name" id="am-me">You</span><small>Your Recall</small></button><button role="menuitemradio" data-space="team" aria-checked="false"><span class="am-name" id="am-team">Company</span><small>Everything the team shared</small></button></div></div>
     <nav>
       <button id="tab-today">Today</button>
       <button id="tab-save" aria-current="page">Save</button>
@@ -492,7 +505,6 @@
   </section>
 
   <section id="find" class="card" hidden>
-    <div id="space" class="space" role="tablist" aria-label="Whose Recall" hidden><button role="tab" data-space="me" aria-selected="true">Me</button><button role="tab" data-space="team" aria-selected="false"><span id="space-name">Company</span></button></div>
     <textarea id="q" rows="1" placeholder="Describe what you're looking for…" autocomplete="off" enterkeyhint="search"></textarea>
     <div id="recentbar" hidden></div>
     <div id="results"></div>
@@ -538,6 +550,7 @@ const tabs = { today: $('#tab-today'), save: $('#tab-save'), find: $('#tab-find'
 function show(which) {
   document.body.classList.toggle('wide', which === 'find');
   for (const k of Object.keys(tabs)) { $('#' + k).hidden = which !== k; if (which === k) tabs[k].setAttribute('aria-current', 'page'); else tabs[k].removeAttribute('aria-current'); }
+  try { drawSpace(); } catch {} // the name by the logo follows the tab (company only on Find)
   if (which === 'cues') loadCues();
   if (which === 'reminders' && window.loadRemind) window.loadRemind($('#remind-body'));
   if (which === 'today' && window.loadToday) window.loadToday($('#today-body'));
@@ -1054,18 +1067,36 @@ let space = 'me'; try { space = localStorage.getItem('cl-space') === 'team' ? 't
 let teamName = 'Company', teamItemsRows = null;
 const inTeam = () => space === 'team' && teamMember;
 function drawSpace() {
-  const sw = $('#space'); sw.hidden = !teamMember; $('#space-name').textContent = teamName;
-  sw.querySelectorAll('[data-space]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.space === (inTeam() ? 'team' : 'me'))));
+  const btn = $('#acct-btn'), menu = $('#acct-menu'), onFind = !$('#find').hidden;
+  btn.disabled = !teamMember; btn.querySelector('.caret').hidden = !teamMember; if (!teamMember) closeAcct();
+  // The name says whose Recall Find is showing: yours, or the company's while you're in it.
+  $('#who').textContent = ' · ' + (inTeam() && onFind ? teamName : (me.name || ''));
+  $('#am-me').textContent = me.name || 'You'; $('#am-team').textContent = teamName;
+  menu.querySelectorAll('[data-space]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.space === (inTeam() ? 'team' : 'me'))));
   qbox.placeholder = inTeam() ? `Search ${teamName}…` : "Describe what you're looking for…";
   document.body.classList.toggle('in-team', inTeam());
 }
-$('#space').querySelectorAll('[data-space]').forEach(b => b.onclick = () => {
-  if ((b.dataset.space === 'team') === inTeam()) return;
-  space = b.dataset.space; try { localStorage.setItem('cl-space', space); } catch {}
-  if (boardEl) closeBoard();
-  qbox.value = ''; grow(); $('#results').innerHTML = ''; hideRecent(); teamItemsRows = null; homeSig = '';
-  drawSpace(); loadShelves();
-});
+function openAcct() { if (!teamMember) return; $('#acct-menu').hidden = false; $('#acct-btn').setAttribute('aria-expanded', 'true'); }
+function closeAcct() { $('#acct-menu').hidden = true; $('#acct-btn').setAttribute('aria-expanded', 'false'); }
+{ const acct = $('#acct'), btn = $('#acct-btn'); let shut = 0;
+  const hover = () => matchMedia('(hover: hover)').matches;
+  acct.addEventListener('mouseenter', () => { if (!hover()) return; clearTimeout(shut); openAcct(); });
+  acct.addEventListener('mouseleave', () => { if (!hover()) return; shut = setTimeout(closeAcct, 250); });
+  btn.onclick = (e) => { e.stopPropagation(); $('#acct-menu').hidden ? openAcct() : closeAcct(); }; // a tap on a phone
+  document.addEventListener('click', (e) => { if (!acct.contains(e.target)) closeAcct(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#acct-menu').hidden) { closeAcct(); btn.focus(); } });
+  $('#acct-menu').querySelectorAll('[data-space]').forEach(b => b.onclick = () => {
+    closeAcct(); const want = b.dataset.space;
+    if ((want === 'team') !== inTeam()) {
+      space = want; try { localStorage.setItem('cl-space', space); } catch {}
+      if (boardEl) closeBoard();
+      qbox.value = ''; grow(); $('#results').innerHTML = ''; hideRecent(); teamItemsRows = null; homeSig = '';
+    }
+    show('find'); drawSpace(); // either choice opens Find on that side
+  });
+}
+// Who's on the team board, and its name, as soon as the page opens (the menu needs them before Find is opened).
+fetch('/api/team').then(r => r.json()).then(t => { if (t.name) teamName = t.name; if ('member' in t) teamMember = !!t.member; if (t.board) teamBoard = t.board; teamRows = t.projects || teamRows; drawSpace(); }).catch(() => {});
 async function teamItemsNow() { if (!teamItemsRows) teamItemsRows = await fetch('/api/team/items').then(r => r.json()).then(d => d.items || []).catch(() => []); return teamItemsRows; }
 // Searching the company: every word, in the title, the note, the summary, the tags, the project or who saved it.
 async function teamSearch() {
@@ -1776,7 +1807,7 @@ fetch('/api/connectors').then(r => r.ok ? r.json() : null).then(c => {
 }).catch(() => {});
 { const q = new URLSearchParams(location.search).get('connected');
   if (q) { const name = { granola: 'Granola', otter: 'Otter' }[q]; if (name) toast(name + ' connected. Your meetings are coming in.', null, 8000); history.replaceState(null, '', location.pathname); } }
-fetch('/api/me').then(r => r.ok ? r.json() : null).then(m => { if (m?.name) { me = m; const w = document.getElementById('who'); w.textContent = ' · ' + m.name; } }).catch(() => {});
+fetch('/api/me').then(r => r.ok ? r.json() : null).then(m => { if (m?.name) { me = m; drawSpace(); } }).catch(() => {});
 
 // ── Cues ──
 const CUE_ICON = { privacy: '🔒', when: '⏱', project: '◈' };
