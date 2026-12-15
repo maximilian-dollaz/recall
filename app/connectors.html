@@ -163,9 +163,17 @@ async function drivePick(b) {
     if (!token) token = await new Promise((ok, no) => google.accounts.oauth2.initTokenClient({ client_id: cfg.clientId, scope: cfg.scope,
       callback: (r) => r.access_token ? ok(r.access_token) : no(new Error('Google did not give access.')), error_callback: () => no(new Error('Google sign-in was closed.')) }).requestAccessToken());
     const picked = await new Promise((ok) => {
-      const view = new google.picker.DocsView(google.picker.ViewId.DOCS).setMimeTypes('application/vnd.google-apps.document,application/pdf,image/png,image/jpeg,image/heic,image/webp,image/gif').setIncludeFolders(true);
-      new google.picker.PickerBuilder().addView(view).enableFeature(google.picker.Feature.MULTISELECT_ENABLED).setOAuthToken(token).setDeveloperKey(cfg.apiKey).setAppId(cfg.appId)
-        .setTitle('Pick what Recall should have').setCallback((d) => { if (d.action === google.picker.Action.PICKED) ok(d.docs.map((x) => ({ id: x.id, name: x.name, mimeType: x.mimeType }))); else if (d.action === google.picker.Action.CANCEL) ok([]); })
+      // Four tabs, like Drive itself: every file newest first (no folders to dig through), My Drive's folders,
+      // what others shared, and starred. Search works in each. Shared drives are included.
+      const DV = google.picker.DocsView, V = google.picker.ViewId.DOCS;
+      const recent = new DV(V).setIncludeFolders(false).setSelectFolderEnabled(false).setLabel('Recent');
+      const mine = new DV(V).setIncludeFolders(true).setSelectFolderEnabled(false).setParent('root').setLabel('My Drive');
+      const shared = new DV(V).setIncludeFolders(true).setSelectFolderEnabled(false).setOwnedByMe(false).setLabel('Shared with me');
+      const starred = new DV(V).setStarred(true).setSelectFolderEnabled(false).setLabel('Starred');
+      const builder = new google.picker.PickerBuilder();
+      [recent, mine, shared, starred].forEach((v) => builder.addView(v));
+      builder.enableFeature(google.picker.Feature.MULTISELECT_ENABLED).enableFeature(google.picker.Feature.SUPPORT_DRIVES).setOAuthToken(token).setDeveloperKey(cfg.apiKey).setAppId(cfg.appId)
+        .setTitle('Pick what Recall should have').setMaxItems(20).setCallback((d) => { if (d.action === google.picker.Action.PICKED) ok(d.docs.map((x) => ({ id: x.id, name: x.name, mimeType: x.mimeType }))); else if (d.action === google.picker.Action.CANCEL) ok([]); })
         .build().setVisible(true);
     });
     if (!picked.length) { tell(''); return; }

@@ -97,13 +97,13 @@ type Picked = { id: string; name: string; mimeType: string };
 /** One Drive file as a local file: a Doc as text (each tab under its own heading when the Docs API is on), anything
  *  else as it is. Null when it's too big, empty or not fetched. */
 async function driveFile(fetcher: typeof fetch, auth: Record<string, string>, f: Picked, dir: string): Promise<{ path: string; sections: { title: string; text: string }[] | null } | { status: number } | null> {
-  const isDoc = f.mimeType === DOC;
-  const r = await fetcher(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}${isDoc ? "/export?mimeType=text%2Fplain" : "?alt=media"}`, { headers: auth, signal: AbortSignal.timeout(120_000) });
+  const isDoc = f.mimeType === DOC, gx = GOOGLE_EXPORT[f.mimeType];
+  const r = await fetcher(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}${gx ? `/export?mimeType=${encodeURIComponent(gx.as)}` : "?alt=media"}`, { headers: auth, signal: AbortSignal.timeout(120_000) });
   if (!r.ok) return { status: r.status };
   const sections = isDoc ? await docTabs(fetcher, auth, f.id) : null;
   const bytes = sections?.length ? new TextEncoder().encode(sections.map((t) => `## ${t.title}\n\n${t.text}`).join("\n\n")) : new Uint8Array(await r.arrayBuffer());
   if (!bytes.length || bytes.length > DRIVE_MAX_BYTES) return null;
-  const base = safeName(f.name), ext = isDoc ? ".txt" : EXT[f.mimeType] ?? "";
+  const base = safeName(f.name), ext = gx ? gx.ext : EXT[f.mimeType] ?? "";
   const path = join(dir, ext && !base.toLowerCase().endsWith(ext) ? base + ext : base); writeFileSync(path, bytes);
   return { path, sections };
 }
@@ -115,7 +115,7 @@ export async function addPicked(person: Person, token: string, picked: Picked[],
   const out = { saved: [] as string[], skipped: [] as string[] };
   for (const f of picked.filter((x) => x && typeof x.id === "string" && /^[\w-]{10,200}$/.test(x.id)).slice(0, PICK_CAP)) {
     const name = String(f.name ?? "Untitled").slice(0, 200), mimeType = String(f.mimeType ?? "");
-    if (!(mimeType === DOC || mimeType === "application/pdf" || mimeType.startsWith("image/"))) { out.skipped.push(name); continue; }
+    if (!pickable(mimeType)) { out.skipped.push(name); continue; }
     const tmp = join(tmpdir(), `drive-${person.id}-${f.id}-${randomBytes(4).toString("hex")}`); mkdirSync(tmp, { recursive: true });
     try {
       const got = await driveFile(fetcher, auth, { id: f.id, name, mimeType }, tmp);
@@ -218,7 +218,14 @@ export async function driveCallback(code: string, state: string, person: { id: s
 
 type DriveFile = { id: string; name: string; mimeType: string; modifiedTime: string; size?: string };
 const safeName = (s: string) => s.replace(/[/\\:*?"<>|\n\r]+/g, "-").trim().slice(0, 100) || "Untitled";
-const EXT: Record<string, string> = { "application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png", "image/heic": ".heic", "image/webp": ".webp", "image/gif": ".gif" };
+const EXT: Record<string, string> = { "application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png", "image/heic": ".heic", "image/webp": ".webp", "image/gif": ".gif",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx", "text/plain": ".txt", "text/markdown": ".md", "text/csv": ".csv", "application/json": ".json",
+  "video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm", "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/ogg": ".ogg" };
+/** Google's own files are exported: a Doc and Slides as text, a Sheet as CSV (its first sheet). */
+const GOOGLE_EXPORT: Record<string, { as: string; ext: string }> = { [DOC]: { as: "text/plain", ext: ".txt" },
+  "application/vnd.google-apps.presentation": { as: "text/plain", ext: ".txt" }, "application/vnd.google-apps.spreadsheet": { as: "text/csv", ext: ".csv" } };
+/** What a person can add from Drive: Google Docs, Slides and Sheets, PDFs, Word files, text, pictures, video and audio. */
+export const pickable = (m: string) => !!GOOGLE_EXPORT[m] || !!EXT[m] || /^(image|video|audio)\//.test(m);
 
 /** Save this person's new and changed Drive files (their own Docs as text, PDFs and pictures as they are).
  *  At most DRIVE_CAP per call, oldest change first, so the next call carries on where this one stopped. */
