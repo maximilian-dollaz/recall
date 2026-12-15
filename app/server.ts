@@ -1195,6 +1195,14 @@ const routed = Bun.serve({
       POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({})); const names = Array.isArray(b?.names) ? b.names : [];
         const made = await projects.setStarters(p.dir, await loadCatalog(), names); return json({ projects: made.map((x) => ({ id: x.id, name: x.name })) }, 200); }),
     },
+    // Find's +: a new project with the name typed. Rename: only a project on this person's own home.
+    "/api/project/new": { POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({}));
+      const r = await projects.createProject(p.dir, String(b?.name ?? "")); if (r.error) return json({ error: r.error });
+      projects.invalidate(p.dir); indexCache.delete(p.id); return json({ project: r.project, existed: !!r.existed }, 200); }) },
+    "/api/project/rename": { POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({})); const id = String(b?.id ?? "");
+      if (!projects.projectsFor(p.dir, await loadCatalog()).some((x) => x.id === id)) return json({ error: "You can rename only your own projects." }, 403);
+      const r = await projects.renameProject(id, String(b?.name ?? "")); if (r.error) return json({ error: r.error });
+      projects.invalidate(p.dir); indexCache.delete(p.id); boards.invalidate(); return json({ project: r.project }, 200); }) },
     "/api/connectors": withPerson(async (_req, p) => json(Object.fromEntries((Object.keys(meetings.VENDORS) as meetings.Vendor[]).map((v) => [v, meetings.status(v, p.id)])), 200)),
     "/api/connectors/:vendor/sync": { POST: withPerson(async (req, p) => { const v = (req as any).params?.vendor; if (!meetings.isVendor(v)) return json({ error: "unknown" }, 404); meetings.syncPerson(v, p, meetingSaver(p)).catch(() => {}); return json({ ok: true, started: true }, 200); }) },
     // Fathom: the person pastes their own API key once; it's checked, then their meetings start coming in.

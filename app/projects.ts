@@ -38,7 +38,7 @@ export function matchProject(catalog: Catalog, name: string): Project | undefine
  *  writes it ("zero-proof", "zeroproof", "Zero Proof's"), never on a generic word ("the lounge"). */
 export function namedIn(catalog: Catalog, said: string): Project[] {
   const t = ` ${norm(said.replace(/[-_]+/g, " ").replace(/['’]s\b/g, ""))} `;
-  const hits: { p: Project; at: number }[] = [];
+  const hits: { p: Project; at: number; len: number }[] = [];
   for (const p of projectsOf(catalog)) {
     const keys = new Set<string>();
     for (const cand of [p.name, ...(p.aliases ?? [])]) {
@@ -49,11 +49,12 @@ export function namedIn(catalog: Catalog, said: string): Project[] {
       const core = c.split(" ").filter((w) => !GENERIC.has(w)).join(" ");
       if (core !== c && (core.includes(" ") ? core.length >= 4 : core.length >= 7)) keys.add(core);
     }
-    let at = -1;
-    for (const k of keys) { const i = t.indexOf(` ${k} `); if (i >= 0 && (at < 0 || i < at)) at = i; }
-    if (at >= 0) hits.push({ p, at });
+    let at = -1, len = 0;
+    for (const k of keys) { const i = t.indexOf(` ${k} `); if (i >= 0 && (at < 0 || i < at || (i === at && k.length > len))) { at = i; len = k.length; } }
+    if (at >= 0) hits.push({ p, at, len });
   }
-  return hits.sort((a, b) => a.at - b.at).map((h) => h.p);
+  // Named at the same place, the longer name wins: "elemental lounge" is Elemental Lounge, not Elemental.
+  return hits.sort((a, b) => a.at - b.at || b.len - a.len).map((h) => h.p);
 }
 
 /** The project for a name the librarian returned, creating it when it is new. */
@@ -241,4 +242,43 @@ export function pack(p: Project, items: ProjectItem[]): string {
     lines.push("");
   }
   return lines.join("\n");
+}
+
+// ── Made and renamed by hand ─────────────────────────────────────────────────
+// The + in Find makes a project with the name typed (Max, 15 Dec 2026). It shows at once, empty, and the librarian
+// files into it like any other, because every save is sorted against the whole project list.
+// Only an exact match (same words, or same id) reuses a project here: typing "Elemental Lounge" must not
+// quietly land in "Elemental" the way a spoken mention would.
+const cleanName = (s: string) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+const same = (p: Project, name: string) => [p.name, ...(p.aliases ?? [])].some((c) => norm(c) === norm(name)) || p.id === slugify(name);
+
+export async function createProject(dir: string, name: string): Promise<{ project?: Project; existed?: boolean; error?: string }> {
+  const clean = cleanName(name); if (clean.length < 2) return { error: "Give the project a name." };
+  let existed = false;
+  const project = await updateCatalog((fresh) => {
+    const found = projectsOf(fresh).find((p) => same(p, clean)); if (found) { existed = true; return found; }
+    let id = slugify(clean); for (let n = 2; projectsOf(fresh).some((p) => p.id === id); n++) id = `${slugify(clean).slice(0, 36)}-${n}`;
+    const made: Project = { id, name: clean, aliases: [] };
+    (fresh as any).projects = [...projectsOf(fresh), made];
+    return made;
+  });
+  // On this person's home from the start, even before anything is in it (the same list onboarding fills).
+  await store.update<string[]>(startersFile(dir), [], (l) => (l.includes(project.id) ? l : [...l, project.id]));
+  return { project, existed };
+}
+
+/** A new name for a project. Its id never changes, so every item in it, the team board, sharing and company
+ *  settings (all keyed by id) stay with it. The old name becomes an alias, so "save this to <old name>" still lands here. */
+export async function renameProject(id: string, name: string): Promise<{ project?: Project; error?: string }> {
+  const clean = cleanName(name); if (clean.length < 2) return { error: "Give the project a name." };
+  return updateCatalog((fresh) => {
+    const p = projectsOf(fresh).find((x) => x.id === id); if (!p) return { error: "That project isn't there any more." };
+    if (p.name === clean) return { project: p };
+    const clash = projectsOf(fresh).find((x) => x.id !== id && norm(x.name) === norm(clean));
+    if (clash) return { error: `There's already a project called ${clash.name}.` };
+    const old = p.name;
+    p.aliases = [...new Set([...(p.aliases ?? []).filter((a) => norm(a) !== norm(clean)), old])];
+    p.name = clean;
+    return { project: p };
+  });
 }
