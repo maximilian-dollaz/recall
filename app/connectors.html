@@ -60,6 +60,7 @@
   <h1>Connectors</h1>
   <p class="lead">Where your saves come from, and where Recall can send them.</p>
   <p class="note" id="note" hidden></p>
+  <section id="pulse" hidden><h2>Team pulse</h2><p class="lead">What flows into each person's Recall. Red means something stopped.</p><div class="list" id="pulse-list"></div></section>
   <h2>Comes in</h2>
   <div class="list" id="in"><p class="empty">Loading.</p></div>
   <h2>Goes out</h2>
@@ -148,7 +149,17 @@ async function drivePick(b) {
     if (!cfg.clientId) throw new Error(cfg.error || 'Google Drive is not set up yet.');
     await Promise.all([loadScript('https://accounts.google.com/gsi/client'), loadScript('https://apis.google.com/js/api.js')]);
     await new Promise((ok) => gapi.load('picker', ok));
-    const token = await new Promise((ok, no) => google.accounts.oauth2.initTokenClient({ client_id: cfg.clientId, scope: cfg.scope,
+    // Living files (cfg.living): Recall keeps a lasting sign-in limited to the picked files, so it can follow their edits.
+    // The second time, the picker opens straight away with a token from that sign-in: no Google window at all.
+    let token = cfg.living ? (await fetch('/api/drive/token').then((r) => r.json()).catch(() => ({}))).token : null;
+    if (!token && cfg.living) {
+      const code = await new Promise((ok, no) => google.accounts.oauth2.initCodeClient({ client_id: cfg.clientId, scope: cfg.scope, ux_mode: 'popup',
+        callback: (r) => r.code ? ok(r.code) : no(new Error('Google did not give access.')), error_callback: () => no(new Error('Google sign-in was closed.')) }).requestCode());
+      const r = await fetch('/api/drive/code', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) });
+      const d = await r.json().catch(() => ({})); if (!r.ok || !d.token) throw new Error(d.error || 'Google did not give access.');
+      token = d.token;
+    }
+    if (!token) token = await new Promise((ok, no) => google.accounts.oauth2.initTokenClient({ client_id: cfg.clientId, scope: cfg.scope,
       callback: (r) => r.access_token ? ok(r.access_token) : no(new Error('Google did not give access.')), error_callback: () => no(new Error('Google sign-in was closed.')) }).requestAccessToken());
     const picked = await new Promise((ok) => {
       const view = new google.picker.DocsView(google.picker.ViewId.DOCS).setMimeTypes('application/vnd.google-apps.document,application/pdf,image/png,image/jpeg,image/heic,image/webp,image/gif').setIncludeFolders(true);
@@ -161,7 +172,7 @@ async function drivePick(b) {
     const r = await fetch('/api/drive/add', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, files: picked }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || 'That did not work.');
-    tell(d.saved.length + (d.saved.length === 1 ? ' file is' : ' files are') + ' being sorted into your projects.' + (d.skipped.length ? ' Not added: ' + d.skipped.join(', ') + '.' : ''));
+    tell(d.saved.length + (d.saved.length === 1 ? ' file is' : ' files are') + ' being sorted into your projects.' + (cfg.living ? ' Edits you make in Drive will show up in Recall too.' : '') + (d.skipped.length ? ' Not added: ' + d.skipped.join(', ') + '.' : ''));
   } catch (e) { tell(e.message || 'That did not work. Try again.'); }
   finally { b.disabled = false; }
 }
@@ -189,6 +200,25 @@ document.addEventListener('click', async (e) => {
   setTimeout(() => { c.textContent = 'Copy'; }, 2000);
 });
 
+// The owner sees the team's pulse: one card per person, what's connected and when anything last came in.
+async function pulse() {
+  const r = await fetch('/api/team/intake').catch(() => null); if (!r || !r.ok) return;
+  const ago = (t) => { if (!t) return 'never'; const h = (Date.now() - Date.parse(t)) / 36e5; return h < 1 ? 'within the hour' : h < 48 ? Math.round(h) + ' h ago' : Math.round(h / 24) + ' days ago'; };
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  $('#pulse-list').innerHTML = (await r.json()).map((p) => {
+    const on = Object.entries(p.meetings).filter(([, s]) => s.connected);
+    const broken = on.filter(([, s]) => s.error);
+    const lines = [
+      on.length ? on.map(([v, s]) => (NAMES[v] || v) + ': ' + s.saved + ' meetings, checked ' + ago(s.last_sync) + (s.push ? ', instant' : '') + (s.error ? ' (stopped: ' + esc(s.error) + ')' : '')).join('<br>') : 'No meeting recorder connected',
+      p.link.saved ? 'Send-here link: ' + p.link.saved + ' meetings' : '',
+      p.drive.files ? 'Drive: ' + p.drive.files + ' living files' + (p.drive.on ? '' : ' (not following edits)') : '',
+      'Last save: ' + ago(p.last_save)];
+    const chip = broken.length ? '<span class="chip needs-you" style="border-color:var(--danger);color:var(--danger)">Stopped</span>' : on.length ? '<span class="chip on">Flowing</span>' : '<span class="chip needs-you">Nothing connected</span>';
+    return '<div class="card"><div class="head"><span class="name">' + esc(p.name) + '</span>' + chip + '</div><p class="last">' + lines.filter(Boolean).join('<br>') + '</p></div>';
+  }).join('');
+  $('#pulse').hidden = false;
+}
+pulse();
 async function load() {
   const r = await fetch('/api/connectors/all').catch(() => null);
   if (!r || !r.ok) { $('#in').innerHTML = '<p class="empty">The list did not load. Pull down to try again.</p>'; return; }
