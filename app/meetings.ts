@@ -230,8 +230,12 @@ async function granolaList(c: Client, since: Date | null): Promise<Meeting[]> {
   return out;
 }
 async function granolaNotes(c: Client, id: string): Promise<string> {
-  let t = String(await call(c, "get_meetings", { meeting_ids: [id] }).catch((e) => `(notes unavailable: ${String(e).slice(0, 120)})`));
+  // A failed read (Granola's rate limit, say) throws: the meeting is tried again next sync, never saved as an error page.
+  let t = String(await call(c, "get_meetings", { meeting_ids: [id] }));
   const i = t.indexOf("<meetings_data"); if (i >= 0) t = t.slice(i);
+  // No summary and no notes yet (the meeting is still being written up): nothing to save yet.
+  const inner = (tag: string) => (new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, "i").exec(t)?.[1] ?? "").replace(/<[^>]+>/g, "").trim();
+  if (/<summary\b/i.test(t) && !inner("summary") && !inner("private_notes") && !inner("notes")) return "";
   t = t.replace(/<transcript\b[^>]*>[\s\S]*?<\/transcript>/gi, ""); // guidance for AI assistants, not the meeting
   return unescape(t.replace(/<\/?(meetings_data|meeting|known_participants|folders|private_notes|summary|notes?)\b[^>]*>/gi, "\n")).replace(/\n\s*\n(\s*\n)+/g, "\n\n").trim();
 }
@@ -347,9 +351,13 @@ export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<n
       console.log(`[meetings] ${person.id} ${v}: ${fresh.length} new of ${listed.length} listed`);
       let n = 0;
       for (const m of fresh) {
-        const { notes, transcript } = await src.body(m);
-        // An empty recording (a few words, no summary) is not worth a page.
+        // Digestion: what can't be read now is left for the next pass, never filed as an error page.
+        let b: Body; try { b = await src.body(m); } catch (e) { console.error(`[meetings] ${person.id} ${v}: one meeting not read yet (${String(e).slice(0, 120)}), next sync tries again`); break; }
+        const { notes, transcript } = b;
+        // Nothing written yet: a meeting from the last day is probably still being summarised, so it waits;
+        // an older one that's still empty (a few words, no summary) is not worth a page.
         if (!notes.trim() && transcript.replace(/\[[^\]]*\]|Speaker[^:\n]{0,20}:|\s/g, "").length < 200) {
+          if (Date.now() - (Date.parse(m.date) || 0) < 864e5) continue;
           seen.add(m.id); patch(person.id, v, (x) => { x.seen = [...seen]; }); continue;
         }
         await saveMeeting(person, save, m, { notes, transcript }, v, VENDORS[v].name);
