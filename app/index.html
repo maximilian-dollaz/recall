@@ -320,6 +320,17 @@
   .moveto { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0 13px } .moveto span { font-size:.85rem; color:var(--muted); margin-right:3px }
   .moveto button { font:inherit; font-size:.85rem; padding:6px 12px; border-radius:999px; border:1px solid var(--line); background:var(--paper); color:var(--fg); cursor:pointer }
   .moveto button:hover { border-color:var(--accent) } .moveto input { flex:1 1 140px; min-width:120px; padding:6px 12px; border-radius:999px; font-size:.85rem }
+  .bd-body [data-i] { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none } .bd-body [data-i].lifted { opacity:.3; transform:scale(.96); transition:opacity .2s, transform .2s }
+  .lift-ghost { position:fixed !important; z-index:90; margin:0 !important; pointer-events:none; box-shadow:0 18px 42px rgba(0,0,0,.35); border-radius:12px; transition:none !important; animation:none !important; will-change:transform; opacity:.96 }
+  body.lifting { cursor:grabbing } body.lifting .bd-close { outline:2px dashed var(--accent); outline-offset:3px }
+  .droptray { position:fixed; left:0; right:0; bottom:0; z-index:80; display:grid; gap:10px; padding:14px max(14px, env(safe-area-inset-left, 0px)) max(14px, env(safe-area-inset-bottom, 0px)); background:#f6f2ea; color:#1f1d19; border-top:1px solid var(--line); box-shadow:0 -12px 32px rgba(0,0,0,.18); -webkit-backdrop-filter:blur(20px); backdrop-filter:blur(20px); transform:translateY(104%); transition:transform .24s ease-out }
+  .droptray.up { transform:none } @media (prefers-color-scheme: dark) { .droptray { background:#14171a; color:#f3eee6 } }
+  .droptray .dt-h { display:block; font-size:.78rem; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); margin-bottom:6px }
+  .droptray .dt-kinds, .droptray .dt-places { display:flex; flex-wrap:wrap; gap:7px } .droptray .dt-places { max-height:28vh; overflow:auto; padding:2px }
+  .droptray button { font:inherit; font-size:.86rem; padding:8px 13px; border-radius:999px; border:1px solid var(--line); background:transparent; color:inherit; cursor:inherit; transition:transform .14s, background .14s, border-color .14s }
+  .droptray .dt-out { border-style:dashed } .drop-on { transform:scale(1.12) !important; border-color:var(--accent) !important; background:var(--accent) !important; color:var(--on-accent, #fff) !important; box-shadow:0 6px 18px rgba(0,0,0,.22) }
+  .took { animation:took .32s ease-out } @keyframes took { 50% { transform:scale(1.18) } }
+  @media (prefers-reduced-motion: reduce) { .droptray, .lift-ghost { transition:none !important } .took { animation:none } }
   .sh-move > summary { list-style:none; cursor:pointer; display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:.88rem; color:#c9c1b6 } .sh-move > summary::-webkit-details-marker { display:none }
   .sh-move .mvbtn { padding:7px 14px; border-radius:999px; border:1px solid rgba(255,255,255,.22); color:#f3eee6; font-weight:600 } .sh-move[open] .mvbtn, .sh-move > summary:hover .mvbtn { border-color:var(--accent) }
   .sh-move .mvnow b { color:#f3eee6; font-weight:600 } .sh-move .moveto > span { display:none } .sh-move .moveto { margin-top:10px; max-height:40vh; overflow:auto }
@@ -1459,7 +1470,8 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
   el.querySelectorAll('[data-l]').forEach(x => x.onclick = () => { projLens.set(id, x.dataset.l); again(topic); });
   // Your own board: drag a picture or note onto a topic pill and it stays in that topic (the librarian won't move it).
   if (!team) {
-    el.querySelectorAll('.bd-body [data-i]').forEach(c => { c.draggable = !selecting; c.addEventListener('dragstart', (e) => { e.dataTransfer.setData(CARRY, c.dataset.i); e.dataTransfer.effectAllowed = 'copyMove'; }); });
+    el.querySelectorAll('.bd-body [data-i]').forEach(c => { c.draggable = false; });
+    wireLift(el, { project: id, again: () => again(topic), name: d.project.name });
     el.querySelectorAll('.bd-topics [data-t]').forEach(x => { if (!x.dataset.t || x.dataset.t === 'loose') return;
       x.addEventListener('dragover', (e) => { if (!e.dataTransfer.types.includes(CARRY)) return; e.preventDefault(); x.classList.add('drop'); });
       x.addEventListener('dragleave', () => x.classList.remove('drop'));
@@ -1471,6 +1483,7 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
   el.querySelectorAll('[data-w]').forEach(x => x.onclick = () => again(topic, x.dataset.w || null));
   const byId = new Map(d.items.map(it => [it.id, it]));
   el.querySelectorAll('[data-i]').forEach(x => x.onclick = () => {
+    if (Date.now() < (lifting.swallow || 0)) return;
     const it = byId.get(x.dataset.i);
     if (selecting) { if (el.querySelector('.bd-body').dataset.swallow) return; selIds.has(it.id) ? selIds.delete(it.id) : selIds.add(it.id); paintSel(el); return; }
     if (window.Visualize?.isOpen()) { Visualize.addItem(it.id, { title: it.title, kind: it.kind, thumb: it.thumb ? thumb(it.thumb) : undefined }); x.classList.add('added'); setTimeout(() => x.classList.remove('added'), 900); return; }
@@ -1604,7 +1617,7 @@ function paintSel(el) {
 function endSelect(el) {
   selecting = false; selIds.clear(); el.classList.remove('selecting'); el.querySelector('.sel-bar')?.remove(); el.querySelectorAll('#pshare, #pcreate, #premind').forEach(b => b.setAttribute('aria-pressed', 'false'));
   const body = el.querySelector('.bd-body'); if (body) body.onpointerdown = body.onpointermove = body.onpointerup = body.onpointercancel = null;
-  el.querySelectorAll('.bd-body [data-i]').forEach(x => { x.classList.remove('sel'); x.draggable = true; });
+  el.querySelectorAll('.bd-body [data-i]').forEach(x => { x.classList.remove('sel'); x.draggable = false; });
 }
 function startSelect(ctx, mode = 'share') {
   const el = ctx.el; selecting = true; selMode = mode; el.classList.add('selecting');
@@ -1670,6 +1683,97 @@ async function deleteItems(ids, after, restored = null) {
   if (!r.ok) { toast("Couldn't delete that."); return; }
   boardDirty = true; indexRows = null; after?.();
   toast(`Deleted${ids.length > 1 ? ' ' + ids.length : ''}`, r.undo ? async () => { const u = await fetch('/api/undelete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ undo: r.undo }) }).then(r => r.json()).catch(() => ({})); if (u.ok) { boardDirty = true; indexRows = null; (restored ?? after)?.(); } } : null);
+}
+// Drag anything anywhere (Max, 16 Dec): lift a tile in a project (hold it on a phone, drag it with a mouse) and drop it
+// on a kind of thought, a topic, another project, or Out of this project. Every drop teaches the sorter and has Undo.
+const lifting = { on: false };
+document.addEventListener('touchmove', (e) => { if (lifting.on) e.preventDefault(); }, { passive: false });
+function wireLift(el, ctx) { // ctx is reassigned at each lift to the latest paint's
+  const body = el.querySelector('.bd-body'); if (!body) return;
+  body._lift = ctx; if (body.dataset.lift) return; body.dataset.lift = '1'; // wired once; each paint only updates what it's about
+  let st = null;
+  const clear = () => { if (st?.timer) clearTimeout(st.timer); st = null; };
+  body.addEventListener('pointerdown', (e) => {
+    if (selecting || lifting.on || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const tile = e.target.closest('[data-i]'); if (!tile || e.target.closest('.tile-x') || !body.contains(tile)) return;
+    st = { tile, x: e.clientX, y: e.clientY, id: e.pointerId, touch: e.pointerType !== 'mouse' };
+    if (st.touch) st.timer = setTimeout(() => { if (st) lift(st, e.clientX, e.clientY); }, 380);
+  });
+  body.addEventListener('pointermove', (e) => { if (!st || lifting.on) return;
+    const far = Math.hypot(e.clientX - st.x, e.clientY - st.y);
+    if (st.touch) { if (far > 10) clear(); } else if (far > 6) lift(st, e.clientX, e.clientY); });
+  body.addEventListener('pointerup', clear); body.addEventListener('pointercancel', () => { if (!lifting.on) clear(); });
+  body.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-i]')) e.preventDefault(); });
+  function lift(s, x, y) {
+    if (s.timer) clearTimeout(s.timer); st = null; lifting.on = true;
+    const tile = s.tile, r = tile.getBoundingClientRect(), itemId = tile.dataset.i; ctx = body._lift;
+    navigator.vibrate?.(12);
+    const ghost = tile.cloneNode(true); ghost.className += ' lift-ghost'; ghost.removeAttribute('data-i');
+    Object.assign(ghost.style, { width: r.width + 'px', height: r.height + 'px', left: r.left + 'px', top: r.top + 'px' });
+    const dx = x - r.left, dy = y - r.top; document.body.append(ghost); tile.classList.add('lifted');
+    const tray = dropTray(ctx, itemId); document.body.append(tray); document.body.classList.add('lifting');
+    requestAnimationFrame(() => tray.classList.add('up'));
+    let over = null, lx = x, ly = y, raf = 0;
+    const list = tray.querySelector('.dt-places');
+    const find = (px, py) => { const t = document.elementFromPoint(px, py); return t?.closest('[data-dk], [data-dp], .bd-topics.lens [data-l]:not([data-l=""]), .bd-topics [data-t]:not([data-t=""]):not([data-t="loose"]), .bd-close') || null; };
+    // A big tile travels small (it shrinks toward the finger), and smaller still over somewhere to drop, so the target shows.
+    const small = Math.min(1, 240 / r.width); ghost.style.transformOrigin = `${dx}px ${dy}px`;
+    const move = (e) => { if (e.pointerId !== s.id) return; lx = e.clientX; ly = e.clientY;
+      const t = find(lx, ly); if (t !== over) { over?.classList.remove('drop-on'); over = t; over?.classList.add('drop-on'); if (over) navigator.vibrate?.(6); }
+      ghost.style.transform = `translate(${lx - dx - r.left}px, ${ly - dy - r.top}px) scale(${over ? small * .45 : small * 1.02}) rotate(-1.5deg)`; ghost.style.opacity = over ? '.7' : '.96'; };
+    // Near the top or bottom of the places list, it scrolls.
+    const tick = () => { const b = list.getBoundingClientRect(); if (lx > b.left && lx < b.right) { if (ly > b.top - 4 && ly < b.top + 28) list.scrollTop -= 8; else if (ly > b.bottom - 28 && ly < b.bottom + 4) list.scrollTop += 8; } raf = requestAnimationFrame(tick); };
+    raf = requestAnimationFrame(tick);
+    const end = async (e) => { if (e && e.pointerId !== s.id) return;
+      document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', end); document.removeEventListener('pointercancel', cancel); document.removeEventListener('keydown', esc_);
+      cancelAnimationFrame(raf); lifting.on = false; document.body.classList.remove('lifting');
+      lifting.swallow = Date.now() + 450; // the release isn't also a tap that opens it
+      const t = e ? find(lx, ly) : null; over?.classList.remove('drop-on');
+      const close = () => { tray.classList.remove('up'); setTimeout(() => tray.remove(), 240); };
+      if (!t) { ghost.style.transition = 'transform .24s ease-out'; ghost.style.setProperty('transition', 'transform .24s ease-out', 'important'); ghost.style.transform = 'none'; setTimeout(() => { ghost.remove(); tile.classList.remove('lifted'); }, 250); close(); return; }
+      // Sucked in: it shrinks into what it was dropped on.
+      const b = t.getBoundingClientRect(); t.classList.add('took'); ghost.style.transformOrigin = '50% 50%';
+      ghost.style.setProperty('transition', 'transform .3s cubic-bezier(.5,0,.75,0), opacity .3s', 'important'); ghost.style.transform = `translate(${b.left + b.width / 2 - r.left - r.width / 2}px, ${b.top + b.height / 2 - r.top - r.height / 2}px) scale(.08)`; ghost.style.opacity = '0';
+      setTimeout(() => { ghost.remove(); t.classList.remove('took'); close(); }, 320);
+      await dropOn(t, itemId, tile, ctx);
+    };
+    const cancel = () => end(null);
+    const esc_ = (k) => { if (k.key === 'Escape') cancel(); };
+    document.addEventListener('pointermove', move); document.addEventListener('pointerup', end); document.addEventListener('pointercancel', cancel); document.addEventListener('keydown', esc_);
+    move({ pointerId: s.id, clientX: x, clientY: y });
+  }
+}
+function dropTray(ctx, itemId) {
+  const t = document.createElement('div'); t.className = 'droptray'; t.setAttribute('role', 'dialog'); t.setAttribute('aria-label', 'Drop it on');
+  const places = allPlaces().filter(p => p.id !== ctx.project);
+  t.innerHTML = `<div class="dt-row"><span class="dt-h">Kind of thought</span><div class="dt-kinds">${THOUGHTS.map(([k, n]) => `<button type="button" data-dk="${k}">${esc(n)}</button>`).join('')}</div></div>
+    <div class="dt-row"><span class="dt-h">Move to</span><div class="dt-places"><button type="button" data-dp="" class="dt-out">↩ Out of ${esc(ctx.name)}</button>${places.map(p => `<button type="button" data-dp="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div></div>`;
+  return t;
+}
+async function dropOn(t, itemId, tile, ctx) {
+  const post = (url, b) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json()).catch(() => ({}));
+  const back = () => tile.classList.remove('lifted');
+  const kind = t.dataset.dk || (t.closest('.bd-topics.lens') ? t.dataset.l : '');
+  if (kind) {
+    const name = THOUGHTS.find(([k]) => k === kind)?.[1] || kind;
+    const r = await post('/api/item/thought', { id: itemId, thought: kind });
+    if (!r.ok) { back(); return toast(r.error || "Couldn't change that. Try again."); }
+    ctx.again(); toast(`Now one of your ${name}`, async () => { await post('/api/item/thought', { id: itemId, thought: r.was }); ctx.again(); });
+    return;
+  }
+  if (t.dataset.t) {
+    const r = await post('/api/topic/move', { project: ctx.project, item: itemId, topic: t.dataset.t });
+    if (!r.ok) { back(); return toast("Couldn't move that."); }
+    ctx.again(); return toast(`Moved to ${t.textContent.replace(/\s*\d+\s*$/, '').trim()}`);
+  }
+  const to = t.classList.contains('bd-close') ? '' : t.dataset.dp;
+  const r = await post('/api/item/project', { ids: [itemId], project: to });
+  if (!r.ok) { back(); return toast(r.error || "Couldn't move that. Try again."); }
+  const was = (r.was || {})[itemId] ?? ctx.project;
+  projectRows = (await fetch('/api/projects').then(x => x.json()).catch(() => ({}))).projects || projectRows; indexRows = null; homeSig = ''; boardDirty = true;
+  const where = r.project ? (allPlaces().find(p => p.id === r.project.id)?.name || r.project.name) : '';
+  ctx.again();
+  toast(r.project ? `Moved to ${where}` : `Taken out of ${ctx.name}`, async () => { await post('/api/item/project', { ids: [itemId], project: was || '', undo: true }); projectRows = (await fetch('/api/projects').then(x => x.json()).catch(() => ({}))).projects || projectRows; homeSig = ''; ctx.again(); });
 }
 function toast(text, undo = null, ms = 6000) {
   document.querySelector('.toast')?.remove();

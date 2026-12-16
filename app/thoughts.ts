@@ -24,12 +24,12 @@ export const RULE = `"thought": the main kind of thought in the owner's own word
 
 /** Many notes at once (for notes saved before kinds existed): index → kind or null. Returns the kinds, and which notes
  *  the model actually answered for (a reply that didn't parse answers none, so those are tried again later). */
-export async function classify(notes: { id: string; title: string; text: string }[]): Promise<{ kinds: Record<string, Thought>; answered: string[] }> {
+export async function classify(notes: { id: string; title: string; text: string }[], taught: { title: string; kind: string }[] = []): Promise<{ kinds: Record<string, Thought>; answered: string[] }> {
   if (!notes.length) return { kinds: {}, answered: [] };
   const raw = await chat([{ role: "user", content: `For each note from one person's library, name its main kind of thought.
 
 ${RULE.replace(/^"thought": /, "Kinds: ")}
-
+${taught.length ? `\nThe owner labelled these by hand. Follow how they see things:\n${taught.slice(-25).map((t) => `- "${t.title}" is a ${t.kind}`).join("\n")}\n` : ""}
 Notes:
 ${notes.map((n, i) => `### ${i + 1}\n${n.title}\n${n.text.slice(0, 700)}`).join("\n\n")}
 
