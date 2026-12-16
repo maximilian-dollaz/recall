@@ -34,7 +34,7 @@ Notes:
 ${notes.map((n, i) => `### ${i + 1}\n${n.title}\n${n.text.slice(0, 700)}`).join("\n\n")}
 
 Reply with JSON only, one entry per note number: {"1": "<kind id or null>", "2": ..., ...}` }], { json: true, max_tokens: 4000 });
-  let d: any = {}; try { d = JSON.parse(raw); } catch { return { kinds: {}, answered: [] }; }
+  let d: any = {}; try { d = JSON.parse(raw); } catch { try { d = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? ""); } catch { console.error(`[thoughts] unreadable answer: ${raw.slice(0, 160)}`); return { kinds: {}, answered: [] }; } }
   const kinds: Record<string, Thought> = {}, answered: string[] = [];
   notes.forEach((n, i) => { const v = d[String(i + 1)]; if (v === undefined) return; answered.push(n.id); if (isThought(v)) kinds[n.id] = v; });
   return { kinds, answered };

@@ -140,3 +140,40 @@ export async function prune(dir: string, alive: Set<string>) {
   if (read(dir).every((x) => alive.has(x.id))) return;
   await store.update<Loose[]>(file(dir), [], (l) => l.filter((x) => alive.has(x.id)));
 }
+
+// ── Zero gaps (Max, 16 Dec 2026) ──────────────────────────────────────────────
+// A note that waits for a trend can wait forever. So each loose note is first read on its own against the areas and
+// projects that exist: where one clearly fits, it goes there and Clarify asks "Right place?" (teach.ts learns from the
+// answer). What fits nowhere joins the pool, where notes that keep coming back to one thing become a new project.
+const placeTried = (dir: string) => join(dir, "place-tried.json");
+export type Placement = { id: string; project: string; sure: number };
+export async function place(dir: string, catalog: Catalog, loose: { id: string; title: string; summary: string; tags: string[] }[]): Promise<Placement[]> {
+  const tried = new Set(store.read<string[]>(placeTried(dir), []));
+  const batch = loose.filter((x) => !tried.has(x.id)).slice(0, 40);
+  if (!batch.length) return [];
+  const all = projects.projectsOf(catalog);
+  const filed = projects.scanPages(dir).filter((it) => it.project);
+  const known = all.map((p) => { const t = filed.filter((it) => it.project === p.id).slice(0, 4).map((it) => it.title);
+    return `- ${p.id}: ${p.area ? "AREA OF LIFE " : ""}${projects.fullName(catalog, p)}${t.length ? ` (holds e.g.: ${t.join("; ")})` : ""}`; }).join("\n");
+  const raw = await chat([{ role: "user", content: `Place each note from one person's library where it belongs: one of their projects, or an area of life when it fits the area but no project inside it.
+
+Their areas and projects:
+${known}
+
+Rules:
+- Pick the most specific project that clearly fits; an area when only the area fits.
+- People (when it is an area) is for notes about specific people. Inner work (healing, love and approval, emotions, therapy, faith, practice, dreams, meditation) belongs to Spiritual evolution.
+- "none" when nothing fits well. Never guess.
+- sure: how sure you are, 0 to 1.
+
+Notes:
+${batch.map((x) => `- ${x.id} | ${x.title} | ${x.summary.slice(0, 220)} | ${x.tags.slice(0, 6).join(", ")}`).join("\n")}
+
+Reply with JSON only: {"places": [{"id": "<note id>", "project": "<project id or none>", "sure": 0.0}]}` }], { json: true, max_tokens: 6000, model: DEEP_MODEL });
+  let d: any = {}; try { d = JSON.parse(raw); } catch { try { d = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? ""); } catch { console.error(`[place] unreadable answer`); return []; } }
+  const ids = new Set(all.map((p) => p.id)), mine = new Set(batch.map((x) => x.id));
+  const out: Placement[] = (Array.isArray(d.places) ? d.places : []).filter((p: any) => mine.has(String(p.id)) && ids.has(String(p.project)) && Number(p.sure) >= 0.6)
+    .map((p: any) => ({ id: String(p.id), project: String(p.project), sure: Number(p.sure) }));
+  await store.update<string[]>(placeTried(dir), [], (l) => [...new Set([...l, ...batch.map((x) => x.id)])]);
+  return out;
+}

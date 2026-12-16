@@ -558,6 +558,17 @@ async function organizeAll() {
       // A project that has its place (in an area, or an area itself) has answered its own "Keep it?".
       for (const x of all.filter((q) => q.parent || q.area)) await cues.settleProject(p.dir, x.id, x.name).catch(() => {}); }
     await askAreas(p).catch((e) => console.error(`[areas] ${p.id}: ${String(e).slice(0, 200)}`));
+    // Each loose note on its own first (zero gaps): placed where it clearly fits, with a "Right place?" to confirm.
+    { const cat = await loadCatalog(); const loose = projects.scanPages(p.dir).filter((it) => projects.ITEM_SHELVES.test(it.id) && !it.project && !organize.isAside(p.dir, it.id));
+      const placed = loose.length ? await usage.withPerson(p.id, () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.place(p.dir, cat, loose))).catch((e) => { console.error(`[place] ${p.id}: ${String(e).slice(0, 200)}`); return []; }) : [];
+      const back = new Set<string>();
+      for (const x of placed) { const it = loose.find((q) => q.id === x.id); const pr = projects.projectsOf(cat).find((q) => q.id === x.project); if (!it || !pr) continue;
+        await setItemProject(p, it.id, pr.id, false).catch(() => {}); back.add(it.id); await organize.drop(p.dir, [it.id]);
+        await teach.guessed(p.dir, it.id, pr.id, x.sure).catch(() => {});
+        await cues.add(p.dir, { kind: "check", item: it.id, title: it.title, snippet: it.summary, thumb: it.thumb, project: pr.id, question: `Recall put this in ${projects.fullName(cat, pr)}. Right place?`, options: [{ id: "right", label: "Right" }, { id: "none", label: "No project" }] }); }
+      // What fits nowhere waits in the pool for a trend, with a fresh set of looks.
+      for (const it of loose.filter((q) => !back.has(q.id))) await organize.note(p.dir, { id: it.id, title: it.title, summary: it.summary, tags: it.tags });
+      if (placed.length) console.log(`[place] ${p.id}: ${placed.length} of ${Math.min(40, loose.length)} loose notes placed`); }
     if (organize.waiting(p.dir) < 3) continue;
     const catalog = await loadCatalog();
     await usage.withPerson(p.id, () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.organize(p.dir, catalog))).catch((e) => console.error(`[organize] ${p.id}: ${String(e).slice(0, 200)}`));
@@ -590,7 +601,10 @@ async function thoughtsTick() {
     const todo = projects.scanPages(p.dir).filter((it) => projects.ITEM_SHELVES.test(it.id) && !it.thought && !tried.has(it.id) && !["image", "video", "link"].includes(it.kind)).slice(0, 40);
     if (!todo.length) continue;
     const scope = gb.scopeFor(p.source);
-    const notes = todo.map((it) => { let text = ""; try { text = readFileSync(join(p.dir, `${it.id}.md`), "utf8").replace(/^---[\s\S]*?\n---\n?/, ""); } catch {} return { id: it.id, title: it.title, text: text || it.summary }; });
+    const notes = todo.map((it) => { let text = ""; try { text = readFileSync(join(p.dir, `${it.id}.md`), "utf8").replace(/^---[\s\S]*?\n---\n?/, "");
+      // The words themselves: past an imported file's own header, straight to its transcript when it has one.
+      text = text.replace(/(^|\n)---\n(?:[a-z_]+:[^\n]*\n)+---\n*/gi, "$1"); const tr = text.split(/^## Transcript\s*$/m)[1]; if (tr) text = tr;
+      text = text.replace(/^(#+ .*|> .*|Saved by .*|Date: .*|## \w+.*)$/gm, "").replace(/\[[\d:]+\]\s*([A-Z]:\s*)?/g, "").replace(/\n{2,}/g, "\n").trim(); } catch {} return { id: it.id, title: it.title, text: text || it.summary }; });
     const kinds = await usage.withPerson(p.id, () => withEngine({ kind: "claude" }, () => thoughts.classify(notes))).catch((e) => { console.error(`[thoughts] ${p.id}: ${String(e).slice(0, 160)}`); return null; });
     if (!kinds) continue;
     for (const [id, k] of Object.entries(kinds.kinds)) {
