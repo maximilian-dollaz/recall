@@ -62,13 +62,15 @@ export function skipped(title: string, r = rules()): boolean {
 /** What the company is: its projects (shared on the team board or marked team) and the names they go by. */
 export type Company = { projects: Set<string>; names: string[] };
 /** An actual meeting: notes or a transcript with some substance, not an empty notetaker record. */
-export const substantive = (text: string) => text.replace(/\(no notes\)|notes unavailable/gi, "").replace(/^(#.*|Date:.*|With:.*|From .*)$/gm, "").replace(/\s+/g, " ").trim().length >= 200;
+export const substantive = (text: string) => text.replace(/^---\n[\s\S]*?\n---\n?/, "") // the page's own title, tags and summary don't count
+  .replace(/\(no notes\)|notes unavailable/gi, "").replace(/^(#.*|>.*|Date:.*|With:.*|From .*|Meeting from .*|Saved by .*|- \S+\.(md|txt|json))$/gm, "").replace(/\s+/g, " ").trim().length >= 200;
 /** A meeting about the company: filed in one of its projects, or naming True Nature or one of its projects. */
 export function aboutCompany(x: { project?: string; text: string; saver?: string }, c: Company): boolean {
   if (x.project && c.projects.has(x.project)) return true;
   const t = ` ${low(x.text).replace(/[^a-z0-9]+/g, " ")} `;
   if (/ true ?nature /.test(t)) return true;
-  return c.names.some((n) => n.length >= 4 && t.includes(` ${n} `));
+  // Only a name of two words or more counts in the text: "frequency" or "zero proof" alone are everyday words.
+  return c.names.some((n) => n.includes(" ") && n !== "zero proof" && n.length >= 8 && t.includes(` ${n} `));
 }
 /** Whether a meeting goes in by the rules (no hand flip). Without the company's facts, nothing goes in by itself. */
 export function meetingIn(x: { title: string; text: string; project?: string; saver?: string; shelf?: string }, r: Rules, c?: Company): boolean {

@@ -22,7 +22,7 @@ for (const lib of await libraries()) {
     const now = company.read(md); if (now.company !== true || now.why !== "meeting") continue;
     if (company.meetingIn({ title: it.title, text: md, project: it.project, saver: lib.person.name, shelf: it.id.split("/")[0] }, rules, facts)) { kept++; continue; }
     out++; console.log(`out  ${lib.id}: ${it.title}`);
-    const source = Object.values(peopleNow().people).find((r) => r.id === lib.id)?.source ?? lib.person.source; // an alias library keeps its own source
+    const rec = Object.values(peopleNow().people).find((r) => r.id === lib.id); const source = rec ? rec.source ?? rec.id : lib.person.source; // an alias library keeps its own source (identity.ts)
     if (apply) await gb.putPage(gb.scopeFor(source), it.id, company.mark(md, false, "rule"));
   }
   invalidate(lib.dir);

@@ -256,7 +256,9 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
     for (const it of scanPages(lib.dir)) {
       // The item's own switch wins: off takes it off even from a shared project; on puts it on by itself.
       let to = it.project ? feeds.get(it.project) : undefined;
-      if (brain && it.company === false) continue;
+      // Off by hand takes it off everywhere; off by the meeting rule only means it doesn't go in by itself, so a
+      // project someone shared still shows it.
+      if (brain && it.company === false && (it.companyWhy !== "rule" || !to)) continue;
       if (brain && company.isOn(it, rules, () => company.meetingIn({ title: it.title, text: readPage(lib.dir, it.id), project: it.project, saver: person.name, shelf: it.id.split("/")[0] }, rules, facts))) to = new Set([...(to ?? []), it.project ?? LOOSE]);
       if (!to) continue;
       const id = `${lib.id}:${it.id}`;

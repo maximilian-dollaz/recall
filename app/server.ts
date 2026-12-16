@@ -282,7 +282,7 @@ async function save(req: Request, person: Person) {
   // key says so when it was made for a Mac; else the device name the shortcut sends ("Max's iPhone"); else the browser.
   const device: Job["device"] = (req.headers.get("x-recall-device") as Job["device"]) || (/iPhone|iPad|iPod/i.test(rawWho) ? "phone" : /\b(Mac|MacBook|iMac)\b/i.test(rawWho) ? "computer" : deviceKind(req.headers.get("user-agent") ?? "") as Job["device"]);
   const job: Job = { id, person: person.id, device, notes, url, keepLocal, remind, remindWhen, who, files: saved, created: new Date().toISOString(), project: project ?? (named.length === 1 ? named[0].id : undefined), title: pageTitle || undefined, batch: batch ?? (links.length > 1 ? `${person.id}-${id}` : undefined) };
-  if (pastedMeeting) { job.source = "meeting:pasted"; job.privacyDecided = true; } // like a connected notetaker's meetings
+  if (pastedMeeting) job.source = "meeting:pasted"; // filed as a meeting; a call that reads personal still asks Private or Shareable
   await Bun.write(join(inboxDir(person), `${id}.json`), JSON.stringify(job));
   // Every further link becomes its own save with the same words, shown together on the board.
   for (const extra of links.slice(1)) {

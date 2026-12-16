@@ -35,7 +35,9 @@ test("a company meeting: filed in a company project or naming True Nature or one
   expect(aboutCompany({ project: "true-nature-media", text: "" }, C)).toBe(true);
   expect(aboutCompany({ text: "Guest x TrueNature intro" }, C)).toBe(true);
   expect(aboutCompany({ text: "Notes: the True Nature launch" }, C)).toBe(true);
-  expect(aboutCompany({ text: "Walkthrough of the Frequency build" }, C)).toBe(true);
+  expect(aboutCompany({ text: "Walkthrough of the Frequency Wellness Lounge build" }, C)).toBe(true);
+  expect(aboutCompany({ text: "The frequency of our check-ins" }, C)).toBe(false); // one-word names are everyday words
+  expect(substantive("---\ntitle: \"True Nature sync\"\ntags: [\"true-nature\", \"meeting\", \"" + "x".repeat(300) + "\"]\n---\n\n> A long summary line that the librarian wrote about an empty record.\n\n## Why I saved this\n\nMeeting from Granola: Sync (2026-12-01).\n\n## Notes\n\n(no notes)\n")).toBe(false);
   expect(aboutCompany({ text: "# Chat\nWith: Pat, Lee\nEye drops and the drive home" }, C)).toBe(false); // teammates alone aren't enough
   expect(substantive("# Meeting\nDate: 2026-12-01\nFrom Granola\n\n## Notes\n\n(no notes)")).toBe(false);
   expect(substantive(talk)).toBe(true);

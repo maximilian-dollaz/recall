@@ -1792,7 +1792,7 @@ async function openItem(id, quiet, passage) {
   }
 }
 // The Company Brain switch: on, everyone on the team board sees it; off, it leaves (company.ts).
-const BRAIN_WHY = { said: 'On because your note asked for it.', text: 'On because it says so inside.', meeting: 'On because every meeting goes in.', hand: '' };
+const BRAIN_WHY = { said: 'On because your note asked for it.', text: 'On because it says so inside.', meeting: 'On because it is a True Nature meeting.', hand: '' };
 function brainSwitch(on, why) {
   const sub = on ? (BRAIN_WHY[why] || 'Everyone on the team board can see this.') : 'Only you can see this.';
   return `<label class="cbrain"><input type="checkbox" role="switch" ${on ? 'checked' : ''} data-brain><span class="trk" aria-hidden="true"></span><span class="cbt"><b>Company Brain</b><small>${esc(sub)}</small></span></label>`;
