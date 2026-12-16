@@ -90,7 +90,9 @@ export async function pruneOptions(dir: string, alive: Set<string>) {
 }
 /** A project's own questions ("Keep it?") once it has been given a place: placing it answered them. */
 export async function settleProject(dir: string, id: string, name: string) {
-  await change(dir, (cues) => cues.filter((c) => !(c.kind === "project" && !c.item.startsWith("area:") && (c.project === id || c.question.includes(`new project for this: "${name}"`)))));
+  const hit = (c: Cue) => c.kind === "project" && c.question.startsWith("The librarian started a new project") && (c.project === id || c.question.includes(`for this: "${name}"`));
+  if (!peek(dir).some(hit)) return;
+  await change(dir, (cues) => cues.filter((c) => !hit(c)));
 }
 /** Drop any cue about an item (it was deleted, moved or answered elsewhere). */
 export async function forget(dir: string, item: string) {

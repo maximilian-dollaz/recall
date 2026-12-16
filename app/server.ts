@@ -548,7 +548,10 @@ async function organizeAll() {
     const pages = projects.scanPages(p.dir).filter((it) => projects.ITEM_SHELVES.test(it.id));
     await organize.backfill(p.dir, pages.filter((it) => !it.project)).catch((e) => console.error(`[organize] backfill ${p.id}: ${String(e).slice(0, 200)}`));
     await organize.prune(p.dir, new Set(pages.map((it) => it.id))).catch(() => {});
-    await cues.pruneOptions(p.dir, new Set(projects.projectsOf(await loadCatalog()).map((x) => x.id))).catch(() => {});
+    { const all = projects.projectsOf(await loadCatalog());
+      await cues.pruneOptions(p.dir, new Set(all.map((x) => x.id))).catch(() => {});
+      // A project that has its place (in an area, or an area itself) has answered its own "Keep it?".
+      for (const x of all.filter((q) => q.parent || q.area)) await cues.settleProject(p.dir, x.id, x.name).catch(() => {}); }
     await askAreas(p).catch((e) => console.error(`[areas] ${p.id}: ${String(e).slice(0, 200)}`));
     if (organize.waiting(p.dir) < 3) continue;
     const catalog = await loadCatalog();
@@ -770,7 +773,7 @@ async function recentMeetings(person: Person, limit: number) {
     const c: string = pg.content ?? pg.markdown ?? "";
     if (!/^From (Granola|Otter)\b/m.test(c) && !/^tags:[\s\S]*?\bmeeting\b/m.test(c)) return null;
     const fm = c.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
-    return { id: slug, title: fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^"|"$/g, "") || pg.title || slug,
+    return { id: slug, title: fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^(["'])(.*)\1$/, "$2") || pg.title || slug,
       date: c.match(/^Date: (\d{4}-\d{2}-\d{2})/m)?.[1] ?? fm.match(/^saved: *'?([\d-]+)/m)?.[1] ?? "",
       with: c.match(/^With: (.+?)\s*$/m)?.[1], summary: c.replace(/^---[\s\S]*?\n---\n?/, "").match(/^> (.+)$/m)?.[1] };
   }));
@@ -802,12 +805,12 @@ async function item(person: Person, id: string): Promise<any> {
   const p = await gb.getPage(gb.scopeFor(person.source), id).catch(() => null); if (!p) return null;
   const content: string = p.content ?? p.markdown ?? "";
   const fm = content.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
-  const get = (k: string) => fm.match(new RegExp(`^${k}: *(.*)$`, "m"))?.[1]?.replace(/^"|"$/g, "") ?? "";
+  const get = (k: string) => fm.match(new RegExp(`^${k}: *(.*)$`, "m"))?.[1]?.replace(/^(["'])(.*)\1$/, "$2") ?? "";
   const files = fmList(fm, "files");
   const tags = fmList(fm, "tags");
   // A piece of a long item: say which item, and the passage, so the page can open the whole at that spot.
   const from = pieces.origin(fm);
-  const fromTitle = from ? await gb.getPage(gb.scopeFor(person.source), from.of).then((s: any) => (s?.content ?? "").match(/^title: *(.*)$/m)?.[1]?.replace(/^"|"$/g, "") || s?.title).catch(() => undefined) : undefined;
+  const fromTitle = from ? await gb.getPage(gb.scopeFor(person.source), from.of).then((s: any) => (s?.content ?? "").match(/^title: *(.*)$/m)?.[1]?.replace(/^(["'])(.*)\1$/, "$2") || s?.title).catch(() => undefined) : undefined;
   return { id, title: get("title") || p.title || id, shelf: get("shelf") || id.split("/")[0], tags, summary: "", local: false, state: get("state") || "idea",
     from: from && fromTitle ? { id: from.of, title: fromTitle, quote: content.match(/## The passage\n\n([\s\S]*?)\n\n## From/)?.[1]?.trim() } : undefined,
     bring_back: describeReminder({ due: get("bring_back") || undefined, when: get("bring_back_when") || undefined }),
@@ -838,7 +841,7 @@ async function setCompany(person: Person, ids: string[], on: boolean) {
     const p = await gb.getPage(scope, id).catch(() => null); if (!p) continue;
     const content: string = p.content ?? p.markdown ?? "";
     const fm = content.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
-    const was = company.read(content); const tags = fmList(fm, "tags"); const title = fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^"|"$/g, "") || id;
+    const was = company.read(content); const tags = fmList(fm, "tags"); const title = fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^(["'])(.*)\1$/, "$2") || id;
     const notes = content.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim() ?? "";
     if (company.isOn({ ...was, title, tags, notes }) === on && typeof was.company === "boolean") { done.push(id); continue; }
     await gb.putPage(scope, id, company.mark(content, on, "hand")); done.push(id);

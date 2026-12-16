@@ -104,7 +104,7 @@ function parsePage(path: string, slug: string): ProjectItem | null {
   const files = Array.isArray(fm.files) ? fm.files.map(String) : [];
   const notes = body.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim();
   return {
-    id: slug, title: String(fm.title ?? slug), kind: kindOf(fm, files, fm.url), thumb: files.find((f) => IMG.test(f)),
+    id: slug, title: String(fm.title ?? slug).replace(/^(["'])(.*)\1$/, "$2"), kind: kindOf(fm, files, fm.url), thumb: files.find((f) => IMG.test(f)),
     summary: body.match(/^> (.+)$/m)?.[1] ?? "", saved: dateStr(fm.saved) || dateStr(fm.created) || slug.match(/\d{4}-\d{2}-\d{2}/)?.[0] || "",
     project: fm.project ? String(fm.project) : undefined, url: fm.url ? String(fm.url) : undefined, files, notes, key: fm.key ? String(fm.key) : passageOf(body), by: fm.saved_by ? String(fm.saved_by) : undefined,
     tags: Array.isArray(fm.tags) ? fm.tags.map((t: unknown) => String(t).toLowerCase()) : [],

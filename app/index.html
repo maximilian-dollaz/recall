@@ -1679,7 +1679,7 @@ function boardItem(it, team, full_, thumb) {
     if (!text || (full && text.replace(/\s+/g, ' ').includes(full.replace(/\s+/g, ' ')) && text.length < full.length + 40)) return; // nothing beyond the note
     // The note above and the full text start the same way: show the words once.
     const flat = (x) => x.replace(/[^a-z0-9]+/gi, ' ').trim().toLowerCase();
-    if (full && flat(text).startsWith(flat(full).slice(0, 60))) sh.querySelector('.said')?.remove();
+    if (full && flat(text).slice(0, 600).includes(flat(full).slice(0, 60))) sh.querySelector('.said')?.remove();
     const cut = splitAt(text, 1600);
     body.innerHTML = `<div class="sh-doc">${md(cut[0])}</div>${cut[1] ? `<div class="sh-doc" hidden>${md(cut[1])}</div><button class="sh-seemore" type="button">See more</button>` : ''}`;
     const more = body.querySelector('.sh-seemore'); if (more) more.onclick = () => { body.querySelectorAll('.sh-doc')[1].hidden = false; more.remove(); };
@@ -1787,7 +1787,8 @@ async function openItem(id, quiet, passage) {
   $('#back').onclick = () => { if (backTo) return backTo(); b.innerHTML = ''; loadShelves(); if (qbox.value.trim()) { instant(); doSearch(); } };
   wireMove(b, [id], () => openItem(id, true));
   wireBrain(b, [id]);
-  $('#reader').innerHTML = md((d.markdown || '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, '').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n'));
+  // The summary already shows above (cap): the reader starts at the words themselves.
+  $('#reader').innerHTML = md((d.markdown || '').replace(/^---\n[\s\S]*?\n---\n*/, '').replace(cap ? /^\s*> [^\n]*\n+/ : /$^/, '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, '').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n'));
   if (!$('#reader').textContent.trim()) $('#reader-head').hidden = true; // a photo with nothing written: no empty heading
   const text = (d.title + (cap ? '\n' + cap : '') + (d.url ? '\n' + d.url : '')).trim();
   // Send: the phone's own share sheet (iMessage, WhatsApp, Mail…) with the picture attached when there is one.
@@ -1903,7 +1904,7 @@ async function loadCues() {
   list.querySelectorAll('.crow form').forEach(f => f.onsubmit = (e) => { e.preventDefault(); const v = f.p.value.trim(); if (v) answerCue(f.closest('.crow'), 'name:' + v); });
   const all = $('#all-right');
   // The count follows the rows still waiting, as each is answered.
-  if (all) new MutationObserver(() => { const n = list.querySelectorAll('.crow:not(.gone)').length; all.hidden = n < 2; all.textContent = `All ${n} are right`; }).observe(list, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+  if (all) new MutationObserver(() => { const n = list.querySelectorAll('.crow:not(.gone)').length; const t = `All ${n} are right`; if (all.hidden !== n < 2) all.hidden = n < 2; if (all.textContent !== t) all.textContent = t; }).observe(list, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
   if (all) all.onclick = async () => {
     const rows = [...list.querySelectorAll('.crow:not(.gone)')]; all.disabled = true;
     const r = await fetch('/api/cues/right', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: rows.map(x => x.dataset.cue) }) }).then(r => r.json()).catch(() => ({}));
