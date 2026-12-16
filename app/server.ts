@@ -26,6 +26,7 @@ import * as topics from "./topics.ts";
 import * as cues from "./cues.ts";
 import * as teach from "./teach.ts";
 import * as store from "./store.ts";
+import * as thoughts from "./thoughts.ts";
 import * as organize from "./organize.ts";
 import { join_ as joinDoor, joinPage, sessionEmail, page as doorPage, mintHandoff, helloDoor, helloManifest, startPair, pairPage, approvePair, pollPair } from "./door.ts";
 import { teamEntry, googleSignIn, signInPage, privacyPage } from "./google.ts";
@@ -64,7 +65,7 @@ const json = (data: unknown, status = 400) => Response.json(data, { status });
 const recent = new Map<string, string[]>(); // per person: recent searches (for "when we work on X")
 
 // ── Pages ──────────────────────────────────────────────────────────────────
-function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why; personal?: boolean; said_on?: string }) {
+function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why; personal?: boolean; said_on?: string; thought?: string }) {
   const fm = [
     "---",
     `title: ${JSON.stringify(f.title)}`,
@@ -76,6 +77,7 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
     f.company ? `company: true\ncompany_why: ${f.company}` : null, // in the Company Brain (company.ts)
     f.personal ? "personal: true" : null, // only its owner sees it, whatever project it's in (board.ts)
     `kind: ${f.kind}`,
+    f.thought ? `thought: ${f.thought}` : null, // the kind of thought (thoughts.ts)
     `state: ${f.state ?? "idea"}`,
     f.bring_back ? `bring_back: ${f.bring_back}` : null,
     f.bring_back_when ? `bring_back_when: ${JSON.stringify(f.bring_back_when)}` : null,
@@ -379,7 +381,7 @@ async function process(job: Job, person: Person) {
     // itself ("Save to Company Brain"), or a meeting (company.ts). The care rule already made distress private.
     const toCompany: company.Why | undefined = job.company ? "hand" : company.decide({ notes, body: job.personal ? "" : whole, meeting: !job.personal && !!job.source?.startsWith("meeting:"), title: finalTitle, private: care }) ?? undefined;
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
-    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated });
+    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
     await gb.putPage(scope, slug, md);
     for (const t of filing.tags) await gb.addTag(scope, slug, t).catch(() => {});
     if (project) await gb.addTag(scope, slug, `project:${project.id}`).catch(() => {});
@@ -540,6 +542,27 @@ async function organizeAll() {
   }
 }
 setInterval(() => organizeAll().catch(() => {}), 5 * 60_000);
+// Kinds of thought for notes saved before they existed (thoughts.ts): a few dozen every 5 minutes, per person.
+const thoughtsTried = (dir: string) => join(dir, "thoughts-tried.json");
+async function thoughtsTick() {
+  for (const p of await allPeople()) {
+    const tried = new Set(store.read<string[]>(thoughtsTried(p.dir), []));
+    const todo = projects.scanPages(p.dir).filter((it) => projects.ITEM_SHELVES.test(it.id) && !it.thought && !tried.has(it.id) && !["image", "video", "link"].includes(it.kind)).slice(0, 30);
+    if (!todo.length) continue;
+    const scope = gb.scopeFor(p.source);
+    const notes = todo.map((it) => { let text = ""; try { text = readFileSync(join(p.dir, `${it.id}.md`), "utf8").replace(/^---[\s\S]*?\n---\n?/, ""); } catch {} return { id: it.id, title: it.title, text: text || it.summary }; });
+    const kinds = await usage.withPerson(p.id, () => withEngine({ kind: "claude" }, () => thoughts.classify(notes))).catch((e) => { console.error(`[thoughts] ${p.id}: ${String(e).slice(0, 160)}`); return null; });
+    if (!kinds) continue;
+    for (const [id, k] of Object.entries(kinds)) {
+      const page = await gb.getPage(scope, id).catch(() => null); const content: string = page?.content ?? page?.markdown ?? ""; if (!content.startsWith("---")) continue;
+      await gb.putPage(scope, id, content.replace(/^(---\n[\s\S]*?)\n---/, `$1\nthought: ${k}\n---`)).catch(() => {});
+    }
+    await store.update<string[]>(thoughtsTried(p.dir), [], (l) => [...new Set([...l, ...todo.map((t) => t.id)])]);
+    projects.invalidate(p.dir);
+    console.log(`[thoughts] ${p.id}: ${Object.keys(kinds).length} of ${todo.length} notes got a kind`);
+  }
+}
+setInterval(() => thoughtsTick().catch((e) => console.error(`[thoughts] ${String(e).slice(0, 160)}`)), 5 * 60_000);
 // Remind: the moments worth living come back to the person's phone (remind.ts). Checked every 5 minutes.
 async function sparksFrom(person: Person, slug: string, title: string, text: string) {
   const date = text.match(/^Date: (\d{4}-\d{2}-\d{2})/m)?.[1] ?? today();

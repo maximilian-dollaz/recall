@@ -243,7 +243,7 @@
   .bd-actions button, .sh-links a, .sh-links button { font:inherit; font-size:.9rem; padding:9px 14px; border-radius:999px; border:1px solid rgba(255,255,255,.16); background:rgba(30,26,22,.45); color:#f3eee6; cursor:pointer; text-decoration:none; -webkit-backdrop-filter:blur(13px); backdrop-filter:blur(13px) }
   .bd-actions .primary { background:#e8a95c; color:#1d1a17; border-color:#e8a95c; font-weight:600 }
   .bd-body { flex:1; min-height:0; display:flex; flex-direction:column; gap:13px; padding:0 max(21px, env(safe-area-inset-right, 0px)) max(21px, env(safe-area-inset-bottom, 0px)) max(21px, env(safe-area-inset-left, 0px)) }
-  .bd-topics { display:flex; gap:8px; flex-wrap:wrap } .bd-topics.sub { margin-top:-5px }
+  .bd-topics { display:flex; gap:8px; flex-wrap:wrap } .bd-topics.sub { margin-top:-5px } .bd-topics.lens button { border-style:dashed } .bd-topics.lens button[aria-pressed="true"] { border-style:solid }
   .bd-topics button { font:inherit; font-size:.88rem; padding:7px 13px; border-radius:999px; border:1px solid rgba(255,255,255,.14); background:rgba(30,26,22,.42); color:#f3eee6; cursor:pointer; -webkit-backdrop-filter:blur(13px); backdrop-filter:blur(13px) }
   .bd-topics.sub button { font-size:.8rem; padding:5px 11px } .bd-topics button span { opacity:.6; margin-left:3px }
   .bd-topics button[aria-pressed="true"] { background:#e8a95c; color:#1d1a17; border-color:#e8a95c; font-weight:600 }
@@ -1259,11 +1259,11 @@ function wireDock(root, onPick, onDrop = null) {
 // A project opens as a board that fills the screen: the panel you clicked grows into it. Everything saved for the
 // project sits in buckets by kind; the topics the librarian formed narrow every bucket at once.
 const BUCKETS = [
-  { id: 'pictures', name: 'Pictures', kinds: ['image', 'video'] },
-  { id: 'notes', name: 'Notes', kinds: ['note'] },
-  { id: 'documents', name: 'Documents', kinds: ['document'] },
-  { id: 'meetings', name: 'Meetings', kinds: ['meeting', 'voice'] },
-  { id: 'links', name: 'Links', kinds: ['link'] },
+  { id: 'pictures', name: 'Pictures', one: 'picture', kinds: ['image', 'video'] },
+  { id: 'notes', name: 'Notes', one: 'note', kinds: ['note'] },
+  { id: 'documents', name: 'Documents', one: 'document', kinds: ['document'] },
+  { id: 'meetings', name: 'Voice notes and meetings', one: 'voice note or meeting', short: 'voice notes and meetings', kinds: ['meeting', 'voice'] },
+  { id: 'links', name: 'Links', one: 'link', kinds: ['link'] },
 ];
 let boardEl = null, boardFrom = null, boardDirty = false, boardLevel = '';
 function openTeamBoard(fromEl) { ++openSeq; clearTimeout(pendingPoll); growBoard(fromEl, TEAM); teamLevel(); }
@@ -1336,6 +1336,8 @@ function folderHtml(p) {
   const faces = (p.contributors || []).slice(0, 3).map(face).join('');
   return `<button class="folder" data-dock="${esc(p.id)}" aria-label="${esc(p.name)}"><span class="fbox"><span class="fmini">${cells}</span>${faces ? `<span class="ffaces">${faces}</span>` : ''}</span><span class="fname">${esc(p.name)}</span><span class="fmeta">${p.count} item${p.count === 1 ? '' : 's'}</span></button>`;
 }
+const THOUGHTS = [['realization', 'Realizations'], ['insight', 'Insights'], ['revelation', 'Revelations'], ['intention', 'Intentions'], ['vision', 'Visions'], ['idea', 'Ideas'], ['question', 'Questions'], ['decision', 'Decisions and plans'], ['progress', 'Progress'], ['message', 'Messages']];
+const projLens = new Map(); // project id → the kind of thought being read
 async function openProject(id, team = false, fromEl = null, topic = null, who = null) {
   const my = ++openSeq; clearTimeout(pendingPoll);
   const key = (team ? 't:' : 'm:') + id, hit = projCache.get(key);
@@ -1363,7 +1365,12 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
   const parent = T ? (groups.find(g => g === T || (g.children || []).includes(T))) : null;
   const people = team ? (d.people || []) : [];
   const W = who ? people.find(p => p.id === who) : null;
-  const pool = (T ? d.items.filter(it => T.items.includes(it.id)) : d.items).filter(it => !W || it.person === W.id);
+  const base = (T ? d.items.filter(it => T.items.includes(it.id)) : d.items).filter(it => !W || it.person === W.id);
+  // Kinds of thought (thoughts.ts): read a project one kind at a time ("only the realizations").
+  const L = projLens.get(id) || '';
+  const kindsHere = THOUGHTS.map(([k, n]) => ({ k, n, c: base.filter(it => it.thought === k).length })).filter(x => x.c);
+  const pool = L ? base.filter(it => it.thought === L) : base;
+  const lensRow = kindsHere.length ? `<div class="bd-topics lens" role="group" aria-label="Kind of thought"><button data-l="" aria-pressed="${!L}">All kinds</button>${kindsHere.map(x => `<button data-l="${x.k}" aria-pressed="${L === x.k}">${esc(x.n)} <span>${x.c}</span></button>`).join('')}</div>` : '';
   const peopleRow = people.length > 1 ? `<div class="bd-people"><button data-w="" aria-pressed="${!W}">Everyone <span>${d.items.length}</span></button>${people.map(p => `<button data-w="${esc(p.id)}" aria-pressed="${W === p}">${face(p)}${esc(p.name)} <span>${p.count}</span></button>`).join('')}</div>` : '';
   const chip = (g, on) => `<button data-t="${esc(g.id)}" aria-pressed="${on}">${esc(g.name)} <span>${g.items.length}</span></button>`;
   const topics = groups.length > 1 ? `<div class="bd-topics"><button data-t="" aria-pressed="${!T}">Everything <span>${d.items.length}</span></button>${groups.map(g => chip(g, g === parent)).join('')}</div>` +
@@ -1377,18 +1384,19 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
   };
   const buckets = BUCKETS.map(k => ({ ...k, items: pool.filter(it => k.kinds.includes(it.kind) || (k.id === 'notes' && !BUCKETS.some(x => x.kinds.includes(it.kind)))) })).filter(k => k.items.length);
   const cols = buckets.map(k => k.id === 'pictures' ? 'minmax(0,1.618fr)' : 'minmax(0,1fr)').join(' ');
-  const summary = buckets.map(k => `${k.items.length} ${k.items.length === 1 ? k.name.toLowerCase().replace(/s$/, '') : k.name.toLowerCase()}`).join(' · ');
+  const summary = buckets.map(k => `${k.items.length} ${k.items.length === 1 ? k.one : k.name.toLowerCase()}`).join(' · ');
   el.querySelector('.bd-top').innerHTML = `<button class="bd-close" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
     <div class="bd-title"><h2>${esc(d.project.name)}</h2><span>${esc(summary || 'Nothing saved here yet')}</span></div>
     <div class="bd-actions" role="group" aria-label="Project">${team ? `${teamMember ? '<button id="pviz">Create</button>' : ''}<button id="pcopy">Copy for Claude</button>` : `<button id="pshare" aria-pressed="false">Share</button><button id="pcreate" aria-pressed="false">Create</button><button id="premind" aria-pressed="false">Remind</button>`}</div>`;
   const tile = (it) => { const c = card(it); return !c || team ? c : `<div class="tile-wrap">${c}<button class="tile-x" data-x="${esc(it.id)}" aria-label="Delete ${esc(it.title)}" title="Delete"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`; };
-  el.querySelector('.bd-body').innerHTML = peopleRow + topics + (buckets.length ? `<div class="bd-grid" style="grid-template-columns:${cols}">${buckets.map(k => `<section class="bucket ${k.id}"><h3>${k.name} <span>${k.items.length}</span></h3><div class="bk">${k.items.map(tile).join('')}</div></section>`).join('')}</div>`
+  el.querySelector('.bd-body').innerHTML = peopleRow + topics + lensRow + (buckets.length ? `<div class="bd-grid" style="grid-template-columns:${cols}">${buckets.map(k => `<section class="bucket ${k.id}"><h3>${k.name} <span>${k.items.length}</span></h3><div class="bk">${k.items.map(tile).join('')}</div></section>`).join('')}</div>`
     : `<div class="status">Nothing here yet. Save something and say it's for ${esc(d.project.name)}.</div>`);
   boardLevel = 'project'; const up = boardFrom === TEAM ? teamLevel : closeBoard;
   el.querySelector('.bd-close').onclick = up;
   if (!team) wireRename(el, id, d.project.name, () => openProject(id, team, null, topic, who));
   const body = el.querySelector('.bd-body'); if (!topic) { body.classList.remove('arrive'); void body.offsetWidth; body.classList.add('arrive'); }
   el.querySelectorAll('[data-t]').forEach(x => x.onclick = () => again(x.dataset.t || null));
+  el.querySelectorAll('[data-l]').forEach(x => x.onclick = () => { projLens.set(id, x.dataset.l); again(topic); });
   // Your own board: drag a picture or note onto a topic pill and it stays in that topic (the librarian won't move it).
   if (!team) {
     el.querySelectorAll('.bd-body [data-i]').forEach(c => { c.draggable = !selecting; c.addEventListener('dragstart', (e) => { e.dataTransfer.setData(CARRY, c.dataset.i); e.dataTransfer.effectAllowed = 'copyMove'; }); });
