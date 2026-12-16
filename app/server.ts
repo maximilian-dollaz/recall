@@ -710,8 +710,11 @@ async function find(person: Person, q: string) {
   const tagCount = new Map<string, { n: number; rare: number; page: any }>();
   tagHits.forEach((rows) => { const rare = (rows as any[]).length <= 3 ? 1 : 0; for (const p of rows as any[]) { const e = tagCount.get(p.slug) ?? { n: 0, rare: 0, page: p }; e.n++; e.rare += rare; tagCount.set(p.slug, e); } });
   const byTag = [...tagCount.entries()].sort((a, b) => (b[1].rare * 2 + b[1].n) - (a[1].rare * 2 + a[1].n)).map(([slug, e]) => ({ slug, title: e.page.title ?? slug, type: e.page.type, chunk_text: e.page.summary ?? "", score: e.rare * 2 + e.n } as gb.Hit));
+  // A piece of a long item answers for its whole item: the result is the item, with the passage that matched (Max, 16 Dec).
+  const all = projects.scanPages(person.dir); const pages = new Map(all.map((it) => [it.id, it]));
+  const whole = (h: gb.Hit): gb.Hit => { const it = pages.get(h.slug); const src = it?.of ? pages.get(it.of) : undefined; return src ? { ...h, slug: src.id, title: src.title } : h; };
   const seen = new Set<string>(); const lib: gb.Hit[] = [];
-  for (const h of [...byTag.filter((h) => (h.score ?? 0) >= 2), ...sem, ...byTag, ...kw]) if (!seen.has(h.slug)) { seen.add(h.slug); lib.push(h); }
+  for (const h0 of [...byTag.filter((h) => (h.score ?? 0) >= 2), ...sem, ...byTag, ...kw]) { const h = whole(h0); if (!seen.has(h.slug)) { seen.add(h.slug); lib.push(h); } }
   const local = vaultFor(person.dir).search(stripped, 6);
   const v = (x: any) => ({ id: `vault:${x.id}`, title: x.title, snippet: x.summary || x.notes.slice(0, 200), local: true, score: 1, thumb: x.files.find((f: string) => VISUAL.test(f)) });
   const top = lib.slice(0, 10);
