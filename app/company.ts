@@ -7,7 +7,10 @@
 // What turns it on by itself:
 //   said     the person's own words when saving say so ("save to Company Brain", "send this to True Nature")
 //   text     the thing itself says so (a Google Doc with "Save to Company Brain" in it)
-//   meeting  every meeting, from any notetaker
+//   meeting  a real meeting about the company (Max, 16 Dec 2026: "only the ones that are True Nature related and
+//            are actual meetings"): it has real notes or a transcript, AND it's filed in a company project or names
+//            True Nature or one of its projects. A teammate being there isn't enough (friends and family talk too).
+//            A meeting that isn't stays in the person's own Recall; its switch can still be flipped by hand.
 // Nothing private ever goes: a vault save, or anything the care rule keeps, is never in the Company Brain.
 //
 // Getting better over time: every time someone flips the switch by hand it's written down. When the same kind
@@ -19,7 +22,7 @@ import { join } from "node:path";
 import { DATA as ROOT } from "./paths.ts";
 import * as store from "./store.ts";
 
-export type Why = "hand" | "said" | "text" | "meeting";
+export type Why = "hand" | "said" | "text" | "meeting" | "rule";
 export type Flip = { at: string; person: string; item: string; on: boolean; was: Why | "default"; title: string; meeting: boolean; notes: string };
 export type Suggestion = { key: string; kind: "skip-meetings" | "phrase"; word: string; n: number; question: string };
 export type Rules = {
@@ -55,19 +58,39 @@ export function skipped(title: string, r = rules()): boolean {
   return r.skipMeetings.some((w) => w && t.includes(` ${low(w)} `));
 }
 
-/** At filing: should this go to the Company Brain, and why. `notes` is what the person said, `body` the thing itself. */
-export function decide(x: { notes: string; body: string; meeting: boolean; title: string; private: boolean }, r = rules()): Why | null {
+// ── Which meetings are the company's ──────────────────────────────────────────
+/** What the company is: its projects (shared on the team board or marked team) and the names they go by. */
+export type Company = { projects: Set<string>; names: string[] };
+/** An actual meeting: notes or a transcript with some substance, not an empty notetaker record. */
+export const substantive = (text: string) => text.replace(/\(no notes\)|notes unavailable/gi, "").replace(/^(#.*|Date:.*|With:.*|From .*)$/gm, "").replace(/\s+/g, " ").trim().length >= 200;
+/** A meeting about the company: filed in one of its projects, or naming True Nature or one of its projects. */
+export function aboutCompany(x: { project?: string; text: string; saver?: string }, c: Company): boolean {
+  if (x.project && c.projects.has(x.project)) return true;
+  const t = ` ${low(x.text).replace(/[^a-z0-9]+/g, " ")} `;
+  if (/ true ?nature /.test(t)) return true;
+  return c.names.some((n) => n.length >= 4 && t.includes(` ${n} `));
+}
+/** Whether a meeting goes in by the rules (no hand flip). Without the company's facts, nothing goes in by itself. */
+export function meetingIn(x: { title: string; text: string; project?: string; saver?: string; shelf?: string }, r: Rules, c?: Company): boolean {
+  if (x.shelf === "personal") return false; // the librarian read it as personal (a chat about eye drops in a "Frequency" slot)
+  return !!c && r.meetings && !skipped(x.title, r) && substantive(x.text) && aboutCompany(x, c);
+}
+
+/** At filing: should this go to the Company Brain, and why. `notes` is what the person said, `body` the thing itself.
+ *  A meeting the rules keep out comes back "kept-out", so the page says so and nobody has to judge it again. */
+export function decide(x: { notes: string; body: string; meeting: boolean; title: string; private: boolean; project?: string; saver?: string; shelf?: string }, r = rules(), c?: Company): Why | "kept-out" | null {
   if (x.private) return null;
   if (asks(x.notes, r)) return "said";
   if (asks(x.body.slice(0, 200_000), r)) return "text";
-  if (x.meeting && r.meetings && !skipped(x.title, r)) return "meeting";
+  if (x.meeting) return meetingIn({ title: x.title, text: `${x.notes}\n${x.body}`, project: x.project, saver: x.saver, shelf: x.shelf }, r, c) ? "meeting" : "kept-out";
   return null;
 }
 
-/** An item as read from its page: on, off, or not set (then a meeting counts as on, everything else off). */
-export function isOn(it: { company?: boolean; tags?: string[]; notes?: string; title: string }, r = rules()): boolean {
+/** An item as read from its page: on, off, or not set. Not set: a meeting is judged by the rules (`judge` reads its
+ *  page only then); anything else is off. */
+export function isOn(it: { company?: boolean; tags?: string[]; notes?: string; title: string }, r = rules(), judge?: () => boolean): boolean {
   if (typeof it.company === "boolean") return it.company;
-  return r.meetings && isMeeting(it) && !skipped(it.title, r);
+  return r.meetings && isMeeting(it) && !skipped(it.title, r) && !!judge && judge();
 }
 export const isMeeting = (it: { tags?: string[]; notes?: string }) => (it.tags ?? []).includes("meeting") || /^Meeting from \S/.test(it.notes ?? "");
 

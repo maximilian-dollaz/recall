@@ -63,7 +63,7 @@ const json = (data: unknown, status = 400) => Response.json(data, { status });
 const recent = new Map<string, string[]>(); // per person: recent searches (for "when we work on X")
 
 // ── Pages ──────────────────────────────────────────────────────────────────
-function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why }) {
+function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why | "kept-out" }) {
   const fm = [
     "---",
     `title: ${JSON.stringify(f.title)}`,
@@ -72,7 +72,7 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
     f.project ? `project: ${f.project}` : null,
     f.batch ? `batch: ${f.batch}` : null,
     f.duplicate_of ? `duplicate_of: ${f.duplicate_of}` : null,
-    f.company ? `company: true\ncompany_why: ${f.company}` : null, // in the Company Brain (company.ts)
+    f.company === "kept-out" ? "company: false\ncompany_why: rule" : f.company ? `company: true\ncompany_why: ${f.company}` : null, // the Company Brain switch (company.ts)
     `kind: ${f.kind}`,
     `state: ${f.state ?? "idea"}`,
     f.bring_back ? `bring_back: ${f.bring_back}` : null,
@@ -377,7 +377,7 @@ async function process(job: Job, person: Person) {
   } else {
     // The Company Brain: switched on while it waited in Clarify, asked for in the person's words or in the thing
     // itself ("Save to Company Brain"), or a meeting (company.ts). The care rule already made distress private.
-    const toCompany: company.Why | undefined = job.company ? "hand" : company.decide({ notes, body: whole, meeting: !!job.source?.startsWith("meeting:"), title: finalTitle, private: care }) ?? undefined;
+    const toCompany = job.company ? "hand" as const : company.decide({ notes, body: whole, meeting: !!job.source?.startsWith("meeting:"), title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
     const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany });
     // Apple Notes are the person's own thinking: in their library (Find and their own agents read it), never on the team
@@ -762,14 +762,16 @@ async function item(person: Person, id: string): Promise<any> {
     bring_back: describeReminder({ due: get("bring_back") || undefined, when: get("bring_back_when") || undefined }),
     markdown: content.replace(/^---[\s\S]*?\n---\n?/, ""), files, url: get("url"), project: get("project") || undefined,
     projectName: get("project") ? projects.projectsOf(await loadCatalog()).find((x) => x.id === get("project"))?.name : undefined,
-    company: companyOf(person, { ...company.read(content), title: get("title") || id, tags, notes: content.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim() }) };
+    company: await companyOf(person, { ...company.read(content), title: get("title") || id, tags, notes: content.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim(), project: get("project") || undefined, text: content, shelf: get("shelf") || id.split("/")[0] }) };
 }
 
 // ── The Company Brain switch (company.ts) ─────────────────────────────────────
 /** The switch as an item view shows it: only for people on the team board. */
-function companyOf(person: Person, it: { company?: boolean; why?: company.Why; title: string; tags?: string[]; notes?: string }) {
+async function companyOf(person: Person, it: { company?: boolean; why?: company.Why; title: string; tags?: string[]; notes?: string; project?: string; text?: string; shelf?: string }) {
   if (!boards.canSee(person.id, boards.defaultId())) return undefined;
-  const on = company.isOn(it); const why = typeof it.company === "boolean" ? it.why : on ? "meeting" : undefined;
+  const r = company.rules(), facts = boards.companyFacts(await loadCatalog());
+  const on = company.isOn(it, r, () => company.meetingIn({ title: it.title, text: it.text ?? "", project: it.project, saver: person.name, shelf: it.shelf }, r, facts));
+  const why = typeof it.company === "boolean" ? (it.why === "rule" ? undefined : it.why) : on ? "meeting" : undefined;
   return { on, why };
 }
 /** Flip the switch on some of this person's own items. A save still waiting in Clarify keeps it for when it's filed. */
@@ -789,7 +791,7 @@ async function setCompany(person: Person, ids: string[], on: boolean) {
     const fm = content.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
     const was = company.read(content); const tags = fmList(fm, "tags"); const title = fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^"|"$/g, "") || id;
     const notes = content.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim() ?? "";
-    if (company.isOn({ ...was, title, tags, notes }) === on && typeof was.company === "boolean") { done.push(id); continue; }
+    if (typeof was.company === "boolean" && was.company === on) { done.push(id); continue; }
     await gb.putPage(scope, id, company.mark(content, on, "hand")); done.push(id);
     tips = await company.logFlip({ person: person.id, item: id, on, was: typeof was.company === "boolean" ? (was.why ?? "hand") : "default", title, meeting: company.isMeeting({ tags, notes }), notes });
   }
@@ -1305,9 +1307,10 @@ const routed = Bun.serve({
     // Each card carries what it's about (open), and a group card the titles of its items.
     "/api/cues": withPerson(async (_req, p) => { const pages = new Map(projects.scanPages(p.dir).map((x) => [x.id, x])); const titles = new Map([...pages].map(([id, x]) => [id, x.title]));
       // The Company Brain switch on each card about saves: on when every one of its saves is on.
-      const member = boards.canSee(p.id, boards.defaultId()); const rules = company.rules();
+      const member = boards.canSee(p.id, boards.defaultId()); const rules = company.rules(); const facts = boards.companyFacts(await loadCatalog());
       const on = (id: string) => { if (id.startsWith("pending:")) { for (const f of ["held", "inbox"]) { try { return !!JSON.parse(readFileSync(join(p.dir, f, `${id.slice(8)}.json`), "utf8")).company; } catch {} } return false; }
-        const it = pages.get(id); return !!it && company.isOn(it, rules); };
+        const it = pages.get(id); if (!it) return false;
+        return company.isOn(it, rules, () => { let t = ""; try { t = readFileSync(join(p.dir, `${it.id}.md`), "utf8"); } catch {} return company.meetingIn({ title: it.title, text: t, project: it.project, saver: p.name, shelf: it.id.split("/")[0] }, rules, facts); }); };
       const pnames = new Map(projects.projectsOf(await loadCatalog()).map((x) => [x.id, x.name]));
       return json({ learning: teach.stats(p.dir), cues: (await cues.list(p.dir)).map((c) => ({ ...c, open: cueItems(c), ...(c.project ? { projectName: pnames.get(c.project) ?? c.project } : {}), ...(c.items ? { itemTitles: c.items.map((i) => titles.get(i) ?? i) } : {}),
         ...(member && (c.kind === "privacy" || c.kind === "project" || c.kind === "check") ? { company: cueItems(c).every(on) } : {}) })) }, 200); }),
