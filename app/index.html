@@ -320,6 +320,9 @@
   .moveto { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0 13px } .moveto span { font-size:.85rem; color:var(--muted); margin-right:3px }
   .moveto button { font:inherit; font-size:.85rem; padding:6px 12px; border-radius:999px; border:1px solid var(--line); background:var(--paper); color:var(--fg); cursor:pointer }
   .moveto button:hover { border-color:var(--accent) } .moveto input { flex:1 1 140px; min-width:120px; padding:6px 12px; border-radius:999px; font-size:.85rem }
+  .sh-move > summary { list-style:none; cursor:pointer; display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:.88rem; color:#c9c1b6 } .sh-move > summary::-webkit-details-marker { display:none }
+  .sh-move .mvbtn { padding:7px 14px; border-radius:999px; border:1px solid rgba(255,255,255,.22); color:#f3eee6; font-weight:600 } .sh-move[open] .mvbtn, .sh-move > summary:hover .mvbtn { border-color:var(--accent) }
+  .sh-move .mvnow b { color:#f3eee6; font-weight:600 } .sh-move .moveto > span { display:none } .sh-move .moveto { margin-top:10px; max-height:40vh; overflow:auto }
   .sh .moveto button, .sh .moveto input { background:rgba(255,255,255,.06); border-color:rgba(255,255,255,.16); color:#f3eee6 } .sh .moveto span { color:#c9c1b6 }
   .mv { display:grid; gap:13px; margin-top:13px; padding:13px; border-radius:16px; background:rgba(36,31,27,.42); border:1px solid var(--line); -webkit-backdrop-filter:blur(21px); backdrop-filter:blur(21px) }
   .mv-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(120px,1fr)); gap:8px }
@@ -1676,17 +1679,20 @@ function toast(text, undo = null, ms = 6000) {
   document.body.append(t); setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 382); }, ms);
 }
 // Move to: every project as one click, or a name typed (a new name makes the project).
+// Every area and every project inside one, at any depth, by full name ("True Nature › True Nature Media › Art Direction").
+const allPlaces = () => { const seen = new Set(); return projectRows.flatMap(p => p.tree || [{ id: p.id, name: p.name }, ...(p.kids || []).map(k => ({ id: k.id, name: `${p.name} › ${k.name}` }))]).filter(x => !seen.has(x.id) && seen.add(x.id)); };
 function moveRow(current) {
-  const all = projectRows.flatMap(p => [p, ...(p.kids || []).map(k => ({ id: k.id, name: `${p.name} › ${k.name}` }))]);
-  return `<div class="moveto"><span>Move to</span>${all.filter(p => p.id !== current).map(p => `<button data-mv="${esc(p.id)}">${esc(p.name)}</button>`).join('')}<input class="mvname" placeholder="Type a project" aria-label="Project name"></div>`;
+  const here = allPlaces().find(p => p.id === current);
+  return `<div class="moveto"><span>${here ? `Now in <b>${esc(here.name)}</b>. Move to` : 'Move to'}</span>${allPlaces().filter(p => p.id !== current).map(p => `<button data-mv="${esc(p.id)}">${esc(p.name)}</button>`).join('')}${current ? '<button data-mv="">No project</button>' : ''}<input class="mvname" placeholder="Or type a new project" aria-label="Project name"></div>`;
 }
 function wireMove(root, ids, done) {
   const go = async (project, label) => {
     root.querySelectorAll('.moveto button, .moveto input').forEach(x => x.disabled = true);
     const r = await (await fetch('/api/item/project', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids, project }) })).json().catch(() => ({}));
-    if (!r.ok) { root.querySelectorAll('.moveto button, .moveto input').forEach(x => x.disabled = false); return; }
+    if (!r.ok) { root.querySelectorAll('.moveto button, .moveto input').forEach(x => x.disabled = false); toast(r.error || "Couldn't move it. Try again."); return; }
     projectRows = (await (await fetch('/api/projects')).json()).projects || projectRows; indexRows = null;
-    root.querySelector('.moveto').innerHTML = `<span>Moved to ${esc(r.project?.name || label)}.</span>`;
+    const to = r.project ? (allPlaces().find(p => p.id === r.project.id)?.name || r.project.name) : '';
+    root.querySelector('.moveto').innerHTML = `<span>${r.project ? `Moved to ${esc(to || label)}.` : 'Taken out of its project.'}</span>`;
     setTimeout(() => done(r), 640);
   };
   root.querySelectorAll('[data-mv]').forEach(x => x.onclick = () => go(x.dataset.mv, x.textContent));
@@ -1705,6 +1711,7 @@ function boardItem(it, team, full_, thumb) {
     ${full ? `<p class="said">${esc(full)}</p>` : ''}
     <div class="sh-body"></div>
     ${it.url || docs.length ? `<div class="sh-links">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(host(it.url))} ↗</a>` : ''}${docs.map(f => `<a href="${full_(f)}" target="_blank">${esc(f.split('/').pop())}</a>`).join('')}</div>` : ''}
+    ${team ? '' : `<details class="sh-move"><summary><span class="mvbtn">Move to…</span> <span class="mvnow">Now in <b>${esc(allPlaces().find(p => p.id === it.project)?.name || place || 'no project')}</b></span></summary></details>`}
     <button class="sh-more" type="button" aria-expanded="false" aria-label="More"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     <div class="sh-rest" hidden>
       ${sum ? `<p class="cap">${esc(sum)}</p>` : ''}
@@ -1732,7 +1739,6 @@ function boardItem(it, team, full_, thumb) {
     body.querySelectorAll('[data-item]').forEach(x => x.onclick = (e) => e.preventDefault());
   }).catch(() => {});
   arrow.onclick = () => { const open = rest.hidden; rest.hidden = !open; arrow.setAttribute('aria-expanded', String(open)); };
-  if (!team) rest.insertAdjacentHTML('beforeend', moveRow(it.project));
   boardEl.append(sh);
   const ha = sh.querySelector('#shagent'); if (ha) ha.onclick = async () => { if (ha.dataset.run) return openAgents(ha.dataset.run); ha.disabled = true; ha.textContent = 'Handing over…';
     const run = await handToAgent({ kind: 'item', id: it.id }); ha.disabled = false; if (run) { ha.dataset.run = run.id; ha.textContent = 'With an agent. Open'; } else ha.textContent = 'Hand to an agent'; };
@@ -1740,7 +1746,8 @@ function boardItem(it, team, full_, thumb) {
   // so a phone on a slow connection never stares at an empty sheet, and a format the browser can't show keeps the small one.
   sh.querySelectorAll('img[data-full]').forEach(img => { if (!img.dataset.full) return; const big = new Image(); big.onload = () => { img.src = big.src; }; big.src = img.dataset.full; });
   const shut = () => sh.remove();
-  wireMove(sh, [it.id], (r) => { shut(); boardDirty = true; backTo && backTo(); });
+  // The list of places is built when Move to… is opened, so a closed sheet stays light.
+  const mv = sh.querySelector('.sh-move'); if (mv) mv.ontoggle = () => { if (mv.open && !mv.querySelector('.moveto')) { mv.insertAdjacentHTML('beforeend', moveRow(it.project)); wireMove(sh, [it.id], (r) => { shut(); boardDirty = true; homeSig = ''; backTo && backTo(); }); } };
   sh.onclick = (e) => { if (e.target === sh) shut(); };
   sh.querySelector('.bd-close').onclick = shut;
   const more = sh.querySelector('#shmore'); if (more) more.onclick = () => { const back = backTo; closeBoard(); backTo = back; openItem(it.id); };
@@ -1942,7 +1949,7 @@ async function loadCues() {
   const checkHtml = checks.length ? `<div class="checks"><div class="chead"><b>Right place?</b>${checks.length > 1 ? `<button id="all-right">All ${checks.length} are right</button>` : ''}</div><p class="small muted clearn">Recall sorted these itself. Each answer teaches it, and it asks less as it gets them right.${learnLine(true)}</p>${checkGroups(checks, (c) => {
     const pic = c.thumb ? `<img class="cthumb" src="${myThumb(c.thumb)}" alt="">` : `<div class="cthumb">◈</div>`;
     // Move to any area or any project inside one, not just the three the server offered.
-    const every = projectRows.flatMap(p => [{ id: `to:${p.id}`, label: p.name }, ...(p.kids || []).map(k => ({ id: `to:${k.id}`, label: `${p.name} › ${k.name}` }))]).filter(o => o.id !== `to:${c.project}`);
+    const every = allPlaces().map(p => ({ id: `to:${p.id}`, label: p.name })).filter(o => o.id !== `to:${c.project}`);
     const moves = every.length ? [...every, { id: 'none', label: 'No project' }] : c.options.filter(o => o.id !== 'right');
     return `<div class="crow" data-cue="${esc(c.id)}">${pic}<div class="ct"><button data-open="${esc(c.open[0])}" title="${esc(c.snippet || '')}">${esc(c.title)}</button>${(c.where || [])[0] ? whereLine(c.where[0], 'cin') : `<div class="cin">Now in <b>${esc(c.projectName || '')}</b></div>`}</div><div class="cacts"><button class="cbtn ok" data-opt="right">✓ Right</button><button class="cbtn" data-move>Move</button><button class="cbtn cdel" data-del title="Delete: it leaves your Recall (Undo brings it back)">Delete</button></div><div class="cmove" hidden>${moves.map(o => `<button data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}<form><input name="p" placeholder="Or type a project" autocomplete="off" aria-label="Project name"><button type="submit">Use</button></form></div></div>`; })}</div>` : '';
   // One item: the picture and the title open it. A group: the title shows its items, each of which opens.

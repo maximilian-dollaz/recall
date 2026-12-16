@@ -1012,7 +1012,7 @@ async function moveToProject(person: Person, ids: string[], to: string) {
   const catalog = await loadCatalog();
   const target = !to.trim() ? null : projects.projectsOf(catalog).find((x) => x.id === to) ?? await projects.resolveProject(catalog, to);
   if (to.trim() && !target) return json({ error: "Say which project." });
-  const own = new Set(projects.scanPages(person.dir).filter((it) => projects.ITEM_SHELVES.test(it.id)).map((it) => it.id));
+  const own = new Set(projects.scanPages(person.dir).filter((it) => projects.isSavedItem(it.id)).map((it) => it.id)); // every shelf, personal/ voice notes included
   let moved = 0;
   for (const id of ids.map(String)) { if (!own.has(id)) continue; await setItemProject(person, id, target?.id ?? null); moved++; }
   console.log(`[move] ${person.id}: ${moved} to ${target?.id ?? "no project"}`);
@@ -1396,7 +1396,9 @@ const routed = Bun.serve({
     "/api/proposal": { POST: withPerson(async (req, p) => { const b = await req.json(); return decideProposal(p, b.name, b.action, b.description); }) },
     "/api/shelves": async () => json(await loadCatalog(), 200),
     "/api/index": withPerson(async (_req, p) => json({ items: await indexFor(p) }, 200)),
-    "/api/projects": withPerson(async (_req, p) => { const cat = await loadCatalog(); return json({ projects: projects.projectsFor(p.dir, cat).map((r) => ({ ...r, shared: boards.isShared(r.id, p.id), area: !!projects.projectsOf(cat).find((q) => q.id === r.id)?.area, kids: projects.childrenOf(cat, r.id).map((k) => ({ id: k.id, name: k.name })) })) }, 200); }),
+    "/api/projects": withPerson(async (_req, p) => { const cat = await loadCatalog(); return json({ projects: projects.projectsFor(p.dir, cat).map((r) => ({ ...r, shared: boards.isShared(r.id, p.id), area: !!projects.projectsOf(cat).find((q) => q.id === r.id)?.area, kids: projects.childrenOf(cat, r.id).map((k) => ({ id: k.id, name: k.name })),
+      // Every place inside this one, at every level, by its full name (for Move to).
+      tree: [r.id, ...projects.descendants(cat, r.id)].map((id) => projects.projectsOf(cat).find((q) => q.id === id)).filter(Boolean).map((q) => ({ id: q!.id, name: projects.fullName(cat, q!) })) })) }, 200); }),
     "/api/share": { POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({})) as any; const r = await share.create(p, String(b.project ?? ""), Array.isArray(b.items) ? b.items.map(String) : null); return json(r, (r as any).error ? 404 : 200); }) },
     "/api/recipients": { GET: withPerson(async (_req, p) => json(share.recipients(p), 200)), POST: withPerson(async (req, p) => json(share.remember(p, await req.json().catch(() => ({}))), 200)) },
     "/api/share/email": { POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({})) as any; const r = await share.emailLink(p, String(b.token ?? ""), String(b.to ?? "").trim()); return json(r, (r as any).error ? 400 : 200); }) },

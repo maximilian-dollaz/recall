@@ -216,6 +216,26 @@ test.describe("Find", () => {
     await expect(page.getByText(name).first()).toBeVisible();
   });
 
+  test("inside a project, an opened save says where it is and moves somewhere else", async ({ page, problems }) => {
+    const note = `Knee stretch routine for Fitness ${stamp()}`;
+    await seed(page, note);
+    await page.goto("/"); await openTab(page, "find");
+    await page.getByRole("button", { name: "Fitness", exact: true }).click();
+    await page.getByRole("button", { name: new RegExp(note) }).first().click();
+    const item = page.getByRole("dialog", { name: new RegExp(note) });
+    await expect(item).toBeVisible();
+    await expect(item.locator(".sh-move summary")).toContainText(/Now in .*Fitness/);
+    await item.getByText("Move to…").click();
+    const row = item.locator(".moveto");
+    const target = unique("QA Moves");
+    await row.locator("input").fill(target); await row.locator("input").press("Enter");
+    await expect(row).toContainText(/Moved to/i);
+    await expect(item).toBeHidden();
+    await page.getByRole("button", { name: "Back" }).click();
+    await page.getByRole("button", { name: new RegExp(`^${target}`, "i") }).first().click();
+    await expect(page.getByRole("button", { name: new RegExp(note) }).first()).toBeVisible();
+  });
+
   test("Back from a project returns to the projects", async ({ page, problems }) => {
     await page.goto("/"); await openTab(page, "find");
     await page.getByRole("button", { name: "Fitness", exact: true }).click();
