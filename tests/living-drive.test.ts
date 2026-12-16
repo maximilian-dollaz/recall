@@ -47,11 +47,11 @@ test("without the picker's secret, picking works as before and nothing is follow
 });
 
 test("with it: one Google window the first time, then the picker opens with no window; edits replace the page; deleted files are let go", async () => {
-  writeFileSync(join(ROOT, "keys", "googlepicker-secret.key"), "picker-client-secret-xyz");
+  writeFileSync(join(ROOT, "keys", "googlepicker-secret.key"), "picker-secret-xyz");
   expect(connectors.pickerConfig()?.living).toBe(true);
   google();
   expect(await connectors.pickCode(me, "one-time-code")).toBe("at-1");
-  expect(tokens[0]).toMatchObject({ grant_type: "authorization_code", redirect_uri: "postmessage", client_id: "picker.apps.googleusercontent.com", client_secret: "picker-client-secret-xyz" });
+  expect(tokens[0]).toMatchObject({ grant_type: "authorization_code", redirect_uri: "postmessage", client_id: "picker.apps.googleusercontent.com", client_secret: "picker-secret-xyz" });
   expect(await connectors.pickToken(me)).toBe("at-1");
   expect(tokens[1]).toMatchObject({ grant_type: "refresh_token", refresh_token: "rt-1" });
 
