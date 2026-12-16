@@ -156,15 +156,20 @@ async function queueSave(person: Person, input: { notes: string; files: string[]
   const project = !input.project ? undefined : projects.projectsOf(cat).some((p) => p.id === input.project) ? input.project : (await projects.resolveProject(cat, input.project))?.id;
   // A meeting the person connected their recorder for is theirs to keep in Recall: never held for the privacy question.
   // Anything else a connector brings in is sorted like a phone save: if it looks personal, Clarify asks.
-  const job: Job = { id, person: person.id, notes: input.notes, url: "", keepLocal: !!input.keepLocal, remind: input.remind ? "2m" : "never", remindWhen: "", who: person.name, files, created: new Date().toISOString(), project, source: input.source, ...(input.source?.startsWith("meeting:") || input.replaces ? { privacyDecided: true } : {}), ...(input.replaces ? { replaces: input.replaces } : {}) };
+  const job: Job = { id, person: person.id, notes: input.notes, url: "", keepLocal: !!input.keepLocal, remind: input.remind ? "2m" : "never", remindWhen: "", who: person.name, files, created: new Date().toISOString(), project, source: input.source, ...(input.source?.startsWith("meeting:") || input.source?.startsWith("apple-notes") || input.replaces ? { privacyDecided: true } : {}), ...(input.replaces ? { replaces: input.replaces } : {}) };
   await Bun.write(join(inboxDir(person), `${id}.json`), JSON.stringify(job));
   boards.invalidate(); kick();
   return { id };
 }
 // What connectors bring in sorts itself (Max, 3 Dec 2026: "eliminate the New tab"): the librarian picks the project
 // and, when something looks personal, Clarify asks Private or Shareable. A Doc's tabs come in as one page.
-const autoSaver = (p: Person, input: { notes: string; files: string[]; source: string; sections?: intake.Section[] }) =>
-  queueSave(p, { notes: input.notes, files: input.files, source: input.source, remind: false });
+const autoSaver = (p: Person, input: { notes: string; files: string[]; source: string; sections?: intake.Section[]; replaces?: string; project?: string }) =>
+  queueSave(p, { notes: input.notes, files: input.files, source: input.source, remind: false, replaces: input.replaces, project: input.project });
+// Living notes: a note that comes in again (edited in Apple Notes) replaces the page it made the first time, so Recall
+// holds its latest words once. Kept per person: source ("apple-notes:<note id>") → page and project.
+const livingFile = (p: Person) => join(p.dir, "living-sources.json");
+function livingOf(p: Person): Record<string, { slug: string; project?: string }> { try { return JSON.parse(readFileSync(livingFile(p), "utf8")); } catch { return {}; } }
+function livingSet(p: Person, source: string, slug: string, project?: string) { const m = livingOf(p); m[source] = { slug, ...(project ? { project } : {}) }; writeFileSync(livingFile(p), JSON.stringify(m)); }
 // Items that were waiting in the old New tab are filed the same way, once, at start.
 async function flushIntake() {
   for (const p of await allPeople().catch(() => [] as Person[])) for (const it of intake.waiting(p)) {
@@ -241,7 +246,9 @@ async function save(req: Request, person: Person) {
     const title = (notes.split("\n")[0] ?? "Note").replace(/^From Apple Notes:\s*/i, "").replace(/[/\\:*?"<>|]+/g, "-").slice(0, 80) || "Note";
     const tmp = join(person.dir, "intake", `tmp-${Date.now()}`); mkdirSync(tmp, { recursive: true });
     const f = join(tmp, `${title}.md`); writeFileSync(f, notes.split("\n").slice(1).join("\n").trim() + "\n");
-    try { await autoSaver(person, { notes: notes.split("\n")[0], files: [f], source: String(form.get("source") ?? "apple-notes") }); return json({ ok: true }, 200); }
+    const source = String(form.get("source") ?? "apple-notes").slice(0, 200);
+    const before = /^apple-notes:/.test(source) ? livingOf(person)[source] : undefined;
+    try { await autoSaver(person, { notes: notes.split("\n")[0], files: [f], source, ...(before ? { replaces: before.slug, project: before.project } : {}) }); return json({ ok: true, updated: !!before }, 200); }
     catch (e) { return json({ error: String((e as Error).message) }, 500); }
     finally { rmSync(tmp, { recursive: true, force: true }); }
   }
@@ -367,7 +374,11 @@ async function process(job: Job, person: Person) {
     const toCompany: company.Why | undefined = job.company ? "hand" : company.decide({ notes, body: whole, meeting: !!job.source?.startsWith("meeting:"), title: finalTitle, private: care }) ?? undefined;
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
     const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany });
-    await gb.putPage(scope, slug, md);
+    // Apple Notes are the person's own thinking: in their library (Find and their own agents read it), never on the team
+    // board by itself, even when sorted into a shared project. The note's own words ("save to Company Brain") or the
+    // switch on the item still put it there.
+    const notesOff = job.source?.startsWith("apple-notes") && !toCompany;
+    await gb.putPage(scope, slug, notesOff ? company.mark(md, false, "hand") : md);
     for (const t of filing.tags) await gb.addTag(scope, slug, t).catch(() => {});
     if (project) await gb.addTag(scope, slug, `project:${project.id}`).catch(() => {});
     await gb.addTag(scope, slug, `shelf:${shelf.id}`).catch(() => {});
@@ -435,6 +446,7 @@ async function process(job: Job, person: Person) {
   filedAs.set(`${person.id}:${job.id}`, itemId);
   // A picked Drive file: remember which page holds it, so an edit in Drive updates that page (connectors.ts).
   if (job.source?.startsWith("drive:") && !job.keepLocal) connectors.driveFiled(person.id, job.source.slice(6), itemId, project?.id);
+  if (job.source?.startsWith("apple-notes:") && !job.keepLocal) livingSet(person, job.source, itemId, project?.id);
   // A meeting: tagged so the connector can list it, and the person's Grok routine (if they set one) starts on it (mcp.ts).
   if (meeting && !job.keepLocal && !care) {
     gb.addTag(gb.scopeFor(person.source), itemId, "meeting").catch(() => {});
@@ -984,6 +996,10 @@ const guidePage = (req: Request) => page(req, "guide.html");
 /** GET /my-shortcut: this person's own "Share to Recall", with a fresh phone key built in, signed so an iPhone can add it. */
 const PUBLIC_URL = TWIN && !Bun.env.RECALL_PUBLIC_URL ? `http://127.0.0.1:${PORTS.door}` : CONFIG_URL;
 meetings.usePublicUrl(PUBLIC_URL);
+// The shortcut buttons are links: a person who taps one gets a page in plain words, not raw JSON (found by the QA suite).
+const shortcutTrouble = (req: Request, status: number) => /text\/html/.test(req.headers.get("accept") ?? "")
+  ? doorPage("Shortcut not ready", "The shortcut couldn't be made just now. Go back and try again in a minute.", status)
+  : json({ error: "The shortcut couldn't be made just now. Try again in a minute." }, status);
 let signing: Promise<void> = Promise.resolve(); // one `shortcuts sign` at a time
 async function shareShortcut(req: Request, person: Person) {
   const q = new URL(req.url).searchParams, mac = q.get("for") === "mac";
@@ -999,7 +1015,7 @@ async function shareShortcut(req: Request, person: Person) {
     // A server can't sign shortcuts: hand out one a Mac signed ahead of time (shortcut-pool.ts).
     const bytes = await shortcutPool.take(camera === "voice" ? "voice" : camera ? `camera-${camera}` as shortcutPool.Kind : mac ? "mac" : "iphone", person.email);
     if (bytes) { console.log(`[shortcut] gave ${name} (${mac ? "Mac" : "iPhone"}) from the pool to ${person.id}`); return file(bytes); }
-    return json({ error: "The shortcut couldn't be made just now. Try again in a minute." }, 503);
+    return shortcutTrouble(req, 503);
   }
   const work = join(ROOT, ".board-cache", `shortcut-${person.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`); mkdirSync(work, { recursive: true });
   const raw = join(work, "unsigned.shortcut"), signed = join(work, `${name}.shortcut`);
@@ -1030,7 +1046,7 @@ async function shareShortcut(req: Request, person: Person) {
     return new Response(bytes, { headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${name}.shortcut"`, "cache-control": "no-store" } });
   } catch (e) {
     console.error(`[shortcut] ${person.id}: ${String(e).slice(0, 300)}`);
-    return json({ error: "The shortcut couldn't be made just now. Try again in a minute." }, 500);
+    return shortcutTrouble(req, 500);
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
 
