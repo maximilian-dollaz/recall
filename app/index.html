@@ -1272,11 +1272,15 @@ function wireDock(root, onPick, onDrop = null) {
 }
 // A project opens as a board that fills the screen: the panel you clicked grows into it. Everything saved for the
 // project sits in buckets by kind; the topics the librarian formed narrow every bucket at once.
+const isMeeting = (it) => it.kind === 'meeting' || (it.tags || []).includes('meeting');
+const inBucket = (k, it) => k.kinds.includes(it.kind) && !(k.not && k.not(it)) && (!k.only || k.only(it));
 const BUCKETS = [
   { id: 'pictures', name: 'Pictures', one: 'picture', kinds: ['image', 'video'] },
   { id: 'notes', name: 'Notes', one: 'note', kinds: ['note'] },
   { id: 'documents', name: 'Documents', one: 'document', kinds: ['document'] },
-  { id: 'meetings', name: 'Voice notes and meetings', one: 'voice note or meeting', short: 'voice notes and meetings', kinds: ['meeting', 'voice'] },
+  // Voice notes and meetings each have their own section (Max, 16 Dec): a meeting is a recording tagged "meeting".
+  { id: 'voice', name: 'Voice notes', one: 'voice note', kinds: ['voice'], not: it => isMeeting(it) },
+  { id: 'meetings', name: 'Meetings', one: 'meeting', kinds: ['meeting', 'voice', 'document', 'note'], only: it => isMeeting(it) },
   { id: 'links', name: 'Links', one: 'link', kinds: ['link'] },
 ];
 let boardEl = null, boardFrom = null, boardDirty = false, boardLevel = '';
@@ -1396,7 +1400,9 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
     const top = it.kind === 'link' && it.url ? `<small class="host">${esc(host(it.url))}</small>` : '';
     return `<button class="bd-card" data-i="${esc(it.id)}">${lead}${top}<b><span class="ic">${KIND_ICON[it.kind] || '·'}</span>${esc(it.title)}</b>${words ? `<p>${words}</p>` : ''}</button>`;
   };
-  const buckets = BUCKETS.map(k => ({ ...k, items: pool.filter(it => k.kinds.includes(it.kind) || (k.id === 'notes' && !BUCKETS.some(x => x.kinds.includes(it.kind)))) })).filter(k => k.items.length);
+  // Each item in exactly one section: meetings first claim theirs, then the rest by kind; anything else is a note.
+  const home = (it) => (isMeeting(it) && !['image', 'video', 'link'].includes(it.kind) ? 'meetings' : BUCKETS.find(k => k.id !== 'meetings' && inBucket(k, it))?.id) || 'notes';
+  const buckets = BUCKETS.map(k => ({ ...k, items: pool.filter(it => home(it) === k.id) })).filter(k => k.items.length);
   const cols = buckets.map(k => k.id === 'pictures' ? 'minmax(0,1.618fr)' : 'minmax(0,1fr)').join(' ');
   const summary = buckets.map(k => `${k.items.length} ${k.items.length === 1 ? k.one : k.name.toLowerCase()}`).join(' · ');
   el.querySelector('.bd-top').innerHTML = `<button class="bd-close" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
