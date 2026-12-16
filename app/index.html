@@ -89,8 +89,11 @@
   .voice.on .rec-go { border-color:#e5484d; color:#e5484d; font-weight:600 } .voice.on .rec-go .dot { border-radius:3px }
   .voice.on ~ form { display:none }
   .rec-live { display:grid; gap:8px; margin-top:12px }
-  .rec-live .words { min-height:40vh; max-height:56vh; overflow-y:auto; font-size:1.3rem; line-height:1.5; padding:14px 16px; border:1px solid var(--line); border-radius:14px; white-space:pre-wrap; -webkit-overflow-scrolling:touch; color:var(--fg) }
+  .rec-live .words { height:clamp(150px, calc(100dvh - 300px), 56vh); overflow-y:auto; font-size:1.3rem; line-height:1.5; padding:14px 16px; border:1px solid var(--line); border-radius:14px; white-space:pre-wrap; -webkit-overflow-scrolling:touch; color:var(--fg) }
   .rec-live .words .hint { color:var(--muted) }
+  /* While recording, nothing else on the page competes: the connectors card and the settings gear step aside so the
+     button, the words and Discard all fit on a small phone (375×667) without scrolling. */
+  body.recording #meetings, body.recording .gear { display:none !important }
   .rec-live .foot { display:flex; justify-content:space-between; align-items:center; font-size:.9rem; color:var(--muted); font-variant-numeric:tabular-nums }
   .savebar { position:sticky; bottom:0; padding:12px 0 calc(8px + env(safe-area-inset-bottom, 0px)); background:linear-gradient(to top, var(--paper) 70%, transparent); margin-top:14px }
   .primary.big { width:100%; font-size:1.15rem; padding:16px 20px; border-radius:14px }
@@ -846,7 +849,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
   let ctx = null, node = null, ws = null, sr = null, heard = '', interim = '', ending = false;
   const ext = (t) => /mp4|m4a|aac/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /webm/.test(t) ? 'weba' : 'm4a';
   const fmt = (ms) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
-  const ui = (live) => { on.hidden = !live; $('#voice').classList.toggle('on', live); $('#rec-label').textContent = live ? 'End and save' : 'Record a voice note'; };
+  const ui = (live) => { on.hidden = !live; $('#voice').classList.toggle('on', live); document.body.classList.toggle('recording', live); $('#rec-label').textContent = live ? 'End and save' : 'Record a voice note'; if (live) try { $('#save').scrollIntoView({ block: 'start' }); } catch {} };
   const wake = async () => { try { lock = await navigator.wakeLock?.request('screen'); } catch {} };
   const show = () => {
     const near = words.scrollHeight - words.scrollTop - words.clientHeight < 80;
