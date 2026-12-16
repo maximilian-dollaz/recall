@@ -259,7 +259,11 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
       // Off by hand takes it off everywhere; off by the meeting rule only means it doesn't go in by itself, so a
       // project someone shared still shows it.
       if (brain && it.company === false && (it.companyWhy !== "rule" || !to)) continue;
-      if (brain && company.isOn(it, rules, () => company.meetingIn({ title: it.title, text: readPage(lib.dir, it.id), project: it.project, saver: person.name, shelf: it.id.split("/")[0] }, rules, facts))) to = new Set([...(to ?? []), it.project ?? LOOSE]);
+      // Unswitched: a meeting is judged from its page; any other save only from what's already known (title, note,
+      // summary, project), so a board load never reads a whole library.
+      const meeting = company.isMeeting(it);
+      if (brain && company.isOn(it, rules, () => company.judge({ person: person.id, kind: it.kind, title: it.title, tags: it.tags, notes: it.notes, project: it.project, shelf: it.id.split("/")[0],
+        text: meeting ? readPage(lib.dir, it.id) : [it.title, it.notes, it.summary].filter(Boolean).join("\n") }, rules, facts))) to = new Set([...(to ?? []), it.project ?? LOOSE]);
       if (!to) continue;
       const id = `${lib.id}:${it.id}`;
       // A meeting is weighed before hiding, so hiding the copy that stays doesn't bring another copy back to agents.

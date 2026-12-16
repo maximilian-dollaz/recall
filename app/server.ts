@@ -377,7 +377,7 @@ async function process(job: Job, person: Person) {
   } else {
     // The Company Brain: switched on while it waited in Clarify, asked for in the person's words or in the thing
     // itself ("Save to Company Brain"), or a meeting (company.ts). The care rule already made distress private.
-    const toCompany = job.company ? "hand" as const : company.decide({ notes, body: whole, meeting: !!job.source?.startsWith("meeting:"), title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
+    const toCompany = job.company ? "hand" as const : company.decide({ notes, body: whole, meeting: !!job.source?.startsWith("meeting:"), title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
     const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany });
     // Apple Notes are the person's own thinking: in their library (Find and their own agents read it), never on the team
@@ -762,15 +762,15 @@ async function item(person: Person, id: string): Promise<any> {
     bring_back: describeReminder({ due: get("bring_back") || undefined, when: get("bring_back_when") || undefined }),
     markdown: content.replace(/^---[\s\S]*?\n---\n?/, ""), files, url: get("url"), project: get("project") || undefined,
     projectName: get("project") ? projects.projectsOf(await loadCatalog()).find((x) => x.id === get("project"))?.name : undefined,
-    company: await companyOf(person, { ...company.read(content), title: get("title") || id, tags, notes: content.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim(), project: get("project") || undefined, text: content, shelf: get("shelf") || id.split("/")[0] }) };
+    company: await companyOf(person, { ...company.read(content), title: get("title") || id, tags, notes: content.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim(), project: get("project") || undefined, text: content, shelf: get("shelf") || id.split("/")[0], kind: get("kind") }) };
 }
 
 // ── The Company Brain switch (company.ts) ─────────────────────────────────────
 /** The switch as an item view shows it: only for people on the team board. */
-async function companyOf(person: Person, it: { company?: boolean; why?: company.Why; title: string; tags?: string[]; notes?: string; project?: string; text?: string; shelf?: string }) {
+async function companyOf(person: Person, it: { company?: boolean; why?: company.Why; title: string; tags?: string[]; notes?: string; project?: string; text?: string; shelf?: string; kind?: string }) {
   if (!boards.canSee(person.id, boards.defaultId())) return undefined;
   const r = company.rules(), facts = boards.companyFacts(await loadCatalog());
-  const on = company.isOn(it, r, () => company.meetingIn({ title: it.title, text: it.text ?? "", project: it.project, saver: person.name, shelf: it.shelf }, r, facts));
+  const on = company.isOn(it, r, () => company.judge({ person: person.id, kind: it.kind ?? "", title: it.title, tags: it.tags, notes: it.notes, text: it.text ?? "", project: it.project, shelf: it.shelf }, r, facts));
   const why = typeof it.company === "boolean" ? (it.why === "rule" ? undefined : it.why) : on ? "meeting" : undefined;
   return { on, why };
 }
@@ -1310,7 +1310,7 @@ const routed = Bun.serve({
       const member = boards.canSee(p.id, boards.defaultId()); const rules = company.rules(); const facts = boards.companyFacts(await loadCatalog());
       const on = (id: string) => { if (id.startsWith("pending:")) { for (const f of ["held", "inbox"]) { try { return !!JSON.parse(readFileSync(join(p.dir, f, `${id.slice(8)}.json`), "utf8")).company; } catch {} } return false; }
         const it = pages.get(id); if (!it) return false;
-        return company.isOn(it, rules, () => { let t = ""; try { t = readFileSync(join(p.dir, `${it.id}.md`), "utf8"); } catch {} return company.meetingIn({ title: it.title, text: t, project: it.project, saver: p.name, shelf: it.id.split("/")[0] }, rules, facts); }); };
+        return company.isOn(it, rules, () => { let t = ""; try { t = readFileSync(join(p.dir, `${it.id}.md`), "utf8"); } catch {} return company.judge({ person: p.id, kind: it.kind, title: it.title, tags: it.tags, notes: it.notes, text: t, project: it.project, shelf: it.id.split("/")[0] }, rules, facts); }); };
       const pnames = new Map(projects.projectsOf(await loadCatalog()).map((x) => [x.id, x.name]));
       return json({ learning: teach.stats(p.dir), cues: (await cues.list(p.dir)).map((c) => ({ ...c, open: cueItems(c), ...(c.project ? { projectName: pnames.get(c.project) ?? c.project } : {}), ...(c.items ? { itemTitles: c.items.map((i) => titles.get(i) ?? i) } : {}),
         ...(member && (c.kind === "privacy" || c.kind === "project" || c.kind === "check") ? { company: cueItems(c).every(on) } : {}) })) }, 200); }),

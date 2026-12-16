@@ -8,7 +8,7 @@ import type { Rules, Flip } from "../app/company.ts";
 // company.ts knows the data folder: point it at a scratch one first, so no later test file finds the real library set.
 const temp = (p?: string) => !!p && (p.startsWith(tmpdir()) || p.startsWith("/var/folders/") || p.startsWith("/tmp/"));
 if (!temp(Bun.env.RECALL_DATA)) Bun.env.RECALL_DATA = mkdtempSync(join(tmpdir(), "recall-company-"));
-const { asks, decide, isOn, mark, read, skipped, suggest, meetingIn, aboutCompany, substantive } = await import("../app/company.ts");
+const { asks, decide, isOn, mark, read, skipped, suggest, meetingIn, aboutCompany, substantive, judge, itemIn } = await import("../app/company.ts");
 
 const R = (x: Partial<Rules> = {}): Rules => ({ meetings: true, phrases: [], skipMeetings: [], declined: [], flips: [], ...x });
 
@@ -79,7 +79,19 @@ test("an item's own switch wins; unset, a meeting is judged by the rules and any
   expect(isOn({ title: "Sync", notes: "Meeting from Granola: Sync (2026-12-01)." }, R(), () => true)).toBe(true);
   expect(isOn({ title: "Sync", notes: "Meeting from Granola: Sync (2026-12-01)." }, R(), () => false)).toBe(false);
   expect(isOn({ title: "Sync", tags: ["meeting"] }, R())).toBe(false);                                   // nobody judged it
-  expect(isOn({ title: "Standup", tags: ["meeting"] }, R({ skipMeetings: ["standup"] }), () => true)).toBe(false);
-  expect(isOn({ title: "A photo", tags: [] }, R(), () => true)).toBe(false);
+  expect(judge({ person: "pat", kind: "document", title: "Standup", tags: ["meeting"], text: talk, project: "true-nature-media" }, R({ skipMeetings: ["standup"] }), C)).toBe(false);
+  expect(judge({ person: "pat", kind: "image", title: "A photo", tags: [], text: "True Nature", project: "true-nature-media" }, R(), C)).toBe(false);
   expect(skipped("Weekly 1:1 with the designer", R({ skipMeetings: ["1:1"] }))).toBe(true);
+});
+
+test("for someone whose every True Nature save goes in: notes, voice notes and documents about it go, photos never", () => {
+  const r = R({ everything: ["max"] });
+  expect(decide({ notes: "Idea for the True Nature retreat", body: "", meeting: false, title: "Retreat idea", private: false, person: "max", kind: "note" }, r, C)).toBe("about");
+  expect(decide({ notes: "", body: "", meeting: false, title: "Lounge shot", private: false, person: "max", kind: "image", project: "true-nature-media" }, r, C)).toBe(null);
+  expect(decide({ notes: "Idea for the True Nature retreat", body: "", meeting: false, title: "Retreat idea", private: false, person: "pat", kind: "note" }, r, C)).toBe(null); // not on the list
+  expect(decide({ notes: "Groceries", body: "", meeting: false, title: "List", private: false, person: "max", kind: "note" }, r, C)).toBe(null);
+  expect(itemIn({ kind: "audio", text: "voice note", project: "true-nature-media" }, C)).toBe(true);
+  expect(itemIn({ kind: "document", text: "True Nature deck", shelf: "personal" }, C)).toBe(false);
+  expect(judge({ person: "max", kind: "note", title: "x", text: "True Nature plan" }, r, C)).toBe(true);
+  expect(judge({ person: "max", kind: "video", title: "x", text: "True Nature plan" }, r, C)).toBe(false);
 });

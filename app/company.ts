@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { DATA as ROOT } from "./paths.ts";
 import * as store from "./store.ts";
 
-export type Why = "hand" | "said" | "text" | "meeting" | "rule";
+export type Why = "hand" | "said" | "text" | "meeting" | "about" | "rule";
 export type Flip = { at: string; person: string; item: string; on: boolean; was: Why | "default"; title: string; meeting: boolean; notes: string };
 export type Suggestion = { key: string; kind: "skip-meetings" | "phrase"; word: string; n: number; question: string };
 export type Rules = {
@@ -30,11 +30,12 @@ export type Rules = {
   phrases: string[];          // learned: words that send a save in, besides "save to Company Brain"
   skipMeetings: string[];     // learned: a meeting whose title has one of these words stays out
   declined: string[];         // suggestion keys someone said No to
+  everything?: string[];      // people whose every True Nature save goes in, not only meetings (Max, 16 Dec 2026); never photos or videos
   flips: Flip[];              // the last few hundred hand flips, newest last
 };
 
 export const FILE = join(ROOT, "library/company-brain.json");
-const EMPTY: Rules = { meetings: true, phrases: [], skipMeetings: [], declined: [], flips: [] };
+const EMPTY: Rules = { meetings: true, phrases: [], skipMeetings: [], declined: [], flips: [], everything: [] };
 const KEEP = 400;
 
 export function rules(): Rules { try { return { ...EMPTY, ...store.read<Rules>(FILE, EMPTY) }; } catch { return { ...EMPTY }; } }
@@ -78,13 +79,26 @@ export function meetingIn(x: { title: string; text: string; project?: string; sa
   return !!c && r.meetings && !skipped(x.title, r) && substantive(x.text) && aboutCompany(x, c);
 }
 
+/** A save that isn't a meeting, for someone whose True Nature saves all go in: about the company, and not a picture. */
+export function itemIn(x: { kind: string; text: string; project?: string; shelf?: string }, c?: Company): boolean {
+  if (!c || x.shelf === "personal" || x.kind === "image" || x.kind === "video") return false;
+  return aboutCompany({ project: x.project, text: x.text }, c);
+}
+/** The rules' answer for one item nobody switched by hand: a meeting by the meeting rule, anything else only for the
+ *  people whose every True Nature save goes in. */
+export function judge(x: { person: string; kind: string; title: string; text: string; project?: string; shelf?: string; tags?: string[]; notes?: string }, r: Rules, c?: Company): boolean {
+  if (isMeeting(x)) return meetingIn({ title: x.title, text: x.text, project: x.project, shelf: x.shelf }, r, c);
+  return !!r.everything?.includes(x.person) && itemIn(x, c);
+}
+
 /** At filing: should this go to the Company Brain, and why. `notes` is what the person said, `body` the thing itself.
  *  A meeting the rules keep out comes back "kept-out", so the page says so and nobody has to judge it again. */
-export function decide(x: { notes: string; body: string; meeting: boolean; title: string; private: boolean; project?: string; saver?: string; shelf?: string }, r = rules(), c?: Company): Why | "kept-out" | null {
+export function decide(x: { notes: string; body: string; meeting: boolean; title: string; private: boolean; project?: string; saver?: string; shelf?: string; person?: string; kind?: string }, r = rules(), c?: Company): Why | "kept-out" | null {
   if (x.private) return null;
   if (asks(x.notes, r)) return "said";
   if (asks(x.body.slice(0, 200_000), r)) return "text";
   if (x.meeting) return meetingIn({ title: x.title, text: `${x.notes}\n${x.body}`, project: x.project, saver: x.saver, shelf: x.shelf }, r, c) ? "meeting" : "kept-out";
+  if (x.person && r.everything?.includes(x.person) && itemIn({ kind: x.kind ?? "", text: `${x.title}\n${x.notes}\n${x.body.slice(0, 20_000)}`, project: x.project, shelf: x.shelf }, c)) return "about";
   return null;
 }
 
@@ -92,7 +106,7 @@ export function decide(x: { notes: string; body: string; meeting: boolean; title
  *  page only then); anything else is off. */
 export function isOn(it: { company?: boolean; tags?: string[]; notes?: string; title: string }, r = rules(), judge?: () => boolean): boolean {
   if (typeof it.company === "boolean") return it.company;
-  return r.meetings && isMeeting(it) && !skipped(it.title, r) && !!judge && judge();
+  return !!judge && judge();
 }
 export const isMeeting = (it: { tags?: string[]; notes?: string }) => (it.tags ?? []).includes("meeting") || /^Meeting from \S/.test(it.notes ?? "");
 
