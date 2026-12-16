@@ -252,6 +252,8 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
     for (const id of always) feed(id, id);
     if (!feeds.size && !brain) continue;
     for (const it of scanPages(lib.dir)) {
+      // Personal (a voice note, a journal entry): only its owner sees it, whatever project it's in, unless they switch the Company Brain on by hand.
+      if (it.personal && it.company !== true) continue;
       // The item's own switch wins: off takes it off even from a shared project; on puts it on by itself.
       let to = it.project ? feeds.get(it.project) : undefined;
       if (brain && it.company === false) continue;
@@ -267,7 +269,7 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
     let inbox: string[] = []; try { inbox = readdirSync(join(lib.dir, "inbox")).filter((n) => n.endsWith(".json")); } catch {}
     for (const n of inbox) {
       let job: any; try { job = JSON.parse(readFileSync(join(lib.dir, "inbox", n), "utf8")); } catch { continue; }
-      const to = job.project && !job.keepLocal ? feeds.get(job.project) : undefined; if (!to) continue;
+      const to = job.project && !job.keepLocal && !job.personal ? feeds.get(job.project) : undefined; if (!to) continue;
       const files = (job.files ?? []).map((f: string) => f.replace(ROOT + "/", "")), id = `${lib.id}:pending:${job.id}`;
       const it = { id, title: String(job.title || job.notes || "Being filed…").slice(0, 80), kind: files.some((f: string) => /\.(png|jpe?g|gif|webp|heic)$/i.test(f)) ? "image" : job.url ? "link" : "note",
         thumb: files.find((f: string) => /\.(png|jpe?g|gif|webp|heic)$/i.test(f)), summary: "", saved: String(job.created ?? "").slice(0, 10), project: job.project, url: job.url || undefined, files, notes: job.notes, by: person.name, person: person.id, tags: [], pending: true } as any;

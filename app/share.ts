@@ -46,6 +46,7 @@ export async function create(p: Person, project: string, ids: string[] | null) {
   if (!proj) return { error: "That project isn't available." };
   let items = scanPages(p.dir).filter((it) => it.project === project);
   if (ids?.length) { const want = new Set(ids); items = items.filter((it) => want.has(it.id)); }
+  else items = items.filter((it) => !it.personal); // a whole project's link leaves personal items out; picking one by hand shares it
   if (!items.length) return { error: "Nothing here to share yet." };
   const key = hash(`${p.id}|${project}|${items.map((i) => i.id).sort().join(",")}`);
   mkdirSync(DIR, { recursive: true });

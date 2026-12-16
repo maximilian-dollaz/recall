@@ -10,7 +10,7 @@ import { updateCatalog, type Catalog } from "./librarian.ts";
 import * as store from "./store.ts";
 
 export type Project = { id: string; name: string; aliases?: string[]; team?: boolean };
-export type ProjectItem = { id: string; title: string; kind: string; thumb?: string; summary: string; saved: string; project?: string; url?: string; files: string[]; notes?: string; key?: string; by?: string; tags: string[]; batch?: string; placed?: string; saved_at?: string; company?: boolean };
+export type ProjectItem = { id: string; title: string; kind: string; thumb?: string; summary: string; saved: string; project?: string; url?: string; files: string[]; notes?: string; key?: string; by?: string; tags: string[]; batch?: string; placed?: string; saved_at?: string; company?: boolean; personal?: boolean };
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "project";
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\b(the|a|an|our|my)\b/g, " ").replace(/\s+/g, " ").trim();
@@ -111,6 +111,7 @@ function parsePage(path: string, slug: string): ProjectItem | null {
     batch: fm.batch ? String(fm.batch) : undefined, placed: fm.placed ? (fm.placed instanceof Date ? fm.placed.toISOString() : String(fm.placed)) : undefined,
     saved_at: fm.saved_at ? (fm.saved_at instanceof Date ? fm.saved_at.toISOString() : String(fm.saved_at)) : undefined,
     company: typeof fm.company === "boolean" ? fm.company : undefined, // the Company Brain switch (company.ts)
+    personal: fm.personal === true ? true : undefined, // the person's own voice notes and reflections: never on a board
   };
 }
 

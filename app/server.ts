@@ -61,7 +61,7 @@ const json = (data: unknown, status = 400) => Response.json(data, { status });
 const recent = new Map<string, string[]>(); // per person: recent searches (for "when we work on X")
 
 // ── Pages ──────────────────────────────────────────────────────────────────
-function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why }) {
+function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why; personal?: boolean; said_on?: string }) {
   const fm = [
     "---",
     `title: ${JSON.stringify(f.title)}`,
@@ -71,12 +71,14 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
     f.batch ? `batch: ${f.batch}` : null,
     f.duplicate_of ? `duplicate_of: ${f.duplicate_of}` : null,
     f.company ? `company: true\ncompany_why: ${f.company}` : null, // in the Company Brain (company.ts)
+    f.personal ? "personal: true" : null, // only its owner sees it, whatever project it's in (board.ts)
     `kind: ${f.kind}`,
     `state: ${f.state ?? "idea"}`,
     f.bring_back ? `bring_back: ${f.bring_back}` : null,
     f.bring_back_when ? `bring_back_when: ${JSON.stringify(f.bring_back_when)}` : null,
     `tags: [${f.tags.map((t) => JSON.stringify(t)).join(", ")}]`,
-    `saved: ${today()}`,
+    `saved: ${f.said_on ?? today()}`, // something said long ago (an imported voice note) sits on the day it was said
+    f.said_on ? `imported: ${today()}` : null,
     `saved_at: ${new Date().toISOString()}`,
     `saved_via: app`,
     f.saved_by ? `saved_by: ${JSON.stringify(f.saved_by)}` : null,
@@ -93,7 +95,7 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
 }
 
 // ── Save: instant acknowledge, background filing ───────────────────────────
-type Job = { source?: string; id: string; person: string; notes: string; url: string; keepLocal: boolean; remind: string; remindWhen: string; who: string; files: string[]; created: string; attempts?: number; privacyDecided?: boolean; project?: string; batch?: string; title?: string; device?: "phone" | "computer"; company?: boolean };
+type Job = { source?: string; id: string; person: string; notes: string; url: string; keepLocal: boolean; remind: string; remindWhen: string; who: string; files: string[]; created: string; attempts?: number; privacyDecided?: boolean; project?: string; batch?: string; title?: string; device?: "phone" | "computer"; company?: boolean; personal?: boolean; dated?: string };
 // Behind the person's Google sign-in: fetched from here, these are only ever the sign-in page.
 const SIGNED_IN = /^https:\/\/(docs|drive)\.google\.com\//i;
 
@@ -215,6 +217,11 @@ async function save(req: Request, person: Person) {
   const who = (rawWho.match(/^(.+?)[’']s\b/)?.[1] ?? rawWho.replace(/\s+(iPhone|iPad|phone)$/i, "")).trim().slice(0, 40) || person.name;
   const remind = String(form.get("remind") ?? "2m");
   const remindWhen = remind === "when" ? String(form.get("remind_when") ?? "").trim() : "";
+  // Personal: the person's own voice notes and reflections. Filed into their projects like anything else, but never on a
+  // team board or in the Company Brain unless they switch it on by hand, and never held for "Private or Shareable?".
+  const personal = /^(1|true|on|yes)$/i.test(String(form.get("personal") ?? ""));
+  // The day something was said, for an archive brought in later (Memoket, Granola): the page sits on that day.
+  const dated = /^\d{4}-\d{2}-\d{2}$/.test(String(form.get("date") ?? "").trim()) && !isNaN(Date.parse(String(form.get("date")).trim())) ? String(form.get("date")).trim() : undefined;
   const pageTitle = String(form.get("title") ?? "").trim().slice(0, 300); // the browser tab's own title (the extension sends it)
   const uploads = form.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
   if (shared && !sharedLink) {
@@ -264,7 +271,7 @@ async function save(req: Request, person: Person) {
   // Phone or computer: only matters with RECALL_USE_COMPUTERS on (librarian.ts engineFor); otherwise Claude reads every save. The shortcut's
   // key says so when it was made for a Mac; else the device name the shortcut sends ("Max's iPhone"); else the browser.
   const device: Job["device"] = (req.headers.get("x-recall-device") as Job["device"]) || (/iPhone|iPad|iPod/i.test(rawWho) ? "phone" : /\b(Mac|MacBook|iMac)\b/i.test(rawWho) ? "computer" : deviceKind(req.headers.get("user-agent") ?? "") as Job["device"]);
-  const job: Job = { id, person: person.id, device, notes, url, keepLocal, remind, remindWhen, who, files: saved, created: new Date().toISOString(), project: project ?? (named.length === 1 ? named[0].id : undefined), title: pageTitle || undefined, batch: batch ?? (links.length > 1 ? `${person.id}-${id}` : undefined) };
+  const job: Job = { id, person: person.id, device, notes, url, keepLocal, remind, remindWhen, who, files: saved, created: new Date().toISOString(), project: project ?? (named.length === 1 ? named[0].id : undefined), title: pageTitle || undefined, batch: batch ?? (links.length > 1 ? `${person.id}-${id}` : undefined), ...(personal ? { personal: true, privacyDecided: true } : {}), ...(dated ? { dated } : {}) };
   await Bun.write(join(inboxDir(person), `${id}.json`), JSON.stringify(job));
   // Every further link becomes its own save with the same words, shown together on the board.
   for (const extra of links.slice(1)) {
@@ -313,8 +320,11 @@ async function process(job: Job, person: Person) {
     return;
   }
   const shelf = catalog.shelves.find((s) => s.id === filing.shelf)!;
-  const finalTitle = job.title && SIGNED_IN.test(job.url) ? job.title : title && filing.confidence < 0.6 ? title : filing.title;
-  const slug = `${shelf.id}/${today()}-${slugify(finalTitle)}-${job.id.slice(-6)}`; // the job id keeps same-day, same-title saves apart
+  const finalTitle = job.title && (SIGNED_IN.test(job.url) || job.personal) ? job.title : title && filing.confidence < 0.6 ? title : filing.title;
+  const slug = `${shelf.id}/${job.dated ?? today()}-${slugify(finalTitle)}-${job.id.slice(-6)}`; // the job id keeps same-day, same-title saves apart
+  // An archive (said before today, brought in now): filed and findable, but quiet. No reminders, no "when should this
+  // come back?" questions and no Remind lines from hundreds of old notes at once.
+  const archive = !!job.dated && job.dated < today();
   const rel = job.files.map((p) => p.replace(ROOT + "/", ""));
   // The note's "when to resurface" wins over the form's default; an explicit form choice wins over both.
   let remindWhen = job.remindWhen;
@@ -348,9 +358,9 @@ async function process(job: Job, person: Person) {
   } else {
     // The Company Brain: switched on while it waited in Clarify, asked for in the person's words or in the thing
     // itself ("Save to Company Brain"), or a meeting (company.ts). The care rule already made distress private.
-    const toCompany: company.Why | undefined = job.company ? "hand" : company.decide({ notes, body: whole, meeting: !!job.source?.startsWith("meeting:"), title: finalTitle, private: care }) ?? undefined;
+    const toCompany: company.Why | undefined = job.company ? "hand" : company.decide({ notes, body: job.personal ? "" : whole, meeting: !job.personal && !!job.source?.startsWith("meeting:"), title: finalTitle, private: care }) ?? undefined;
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
-    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany });
+    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated });
     await gb.putPage(scope, slug, md);
     for (const t of filing.tags) await gb.addTag(scope, slug, t).catch(() => {});
     if (project) await gb.addTag(scope, slug, `project:${project.id}`).catch(() => {});
@@ -359,18 +369,18 @@ async function process(job: Job, person: Person) {
     // Remind reads every new note, meeting and voice note with real text: lines worth living, and things to make real.
     // A typed note, or a voice note from the shortcut, keeps its words in the note itself, not the body: read both.
     const said = [job.notes, whole].filter(Boolean).join("\n\n");
-    if (!care && kind !== "image" && kind !== "video" && said.length >= 120 && (remind.on(person.dir) || await isOwner(person).catch(() => false)))
+    if (!care && !archive && kind !== "image" && kind !== "video" && said.length >= 120 && (remind.on(person.dir) || await isOwner(person).catch(() => false)))
       sparksFrom(person, slug, finalTitle, said).catch((e) => console.error(`[remind] ${person.id}: ${String(e).slice(0, 200)}`));
-    if (!care && kind !== "image" && kind !== "video") await pieces.queue(person, { id: job.id, slug, title: finalTitle, notes, project: project?.id, who: job.who || undefined, body: whole.slice(0, 1_000_000), engine: engineFor(person.id, job) });
+    if (!care && kind !== "image" && kind !== "video") await pieces.queue(person, { id: job.id, slug, title: finalTitle, notes, project: project?.id, who: job.who || undefined, body: whole.slice(0, 1_000_000), engine: engineFor(person.id, job), personal: job.personal, dated: job.dated });
   }
   const itemId = job.keepLocal ? `vault:${job.id}` : slug;
-  if ((bringBack || remindWhen) && !care) await addReminder(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, local: job.keepLocal, saved: today(), due: bringBack, when: remindWhen || undefined });
+  if ((bringBack || remindWhen) && !care && !archive) await addReminder(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, local: job.keepLocal, saved: today(), due: bringBack, when: remindWhen || undefined });
   if (filing.proposed_shelf && filing.confidence < 0.5) await noteProposal(catalog, filing.proposed_shelf, itemId, job.notes.slice(0, 120));
   const thumb = rel.find((f) => VISUAL.test(f));
   // An action: the librarian says so, or the words do ("I need to email…", "follow up with…", "call…").
   const actionWords = /\b(need to|have to|got to|must|should (?:email|call|text|send|ask|book|buy|follow)|remind me to|follow up|to-?do|action item|email|call|text|send|book|schedule)\b/i.test(notes);
   const saidWhen = saidDate || /\b(remind me|bring (this|it) back|come back|when we)\b/i.test(notes); // only what the person said counts, not the librarian's guess
-  if ((filing.action || actionWords) && !saidWhen && !care)
+  if ((filing.action || actionWords) && !saidWhen && !care && !archive)
     await cues.add(person.dir, { kind: "when", item: itemId, title: finalTitle, snippet: filing.summary, thumb, question: "This sounds like something to do. When should it come back?",
       options: [{ id: "tomorrow", label: "Tomorrow" }, { id: "week", label: "Next week" }, { id: "month", label: "In a month" }, { id: "never", label: "No reminder" }] });
   // Meetings arrive by the hundred: one question per new project the librarian made, not one per meeting,

@@ -23,7 +23,7 @@ type Kind = typeof KINDS[number];
 
 export type Window = { start: number; end: number; section?: string };
 export type Piece = { kind: Kind; title: string; quote: string; tags: string[]; at: number; section?: string };
-type Job = { id: string; slug: string; title: string; notes: string; project?: string; who?: string; body: string; windows: Window[]; next: number; made: { slug: string; title: string; kind: Kind; q?: string }[]; created: string; fails?: number; engine?: Engine };
+type Job = { id: string; slug: string; title: string; notes: string; project?: string; who?: string; body: string; windows: Window[]; next: number; made: { slug: string; title: string; kind: Kind; q?: string }[]; created: string; fails?: number; engine?: Engine; personal?: boolean; dated?: string };
 
 /** Windows of about WINDOW characters along paragraph breaks, each knowing the heading it sits under. */
 export function split(body: string, size = WINDOW): Window[] {
@@ -116,7 +116,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 const dirOf = (p: Person) => { const d = join(p.dir, "pieces"); mkdirSync(d, { recursive: true }); return d; };
 
 /** After a long item is filed: queue its pieces. Returns false when it's too short to need them. */
-export async function queue(person: Person, it: { id: string; slug: string; title: string; notes: string; project?: string; who?: string; body: string; engine?: Engine }): Promise<boolean> {
+export async function queue(person: Person, it: { id: string; slug: string; title: string; notes: string; project?: string; who?: string; body: string; engine?: Engine; personal?: boolean; dated?: string }): Promise<boolean> {
   if (it.body.length < LONG) return false;
   const job: Job = { ...it, windows: split(it.body), next: 0, made: [], created: new Date().toISOString() };
   await Bun.write(join(dirOf(person), `${it.id}.json`), JSON.stringify(job));
@@ -137,7 +137,8 @@ function pieceMarkdown(job: Job, p: Piece, project: string | undefined): string 
     `piece_at: ${p.at}`,
     "state: idea",
     `tags: [${[p.kind, ...p.tags].map((t) => JSON.stringify(t)).join(", ")}]`,
-    `saved: ${today()}`,
+    job.personal ? "personal: true" : null, // a piece of a personal item stays personal (board.ts)
+    `saved: ${job.dated ?? today()}`, // a piece of something said long ago keeps the day it was said
     `saved_at: ${new Date().toISOString()}`,
     "saved_via: pieces",
     job.who ? `saved_by: ${JSON.stringify(job.who)}` : null,
@@ -162,7 +163,7 @@ async function step(person: Person, path: string, onDone: (p: Person) => void): 
       const named = projects.namedIn(catalog, `${p.section ?? ""}\n${p.quote}`)[0];
       const project = named?.id ?? job.project;
       const shelf = p.kind === "action" || p.kind === "decision" ? "projects" : "inspiration";
-      const slug = `${shelf}/${today()}-${slugify(p.title)}-${job.id.slice(-6)}-${job.made.length + 1}`;
+      const slug = `${shelf}/${job.dated ?? today()}-${slugify(p.title)}-${job.id.slice(-6)}-${job.made.length + 1}`;
       await gb.putPage(scope, slug, pieceMarkdown(job, p, project));
       await gb.addTag(scope, slug, "piece").catch(() => {});
       if (project) await gb.addTag(scope, slug, `project:${project}`).catch(() => {});
