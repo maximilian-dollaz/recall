@@ -52,6 +52,7 @@
   .inp { width:100%; min-height:48px; padding:12px 14px; border-radius:12px; border:1.5px solid var(--lit-rim); background:rgba(242,236,225,.10); color:var(--fg); font:inherit }
   /* Google's Drive picker: always centred in the window, whatever was scrolled (it places itself in the page otherwise). */
   .picker-dialog-bg { position:fixed !important; inset:0 !important; width:auto !important; height:auto !important }
+  input.inp[type=date] { display:block; min-width:0; max-width:100%; -webkit-appearance:none; appearance:none; line-height:1.3 }
   .inp::placeholder { color:var(--fg-2); opacity:.9 } .inp:focus { outline:2px solid var(--accent); outline-offset:1px }
   details.more { margin-top:14px } details.more summary { cursor:pointer; color:var(--fg-2); min-height:44px; display:flex; align-items:center }
   [hidden] { display:none !important }
@@ -139,10 +140,10 @@ function card(c) {
         + '<div class="field"><div class="copyrow"><code data-link="' + esc(c.link.get) + '">Loading.</code><button class="copy" data-from-link>Copy</button></div></div>'
         + '<button class="act" data-new-link="' + esc(c.link.get) + '">Make a new link (the old one stops)</button></details>' : '')
     + (c.paste ? '<details class="more"><summary>Paste a transcript</summary><ol class="steps"><li>On Granola\'s free plan, Recall gets only the summary. For the whole conversation: in the Granola app, open the meeting, open its transcript, select all and copy.</li><li>Paste it here and tap Save. It\'s filed like any meeting.</li></ol>'
-        + '<div class="field"><input class="inp" data-paste-title placeholder="Meeting name (optional)" autocomplete="off"></div>'
+        + '<div data-paste-form hidden><div class="field"><input class="inp" data-paste-title placeholder="Meeting name (optional)" autocomplete="off"></div>'
         + '<div class="field"><input class="inp" data-paste-date type="date" aria-label="Meeting date"></div>'
         + '<div class="field"><textarea class="inp" data-paste-text rows="6" placeholder="Paste the transcript"></textarea></div>'
-        + '<button class="act go" data-paste-save>Save the meeting</button><p class="last" data-paste-said></p></details>' : '')
+        + '<button class="act go" data-paste-save>Save the meeting</button><p class="last" data-paste-said></p></div></details>' : '')
     + (c.steps ? '<ol class="steps">' + c.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>' : '')
     + (c.pick ? '<button class="act go" data-drive-pick>Add from Google Drive</button><p class="last" data-drive-said></p>' : '')
     + act + '</div>';
@@ -199,6 +200,8 @@ async function drivePick(b) {
   finally { b.disabled = false; }
 }
 document.addEventListener('click', (e) => { const b = e.target.closest('button[data-drive-pick]'); if (b) drivePick(b); });
+// The paste boxes exist only while their section is open (a closed date box can still take up room in some browsers).
+document.addEventListener('toggle', (e) => { const f = e.target.querySelector && e.target.querySelector(':scope > [data-paste-form]'); if (f) f.hidden = !e.target.open; }, true);
 // A pasted transcript: saved as a meeting; the boxes empty once it's in.
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-paste-save]'); if (!b) return;
