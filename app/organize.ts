@@ -21,8 +21,16 @@ const file = (dir: string) => join(dir, "unsorted-meetings.json");
 const read = (dir: string): Loose[] => { try { return store.read<Loose[]>(file(dir), []); } catch { return []; } };
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
 
+// Set aside (Max, 16 Dec 2026): the notes of a project he removed stay searchable but never group into a project again.
+const asideFile = (dir: string) => join(dir, "set-aside.json");
+export const isAside = (dir: string, id: string) => store.read<string[]>(asideFile(dir), []).includes(id);
+export async function setAside(dir: string, ids: string[]) {
+  await store.update<string[]>(asideFile(dir), [], (l) => [...new Set([...l, ...ids])]);
+  await drop(dir, ids);
+}
 /** A filed meeting with no project: wait to be grouped. */
 export async function note(dir: string, item: Loose) {
+  if (isAside(dir, item.id)) return;
   await store.update<Loose[]>(file(dir), [], (l) => { if (!l.some((x) => x.id === item.id)) l.push(item); });
 }
 /** Items placed some other way (by hand, or a group answer) stop waiting. */
@@ -119,7 +127,8 @@ export async function backfill(dir: string, loose: { id: string; title: string; 
   const flag = join(dir, "organize-backfilled");
   if (existsSync(flag)) return 0;
   const have = new Set(read(dir).map((x) => x.id));
-  const add = loose.filter((x) => !have.has(x.id));
+  const aside = new Set(store.read<string[]>(asideFile(dir), []));
+  const add = loose.filter((x) => !have.has(x.id) && !aside.has(x.id));
   if (add.length) await store.update<Loose[]>(file(dir), [], (l) => [...l, ...add.map((x) => ({ id: x.id, title: x.title, summary: x.summary, tags: x.tags }))]);
   await cues.forgetQuestion(dir, add.map((x) => x.id), "Which project is this for?");
   await Bun.write(flag, new Date().toISOString());

@@ -1422,7 +1422,7 @@ const routed = Bun.serve({
       for (const name of Array.isArray(b.remove) ? b.remove.map(String) : []) {
         const cat = await loadCatalog(); const x = projects.projectsOf(cat).find((q) => q.id === name || q.name.toLowerCase() === name.toLowerCase()); if (!x) continue;
         for (const person of await allPeople()) for (const it of projects.scanPages(person.dir).filter((i) => i.project === x.id)) {
-          await setItemProject(person, it.id, null, false); await organize.note(person.dir, { id: it.id, title: it.title, summary: it.summary, tags: it.tags }); freed++;
+          await setItemProject(person, it.id, null, false); await organize.setAside(person.dir, [it.id]); freed++; // left out of projects (Max, 16 Dec); Find still has it
         }
         await updateCatalog((c) => { (c as any).projects = projects.projectsOf(c).filter((q) => q.id !== x.id).map((q) => (q.parent === x.id ? { ...q, parent: undefined } : q));
           (c as any).retired = [...new Set([...((c as any).retired ?? []), x.name])]; }); // never proposed again (organize.ts)
