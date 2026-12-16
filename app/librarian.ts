@@ -60,6 +60,7 @@ const toClaude = (m: any) => ({
 const jsonOnly = (s: string) => { const a = s.indexOf("{"), b = s.lastIndexOf("}"); return a >= 0 && b > a ? s.slice(a, b + 1) : s; };
 
 async function claudeChat(messages: any[], opts: { json?: boolean }): Promise<string> {
+  if (!CLAUDE_KEY) throw new Error("no Claude key on this install"); // never send someone's words out with no key to read them
   const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const body: any = { model: CLAUDE_MODEL, max_tokens: 2048, messages: messages.filter((m) => m.role !== "system").map(toClaude) };
   if (system || opts.json) body.system = [system, opts.json ? "Reply with one JSON object only, no other text." : ""].filter(Boolean).join("\n\n");

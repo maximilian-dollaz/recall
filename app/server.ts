@@ -982,6 +982,10 @@ const guidePage = (req: Request) => page(req, "guide.html");
 /** GET /my-shortcut: this person's own "Share to Recall", with a fresh phone key built in, signed so an iPhone can add it. */
 const PUBLIC_URL = TWIN && !Bun.env.RECALL_PUBLIC_URL ? `http://127.0.0.1:${PORTS.door}` : CONFIG_URL;
 meetings.usePublicUrl(PUBLIC_URL);
+// The shortcut buttons are links: a person who taps one gets a page in plain words, not raw JSON (found by the QA suite).
+const shortcutTrouble = (req: Request, status: number) => /text\/html/.test(req.headers.get("accept") ?? "")
+  ? doorPage("Shortcut not ready", "The shortcut couldn't be made just now. Go back and try again in a minute.", status)
+  : json({ error: "The shortcut couldn't be made just now. Try again in a minute." }, status);
 async function shareShortcut(req: Request, person: Person) {
   const q = new URL(req.url).searchParams, mac = q.get("for") === "mac";
   // /my-shortcut?camera=open|save: the two halves of Recall Camera (see shortcuts/build_camera.py).
@@ -995,7 +999,7 @@ async function shareShortcut(req: Request, person: Person) {
     // A server can't sign shortcuts: hand out one a Mac signed ahead of time (shortcut-pool.ts).
     const bytes = await shortcutPool.take(camera ? `camera-${camera}` as shortcutPool.Kind : mac ? "mac" : "iphone", person.email);
     if (bytes) { console.log(`[shortcut] gave ${name} (${mac ? "Mac" : "iPhone"}) from the pool to ${person.id}`); return file(bytes); }
-    return json({ error: "The shortcut couldn't be made just now. Try again in a minute." }, 503);
+    return shortcutTrouble(req, 503);
   }
   const work = join(ROOT, ".board-cache", `shortcut-${person.id}-${Date.now()}`); mkdirSync(work, { recursive: true });
   const raw = join(work, "unsigned.shortcut"), signed = join(work, `${name}.shortcut`);
@@ -1017,7 +1021,7 @@ async function shareShortcut(req: Request, person: Person) {
     return new Response(bytes, { headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${name}.shortcut"`, "cache-control": "no-store" } });
   } catch (e) {
     console.error(`[shortcut] ${person.id}: ${String(e).slice(0, 300)}`);
-    return json({ error: "The shortcut couldn't be made just now. Try again in a minute." }, 500);
+    return shortcutTrouble(req, 500);
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
 

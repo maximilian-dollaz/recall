@@ -1,0 +1,31 @@
+# Recall's UI/UX QA suite (qa/) on every pull request: desktop and iPhone (WebKit = Safari), light and dark mode,
+# against the QA twin (the real app on a throwaway library with a fake AI; no keys, no network).
+# The report, with a screenshot of every screen, is attached to the run as "qa-report".
+name: ui-qa
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: bun install --frozen-lockfile
+      - name: Browsers (Chromium for desktop, WebKit for iPhone)
+        run: npx playwright install --with-deps chromium webkit
+      - name: QA suite
+        run: bun run qa
+        env: { CI: "1" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-report
+          path: |
+            qa/report
+            qa/results
+          retention-days: 14

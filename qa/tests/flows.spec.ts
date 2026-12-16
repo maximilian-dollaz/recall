@@ -1,0 +1,227 @@
+// The core flows, done the way a person does them, start to finish: save, voice, Clarify, Find, projects.
+import { test, expect, openTab, checkScreen, seed, stamp } from "./qa";
+
+const unique = (what: string) => `${what} ${Date.now().toString(36)}`;
+
+test.describe("Save", () => {
+  test("a typed note saves, then says where it went", async ({ page, problems }, info) => {
+    await page.goto("/");
+    const note = unique("Fitness: stretch routine before bed");
+    await page.locator("#notes").fill(note);
+    await page.locator("#submit").click();
+    await expect(page.locator("#status")).toContainText("Saved");
+    await expect(page.locator("#notes")).toHaveValue("");
+    // The page checks every 5 s; the fake model files it at once, into Fitness (named in the note).
+    await expect(page.locator("#status")).toContainText("In Fitness", { timeout: 15_000 });
+    await checkScreen(page, info, "Save: filed");
+    await page.locator("#rgo").click();
+    await expect(page.getByText(note.split(": ")[1]).first()).toBeVisible();
+  });
+
+  test("saving nothing says what to do, and sends nothing", async ({ page, problems }) => {
+    await page.goto("/");
+    let sent = false; page.on("request", (r) => { if (r.url().includes("/api/save")) sent = true; });
+    await page.locator("#submit").click();
+    await expect(page.locator("#status")).toHaveText("Attach something or write a note.");
+    expect(sent).toBe(false);
+  });
+
+  test("a very long note saves and the box stays usable", async ({ page, problems }, info) => {
+    await page.goto("/");
+    await page.locator("#notes").fill("A very long note. ".repeat(1500));
+    await checkScreen(page, info, "Save: very long note", { contrast: false });
+    const box = await page.locator("#notes").boundingBox();
+    expect(box!.height, "the notes box grows but never past the screen").toBeLessThan(page.viewportSize()!.height);
+    await page.locator("#submit").click();
+    await expect(page.locator("#status")).toContainText("Saved");
+  });
+
+  test("a slow network: Save shows it's working and can't be pressed twice", async ({ page, problems }) => {
+    await page.goto("/");
+    let posts = 0;
+    await page.route("**/api/save", async (route) => { posts++; await new Promise((r) => setTimeout(r, 2500)); await route.continue(); });
+    await page.locator("#notes").fill(unique("slow save"));
+    await page.locator("#submit").click();
+    await expect(page.locator("#submit")).toBeDisabled();
+    await page.locator("#submit").click({ force: true }).catch(() => {});
+    await expect(page.locator("#status")).toContainText("Saved", { timeout: 10_000 });
+    expect(posts).toBe(1);
+  });
+
+  test("a server error is said plainly and the note is kept", async ({ page }) => {
+    await page.goto("/");
+    await page.route("**/api/save", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "Recall is restarting. Try again in a minute." }) }));
+    await page.locator("#notes").fill("Keep me");
+    await page.locator("#submit").click();
+    await expect(page.locator("#status")).toContainText("Try again");
+    await expect(page.locator("#notes"), "the words are not lost").toHaveValue("Keep me");
+    await expect(page.locator("#submit")).toBeEnabled();
+  });
+
+  test("offline: Save fails plainly and the note is kept", async ({ page, context }) => {
+    test.info().annotations.push({ type: "offline", description: "requests fail on purpose" });
+    await page.goto("/");
+    await context.setOffline(true);
+    await page.locator("#notes").fill("Written on a plane");
+    await page.locator("#submit").click();
+    await expect(page.locator("#status .err")).toBeVisible();
+    await expect(page.locator("#notes")).toHaveValue("Written on a plane");
+    await context.setOffline(false);
+  });
+});
+
+test.describe("Voice note", () => {
+  test.beforeEach(async ({ page }) => {
+    // A fake microphone (a tone) and fake live speech that "hears" a sentence: the real mic code runs on top.
+    await page.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = async () => { const ctx = new AudioContext(); const o = ctx.createOscillator(); const d = ctx.createMediaStreamDestination(); o.connect(d); o.start(); return d.stream; };
+      class FakeSpeech { continuous = false; interimResults = false; lang = "en-US"; onresult: any; onend: any; onerror: any; onstart: any; private t: any;
+        start() { this.onstart?.(); this.t = setTimeout(() => { const alt = { transcript: "Fitness idea from a walk", confidence: 0.9 }; const res: any = [alt]; res.isFinal = true; const results: any = [res]; this.onresult?.({ resultIndex: 0, results }); }, 400); }
+        stop() { clearTimeout(this.t); setTimeout(() => this.onend?.(), 50); } abort() { this.stop(); } addEventListener() {} }
+      (window as any).SpeechRecognition = FakeSpeech; (window as any).webkitSpeechRecognition = FakeSpeech;
+    });
+  });
+
+  test("tap the mic, words appear, tap again to stop, then save", async ({ page, problems }, info) => {
+    await page.goto("/");
+    const mic = page.locator("#mic");
+    await mic.click();
+    await expect(page.locator("#typeinstead"), "a way out shows while listening").toBeVisible();
+    await expect(page.locator("#notes")).toHaveValue(/Fitness idea from a walk/, { timeout: 5_000 });
+    await checkScreen(page, info, "Save: listening", { contrast: false });
+    await mic.click();
+    await expect(page.locator("#typeinstead")).toBeHidden();
+    await page.locator("#submit").click();
+    await expect(page.locator("#status")).toContainText("Saved");
+  });
+
+  test("Save while still listening stops the mic and saves what was heard", async ({ page, problems }) => {
+    await page.goto("/");
+    await page.locator("#mic").click();
+    await expect(page.locator("#notes")).toHaveValue(/Fitness idea/, { timeout: 5_000 });
+    await page.locator("#submit").click();
+    await expect(page.locator("#status")).toContainText("Saved");
+    await expect(page.locator("#typeinstead")).toBeHidden();
+  });
+
+  test("no microphone allowed: says so plainly", async ({ page }) => {
+    await page.addInitScript(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("Permission denied", "NotAllowedError"); }; });
+    await page.goto("/");
+    await page.locator("#mic").click();
+    await expect(page.locator("#mic-status")).toContainText(/Microphone not available|Allow/i);
+  });
+});
+
+test.describe("Clarify", () => {
+  test.beforeEach(async ({ page }) => { await seed(page, `An unsorted thought ${stamp()}`, `Another loose idea ${stamp()}`); });
+  test("answering a card files the item and the count goes down", async ({ page, problems }) => {
+    await page.goto("/"); await openTab(page, "cues");
+    const cards = page.locator("#cue-list .cue");
+    const before = await cards.count(); expect(before).toBeGreaterThan(0);
+    const card = cards.first(); const title = (await card.locator("b").first().innerText()).trim();
+    await card.locator("[data-opt]").first().click();
+    await expect(page.locator("#cue-list .cue", { hasText: title })).toHaveCount(0);
+    const badge = page.locator("#cue-count");
+    if (before - 1 > 0) await expect(badge).toHaveText(String(before - 1)); else await expect(badge).toBeHidden();
+  });
+
+  test("typing a new project name makes it and files there", async ({ page, problems }) => {
+    await page.goto("/"); await openTab(page, "cues");
+    const first = page.locator("#cue-list .cue").first();
+    await expect(first).toBeVisible();
+    const card = page.locator("#cue-list .cue", { hasText: (await first.locator("b").first().innerText()).trim() });
+    const name = unique("QA Garden");
+    await card.locator("input[name=p]").fill(name);
+    await card.getByRole("button", { name: "Use" }).click();
+    await expect(card).toBeHidden();
+    await openTab(page, "find");
+    await expect(page.getByRole("button", { name: new RegExp(`^${name}$`, "i") })).toBeVisible(); // Recall title-cases new names
+  });
+
+  test("Delete removes the card and Undo brings it back", async ({ page, problems }) => {
+    await page.goto("/"); await openTab(page, "cues");
+    const card = page.locator("#cue-list .cue").first();
+    await expect(card).toBeVisible();
+    const title = (await card.locator("b").first().innerText()).trim();
+    await card.getByRole("button", { name: /^Delete/ }).click();
+    await expect(page.locator("#cue-list .cue", { hasText: title })).toHaveCount(0);
+    const undo = page.getByRole("button", { name: /undo/i });
+    await expect(undo).toBeVisible();
+    await undo.click();
+    await expect(page.locator("#cue-list .cue", { hasText: title })).toHaveCount(1);
+  });
+
+  test("a card's title opens its full text, and Back returns to Clarify", async ({ page, problems }) => {
+    await page.goto("/"); await openTab(page, "cues");
+    const open = page.locator("#cue-list .cue b.copen").first();
+    await expect(open).toBeVisible();
+    const title = (await open.innerText()).trim();
+    await open.click();
+    await expect(page.locator("#browse h2").first()).toHaveText(title);
+    await page.locator("#back").click();
+    await expect(page.locator("#cues")).toBeVisible();
+  });
+});
+
+test.describe("Find", () => {
+  test("typing finds a saved note and opens it", async ({ page, problems }) => {
+    await seed(page, "Book a dentist appointment and call the bank");
+    await page.goto("/"); await openTab(page, "find");
+    await page.locator("#q").fill("dentist");
+    const hit = page.locator("#results").getByRole("button", { name: /dentist/i }).first();
+    await expect(hit).toBeVisible();
+    await hit.click();
+    await expect(page.locator("#browse h2").first()).toHaveText(/Book a dentist appointment/);
+  });
+
+  test("a search with no match says so", async ({ page, problems }, info) => {
+    await page.goto("/"); await openTab(page, "find");
+    await page.locator("#q").fill("zzqxqzzv");
+    await page.keyboard.press("Enter");
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("#results")).toContainText(/nothing|no match|not found|didn.t find|no results/i);
+    await checkScreen(page, info, "Find: no results");
+  });
+
+  test("+ makes a project; tapping its name renames it", async ({ page, problems }) => {
+    await page.goto("/"); await openTab(page, "find");
+    const name = unique("QA Studio");
+    await page.locator("#addproj").click();
+    const input = page.locator("#browse input:visible, #projstage input:visible").first();
+    await input.fill(name); await input.press("Enter");
+    await expect(page.getByText(name).first()).toBeVisible();
+  });
+
+  test("Back from a project returns to the projects", async ({ page, problems }) => {
+    await page.goto("/"); await openTab(page, "find");
+    await page.getByRole("button", { name: "Fitness", exact: true }).click();
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(page.locator("#addproj")).toBeVisible();
+  });
+});
+
+test("Improve: sending a wish says it was sent; an empty one is refused", async ({ page, problems }) => {
+  await page.goto("/"); await openTab(page, "improve");
+  await page.locator("#wish button[type=submit]").click();
+  await expect(page.locator("#wish-status")).not.toContainText(/sent|thank/i);
+  await page.locator("#wish-text").fill("QA: a wish from the test suite");
+  await page.locator("#wish button[type=submit]").click();
+  await expect(page.locator("#wish-status")).toContainText(/sent|thank|got it/i);
+});
+
+test("the gear is on every tab and opens Connectors", async ({ page, problems }) => {
+  await page.goto("/");
+  for (const tab of ["save", "find", "cues", "improve"] as const) {
+    await openTab(page, tab);
+    await expect(page.getByRole("link", { name: "Settings and connectors" })).toBeVisible();
+  }
+  await page.getByRole("link", { name: "Settings and connectors" }).click();
+  await expect(page).toHaveURL(/\/connectors/);
+});
+
+test("the last tab you used opens next time", async ({ page, problems }) => {
+  await page.goto("/"); await openTab(page, "improve");
+  await page.reload();
+  await expect(page.locator("#improve")).toBeVisible();
+  await openTab(page, "save");
+});

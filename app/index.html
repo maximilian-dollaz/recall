@@ -21,7 +21,7 @@
   .card { background:var(--paper); border:1px solid var(--line); border-radius:14px; padding:18px; }
   .connect { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:18px; text-decoration:none; color:inherit }
   .connect a { background:var(--fg); color:var(--paper); padding:8px 14px; border-radius:10px; font-weight:600; text-decoration:none }
-  .connect span { flex:1 1 180px } .connect .x { background:none; border:0; color:var(--muted); font-size:1.3rem; cursor:pointer; padding:0 4px }
+  .connect span { flex:1 1 180px } .connect .x { background:none; border:0; color:var(--muted); font-size:1.3rem; cursor:pointer; padding:0 4px; min-width:44px; min-height:44px }
   .cue .cname { display:flex; gap:8px; margin-top:8px } .cue .cname input { flex:1; min-width:0; font:inherit; padding:8px 13px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg) }
   .cue .cname button { font:inherit; padding:8px 13px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer }
   .capture { display:grid; gap:10px; margin-bottom:13px } .capture .big { width:100%; min-height:56px; font-size:1.05rem }
@@ -353,6 +353,8 @@
   .bd-people button:first-child { padding-left:13px } .bd-people button span:last-child { opacity:.6 } .bd-people .who { width:26px; height:26px; font-size:.8rem }
   .bd-people button[aria-pressed="true"] { background:#e8a95c; color:#1d1a17; border-color:#e8a95c; font-weight:600 }
   .linkbtn { all:unset; cursor:pointer; color:var(--accent); font-size:.9rem; margin-top:5px; text-decoration:underline; text-underline-offset:3px }
+  /* On a phone a text button gets a finger-sized tap area (44px tall) without moving the words around it. */
+  @media (pointer: coarse) { .linkbtn { padding:11px 6px; margin:-11px -6px; display:inline-block } #typeinstead { margin-top:-6px } }
   body.dragging .drop { border-color:var(--accent); background:var(--accent-soft) }
   .teamlinks { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px,1fr)); gap:8px; margin-top:21px }
   .teamlink { display:block; padding:13px 16px; border-radius:13px; border:1px solid var(--line); background:var(--bg); color:var(--fg); text-decoration:none; font-weight:600 }
