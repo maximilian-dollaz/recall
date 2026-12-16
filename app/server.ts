@@ -548,9 +548,28 @@ async function organizeAll() {
     const pages = projects.scanPages(p.dir).filter((it) => projects.ITEM_SHELVES.test(it.id));
     await organize.backfill(p.dir, pages.filter((it) => !it.project)).catch((e) => console.error(`[organize] backfill ${p.id}: ${String(e).slice(0, 200)}`));
     await organize.prune(p.dir, new Set(pages.map((it) => it.id))).catch(() => {});
+    await askAreas(p).catch((e) => console.error(`[areas] ${p.id}: ${String(e).slice(0, 200)}`));
     if (organize.waiting(p.dir) < 3) continue;
     const catalog = await loadCatalog();
     await usage.withPerson(p.id, () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.organize(p.dir, catalog))).catch((e) => console.error(`[organize] ${p.id}: ${String(e).slice(0, 200)}`));
+  }
+}
+// Zero gaps (Max, 16 Dec 2026): a project that sits in no area of life gets one question, "Which area?", for the
+// owner who set the areas. "Leave it" is remembered, so it isn't asked again.
+const areaKept = (dir: string) => join(dir, "area-kept.json");
+async function askAreas(p: Person) {
+  if (!(await isOwner(p).catch(() => false))) return;
+  const cat = await loadCatalog(); const all = projects.projectsOf(cat); const areas = all.filter((x) => x.area);
+  if (!areas.length) return;
+  const kept = new Set(store.read<string[]>(areaKept(p.dir), []));
+  const waiting = new Set((await cues.list(p.dir)).filter((c) => c.item.startsWith("area:")).map((c) => c.item));
+  const pages = projects.scanPages(p.dir);
+  for (const x of all) {
+    if (x.area || x.parent || x.team || kept.has(x.id) || waiting.has(`area:${x.id}`)) continue;
+    const its = pages.filter((it) => it.project === x.id); if (!its.length) continue;
+    await cues.add(p.dir, { kind: "project", item: `area:${x.id}`, items: its.slice(0, 12).map((it) => it.id), title: x.name, snippet: `${its.length} ${its.length === 1 ? "save" : "saves"}: ${its.slice(0, 3).map((it) => it.title).join(", ")}`,
+      thumb: its.find((it) => it.thumb)?.thumb, project: x.id, question: `Which area of your life does "${x.name}" belong to?`,
+      options: [...areas.map((a) => ({ id: `in:${a.id}`, label: a.name })), { id: "own", label: "Its own area" }, { id: "keep", label: "Leave it" }] });
   }
 }
 setInterval(() => organizeAll().catch(() => {}), 5 * 60_000);
@@ -880,6 +899,7 @@ async function resolveCue(person: Person, id: string, option: string) {
   // Delete: what the card is about never enters the library (it goes to Trash, with Undo), and the card goes.
   if (option === "delete") {
     const c = (await cues.list(person.dir)).find((x) => x.id === id); if (!c) return json({ error: "That question was already answered." }, 404);
+    if (c.item.startsWith("area:")) return json({ error: "This card is about a whole project; open the project to delete what's in it." }, 409);
     const r = await trash.deleteItems(person, cueItems(c), findDeps);
     if (!r.deleted.length) return json({ error: r.refused[0]?.why ?? "Couldn't delete it. Try again in a moment." }, 409);
     await cues.take(person.dir, id); if (c.items) await organize.drop(person.dir, c.items);
@@ -907,6 +927,12 @@ async function resolveCue(person: Person, id: string, option: string) {
     else if (option.startsWith("to:")) await setItemProject(person, c.item, option.slice(3));
     else if (option.startsWith("name:")) { const t = await projects.resolveProject(await loadCatalog(), option.slice(5).trim()); if (t) await setItemProject(person, c.item, t.id); }
     else if (option === "none") await setItemProject(person, c.item, null);
+  } else if (c.kind === "project" && c.item.startsWith("area:")) {
+    const pid = c.item.slice(5);
+    if (option.startsWith("in:")) await projects.placeIn(pid, option.slice(3));
+    else if (option === "own") await projects.placeIn(pid, null);
+    else await store.update<string[]>(areaKept(person.dir), [], (l) => [...new Set([...l, pid])]);
+    for (const q of await allPeople()) projects.invalidate(q.dir); boards.invalidate();
   } else if (c.kind === "project") {
     // A group question answers for every item in it; "name:" is a project typed or spoken on the card, "new:" one offered.
     const items = c.items ?? [c.item];
@@ -1326,7 +1352,7 @@ const routed = Bun.serve({
     "/api/proposal": { POST: withPerson(async (req, p) => { const b = await req.json(); return decideProposal(p, b.name, b.action, b.description); }) },
     "/api/shelves": async () => json(await loadCatalog(), 200),
     "/api/index": withPerson(async (_req, p) => json({ items: await indexFor(p) }, 200)),
-    "/api/projects": withPerson(async (_req, p) => { const cat = await loadCatalog(); return json({ projects: projects.projectsFor(p.dir, cat).map((r) => ({ ...r, shared: boards.isShared(r.id, p.id), kids: projects.childrenOf(cat, r.id).map((k) => ({ id: k.id, name: k.name })) })) }, 200); }),
+    "/api/projects": withPerson(async (_req, p) => { const cat = await loadCatalog(); return json({ projects: projects.projectsFor(p.dir, cat).map((r) => ({ ...r, shared: boards.isShared(r.id, p.id), area: !!projects.projectsOf(cat).find((q) => q.id === r.id)?.area, kids: projects.childrenOf(cat, r.id).map((k) => ({ id: k.id, name: k.name })) })) }, 200); }),
     "/api/share": { POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({})) as any; const r = await share.create(p, String(b.project ?? ""), Array.isArray(b.items) ? b.items.map(String) : null); return json(r, (r as any).error ? 404 : 200); }) },
     "/api/recipients": { GET: withPerson(async (_req, p) => json(share.recipients(p), 200)), POST: withPerson(async (req, p) => json(share.remember(p, await req.json().catch(() => ({}))), 200)) },
     "/api/share/email": { POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({})) as any; const r = await share.emailLink(p, String(b.token ?? ""), String(b.to ?? "").trim()); return json(r, (r as any).error ? 400 : 200); }) },

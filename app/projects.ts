@@ -187,7 +187,9 @@ export function projectsFor(dir: string, catalog: Catalog) {
   }
   // Areas of life (Max, 16 Dec 2026: the lake): a project inside an area counts toward its area, and only the areas
   // and the projects in no area are tiles on the home. Areas show from the start, even empty.
-  for (const p of projectsOf(catalog)) {
+  // Deepest first, so a project two levels down (Zero Proof in True Nature Media in True Nature) counts all the way up.
+  const depth = (p: Project) => { let d = 0, x: Project | undefined = p; const seen = new Set<string>(); while (x?.parent && !seen.has(x.id)) { seen.add(x.id); x = known.get(x.parent); d++; } return d; };
+  for (const p of [...projectsOf(catalog)].sort((a, b) => depth(b) - depth(a))) {
     if (!p.parent || !known.has(p.parent)) continue;
     const kid = byId.get(p.id); if (!kid) continue;
     const a = known.get(p.parent)!;
@@ -246,9 +248,11 @@ export async function projectView(dir: string, catalog: Catalog, id: string) {
     // area itself. Opening a project inside it works as before.
     const all = scanPages(dir);
     const own = all.filter((it) => it.project === id);
-    const groups: any[] = kids.map((k) => { const its = all.filter((it) => it.project === k.id); return { id: `p:${k.id}`, name: k.name, project: k.id, items: its.map((i) => i.id), children: its.length >= 5 ? topicGroups(k, its).filter((g) => g.id !== "all").map((g) => ({ ...g, id: `p:${k.id}:${g.id}` })) : [] }; }).filter((g) => g.items.length);
+    const under = (k: Project) => new Set([k.id, ...descendants(catalog, k.id)]);
+    const groups: any[] = kids.map((k) => { const ids = under(k); const its = all.filter((it) => it.project && ids.has(it.project)); return { id: `p:${k.id}`, name: k.name, project: k.id, items: its.map((i) => i.id), children: its.length >= 5 ? topicGroups(k, its).filter((g) => g.id !== "all").map((g) => ({ ...g, id: `p:${k.id}:${g.id}` })) : [] }; }).filter((g) => g.items.length);
     if (own.length) groups.push({ id: "loose", name: groups.length ? `Just ${p.name}` : "Everything", items: own.map((i) => i.id) });
-    const items = [...own, ...all.filter((it) => kids.some((k) => k.id === it.project))];
+    const deep = new Set(descendants(catalog, id));
+    const items = [...own, ...all.filter((it) => it.project && deep.has(it.project))];
     const counts: Record<string, number> = {};
     for (const it of items) counts[it.kind] = (counts[it.kind] ?? 0) + 1;
     return { project: p, items, counts, groups, pack: pack(p, items), area: true, projects: kids.map((k) => ({ id: k.id, name: k.name })) };
@@ -336,11 +340,29 @@ export async function setAreas(names: string[], place: Record<string, string> = 
     for (const [proj, area] of Object.entries(place)) {
       const a = out.find((x) => same(x, area)) ?? list.find((x) => x.area && same(x, area));
       const p = list.find((x) => x.id === proj || same(x, proj));
-      if (a && p && p !== a && !p.area) p.parent = a.id;
+      // Placing a project under an area makes it a project again, even if an earlier run had made it an area.
+      if (a && p && p !== a && !out.includes(p)) { delete p.area; p.parent = a.id; }
     }
     (fresh as any).projects = [...out, ...rest];
     return out;
   });
+}
+/** Every project under this one, at any depth. */
+export function descendants(catalog: Catalog, id: string): string[] {
+  const all = projectsOf(catalog), out: string[] = [], todo = [id];
+  while (todo.length) { const at = todo.pop()!; for (const p of all) if (p.parent === at && p.id !== id && !out.includes(p.id)) { out.push(p.id); todo.push(p.id); } }
+  return out;
+}
+/** Put a project inside an area ("Which area?" in Clarify), or make it an area of its own. */
+export async function placeIn(projectId: string, areaId: string | null): Promise<boolean> {
+  let ok = false;
+  await updateCatalog((fresh) => {
+    const list = projectsOf(fresh); const p = list.find((x) => x.id === projectId); if (!p) return;
+    if (areaId === null) { p.area = true; delete p.parent; ok = true; return; }
+    const a = list.find((x) => x.id === areaId && x.area); if (!a || a === p) return;
+    delete p.area; p.parent = a.id; ok = true;
+  });
+  return ok;
 }
 /** "Spiritual evolution › Faith and surrender": how the sorter and Clarify name a project inside an area. */
 export function fullName(catalog: Catalog, p: Project): string {

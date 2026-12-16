@@ -34,3 +34,20 @@ test("areas lead the home, hold their projects, and open with them as groups", a
   expect(r.full).toBe("Spiritual evolution › Faith and surrender");
   expect(r.made).toBe("morning-practice"); expect(r.parent).toBe("spiritual-evolution");
 });
+
+test("a project two levels down counts up to its area; placing demotes an old area; Which area? places it", async () => {
+  page("e", "deep");
+  const r = await run(`await projects.setAreas(["Zero Proof"]); // an earlier run made it an area
+    await projects.setAreas(["Spiritual evolution", "Fitness"], { "zero-proof": "Spiritual evolution" });
+    let c = await lib.loadCatalog(); const zp = projects.projectsOf(c).find((x) => x.id === "zero-proof");
+    await lib.updateCatalog((f) => { f.projects.push({ id: "deep", name: "Deep", aliases: [], parent: "zero-proof" }); }); c = await lib.loadCatalog();
+    projects.invalidate(ME);
+    const before = projects.projectsFor(ME, c).map((x) => [x.id, x.count]);
+    const placed = await projects.placeIn("morning-practice", "fitness"); c = await lib.loadCatalog();
+    console.log(JSON.stringify({ zpArea: !!zp.area, zpParent: zp.parent, before, placed, mp: projects.projectsOf(c).find((x) => x.id === "morning-practice")?.parent,
+      deep: projects.descendants(c, "spiritual-evolution") }));`);
+  expect(r.zpArea).toBe(false); expect(r.zpParent).toBe("spiritual-evolution");
+  expect(r.before.find((x: any) => x[0] === "spiritual-evolution")[1]).toBe(5);
+  expect(r.placed).toBe(true); expect(r.mp).toBe("fitness");
+  expect(r.deep).toContain("deep");
+});
