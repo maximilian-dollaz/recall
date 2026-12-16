@@ -59,9 +59,10 @@ const toClaude = (m: any) => ({
 // The first {...} in a reply, so a stray sentence or code fence around the JSON doesn't lose the filing.
 const jsonOnly = (s: string) => { const a = s.indexOf("{"), b = s.lastIndexOf("}"); return a >= 0 && b > a ? s.slice(a, b + 1) : s; };
 
-async function claudeChat(messages: any[], opts: { json?: boolean }): Promise<string> {
+async function claudeChat(messages: any[], opts: { json?: boolean; model?: string; maxTokens?: number }): Promise<string> {
   const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
-  const body: any = { model: CLAUDE_MODEL, max_tokens: 2048, messages: messages.filter((m) => m.role !== "system").map(toClaude) };
+  const model = opts.model ?? CLAUDE_MODEL;
+  const body: any = { model, max_tokens: opts.maxTokens ?? 2048, messages: messages.filter((m) => m.role !== "system").map(toClaude) };
   if (system || opts.json) body.system = [system, opts.json ? "Reply with one JSON object only, no other text." : ""].filter(Boolean).join("\n\n");
   for (let attempt = 0; ; attempt++) {
     const res = await fetch("https://api.anthropic.com/v1/messages", {
@@ -73,7 +74,7 @@ async function claudeChat(messages: any[], opts: { json?: boolean }): Promise<st
     if ((res.status === 429 || res.status >= 500) && attempt < 3) { await Bun.sleep(2000 * (attempt + 1)); continue; }
     if (!res.ok) throw new Error(`librarian model error ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const d = await res.json();
-    await usage.record(CLAUDE_MODEL, d.usage);
+    await usage.record(model, d.usage);
     const text = (d.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("");
     return opts.json ? jsonOnly(text) : text;
   }
@@ -100,7 +101,8 @@ export function engineFor(personId: string, from: { device?: string; source?: st
 }
 export const laneOf = (e: Engine) => (e.kind === "claude" ? "claude" : e.url);
 
-export async function chat(messages: any[], opts: { json?: boolean; images?: string[] } = {}): Promise<string> {
+// model and maxTokens: a bigger read on a Claude key (organize.ts reads a hundred notes at once); a local model ignores them.
+export async function chat(messages: any[], opts: { json?: boolean; images?: string[]; model?: string; maxTokens?: number } = {}): Promise<string> {
   const e = engineNow.getStore() ?? (ENGINE === "claude" ? { kind: "claude" as const } : { kind: "local" as const, url: OLLAMA });
   if (e.kind === "claude") return claudeChat(messages, opts);
   const res = await fetch(`${e.url}/api/chat`, {

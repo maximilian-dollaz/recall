@@ -359,7 +359,12 @@ async function process(job: Job, person: Person) {
   const inferred = guess && !spokenProject && guessed && !mentioned && (filing.project_confidence ?? 0.5) >= 0.4 ? guessed : undefined;
   const candidate = spokenProject ?? (mentioned ? filing.project : inferred?.name);
   const isNew = !chosen && !!candidate && !projects.matchProject(catalog, candidate) && !projects.projectsOf(catalog).some((x) => x.id === slugify(candidate));
-  const project = chosen ?? await projects.resolveProject(catalog, candidate);
+  // Projects come from trends (Max, 16 Dec 2026): a new project the librarian thought of for this one note isn't made
+  // here. The note waits with the others nobody placed, its guess as a hint, and organize.ts proposes the project once
+  // several notes point to it. Meetings keep their own flow below; a project the person named is always made.
+  const fromMeeting = !!job.source?.startsWith("meeting:");
+  const heldNew = isNew && !spokenProject && !fromMeeting ? candidate : undefined;
+  const project = chosen ?? (heldNew ? undefined : await projects.resolveProject(catalog, candidate));
   // A copy of something already filed (the same picture or link): say so on the page, and ask once.
   const dup = job.keepLocal ? undefined : dupes.duplicateOf(person.dir, ROOT, job.files, job.url || undefined);
 
@@ -411,15 +416,13 @@ async function process(job: Job, person: Person) {
       options: [{ id: "keep", label: `Keep "${project.name}"` }, ...others.map((o) => ({ id: `to:${o.id}`, label: `Move to ${o.name}` })), { id: "none", label: "No project" }] });
   }
   if (!meeting && !job.keepLocal && !care && !chosen) {
-    const mine = projects.projectsFor(person.dir, catalog);
-    const offer = (ids: string[]) => [...new Set(ids)].map((pid) => projects.projectsOf(catalog).find((x) => x.id === pid)).filter(Boolean).slice(0, 4) as projects.Project[];
     if (inNotes.length > 1)
       await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: filing.summary, thumb, question: `You named ${inNotes.map((x) => x.name).join(" and ")}. Which one is this for?`,
         options: [{ id: "keep", label: inNotes[0].name }, ...inNotes.slice(1, 4).map((o) => ({ id: `to:${o.id}`, label: o.name }))] });
     else if (!project && !dup) {
-      const choices = offer([...projects.projectsOf(catalog).filter((x) => x.team).map((x) => x.id), ...mine.map((x) => x.id)]);
-      await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: job.notes.slice(0, 160) || filing.summary, thumb, question: "Which project is this for?",
-        options: [...choices.map((o) => ({ id: `to:${o.id}`, label: o.name })), ...(free && !projects.generic(free) ? [{ id: `new:${free}`, label: `New: ${free.replace(/\b\w/g, (c) => c.toUpperCase())}` }] : []), { id: "none", label: "No project" }] });
+      // Not one card per note: it waits to be grouped with others like it (organize.ts). Hundreds of voice notes
+      // become a few "these N notes look like one project" questions instead of hundreds of "Which project?".
+      await organize.note(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, tags: filing.tags, kind: "note", hint: heldNew ?? (free && !projects.generic(free) ? free : undefined), said: job.dated });
     }
   }
   // "Right place?": Recall placed it in a project it already knew, nobody named one. Asked every time at first, then
@@ -509,7 +512,7 @@ async function syncMeetings() {
     }
   }
 }
-// Meetings waiting for a project: grouped into Clarify questions once filing has caught up (organize.ts).
+// Items waiting for a project: grouped into Clarify questions once filing has caught up (organize.ts).
 async function organizeAll() {
   const people = await listPeople();
   for (const email of Object.keys(people.people)) {
