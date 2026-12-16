@@ -16,7 +16,7 @@
 import { join, extname } from "node:path";
 import { jpegArgs } from "./img.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { DATA as ROOT } from "./paths.ts";
 import { libraries, mainIds, peopleNow, type PeopleFile } from "./identity.ts";
 import { scanPages, projectsOf, type Project, type ProjectItem } from "./projects.ts";
@@ -227,7 +227,7 @@ export function teamProjects(catalog: Catalog, boardId = defaultId()): Project[]
 const VISUAL = /\.(png|jpe?g|gif|webp|heic|heif|tiff?|bmp)$/i;
 export const AVATARS = join(ROOT, "library/avatars");
 export const avatarUrl = (personId: string) => existsSync(join(AVATARS, `${personId}.jpg`)) ? `/avatar/${encodeURIComponent(personId)}` : null;
-type Collected = { at: number; byProject: Map<string, Post[]>; allowed: Set<string>; pins: Post[]; names: Map<string, string> };
+type Collected = { at: number; byProject: Map<string, Post[]>; allowed: Set<string>; pins: Post[]; names: Map<string, string>; all: Map<string, Post>; dirs: Map<string, string>; dupes: Set<string> };
 // Items sent to the Company Brain one at a time show in their own project's panel; with no project, in this one.
 export const LOOSE = "company-brain"; const LOOSE_NAME = "Not in a project";
 const cache = new Map<string, Collected>();
@@ -242,9 +242,10 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
   const hidden = new Set(b?.hidden ?? []); const main = mainIds();
   const brain = boardId === defaultId(); const rules = company.rules(); // only the team board is the Company Brain
   const into = (pid: string) => { let l = byProject.get(pid); if (!l) byProject.set(pid, l = []); return l; };
+  const dirs = new Map<string, string>(); const meetings: { id: string; key: string; size: number }[] = [];
   for (const lib of b ? await libraries() : []) {
     const person = lib.person; if (!roleIn(b!, person.id, main)) continue; // only members are on a board
-    names.set(person.id, person.name);
+    names.set(person.id, person.name); dirs.set(lib.id, lib.dir);
     // Which of this library's projects feed which board projects. A share is the person's, whichever of their
     // logins made it, so it covers all their libraries (an alias's older one too).
     const feeds = new Map<string, Set<string>>(); const feed = (own: string, to: string) => { if (!feeds.has(own)) feeds.set(own, new Set()); feeds.get(own)!.add(to); };
@@ -257,7 +258,11 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
       if (brain && it.company === false) continue;
       if (brain && company.isOn(it, rules)) to = new Set([...(to ?? []), it.project ?? LOOSE]);
       if (!to) continue;
-      const id = `${lib.id}:${it.id}`; if (hidden.has(id)) continue;
+      const id = `${lib.id}:${it.id}`;
+      // A meeting is weighed before hiding, so hiding the copy that stays doesn't bring another copy back to agents.
+      const key = brain ? meetingKey(it) : null;
+      if (key) { let size = 0; try { size = statSync(join(lib.dir, `${it.id}.md`)).size; } catch {} meetings.push({ id, key, size }); }
+      if (hidden.has(id)) continue;
       const post: Post = { id, person: person.id, who: person.name, notes: it.notes ?? "", title: it.title, files: it.files, saved: it.saved, batch: it.batch ?? it.id, pending: false, item: { ...it, id, by: person.name, person: person.id } as ProjectItem };
       for (const pid of to) into(pid).push(post);
       all.set(id, post); it.files.forEach((f) => allowed.add(f));
@@ -276,10 +281,64 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
       all.set(id, post); files.forEach((f: string) => allowed.add(f));
     }
   }
+  // One call recorded by several teammates is one meeting to an agent: the fullest copy answers (a transcript beats a
+  // summary), the others are skipped by search_company and company_meetings. People's board views keep every copy
+  // where its owner put it (their projects, pins and switches are theirs).
+  const keep = new Map<string, { id: string; size: number }>();
+  for (const m of meetings) { const k = keep.get(m.key); if (!k || m.size > k.size) keep.set(m.key, m); }
+  const dupes = new Set(meetings.filter((m) => keep.get(m.key)!.id !== m.id).map((m) => m.id));
   // Pins show only while their save is still on the board: unsharing takes them away too.
   const pins = (b?.pins ?? []).map((p) => all.get(`${p.person}:${p.slug}`)).filter(Boolean) as Post[];
-  const c = { at: Date.now(), byProject, allowed, pins, names };
+  const c = { at: Date.now(), byProject, allowed, pins, names, all, dirs, dupes };
   cache.set(boardId, c); return c;
+}
+
+const GENERIC_MEETING = /^(untitled( meeting)?|impromptu( zoom)?( meeting)?|zoom( meeting)?|google meet( meeting)?|teams( meeting)?|meeting|new meeting|call|quick call|phone call|sync|standup|stand up|1 1|one on one|personal meeting room|my meeting)$/;
+/** The same call, whoever recorded it: "Meeting from Fathom: Weekly sync (2026-12-15)." → "weekly sync|2026-12-15".
+ *  No date, no key: two meetings are never merged on a title alone. */
+export function meetingKey(it: { notes?: string; title: string; tags?: string[] }): string | null {
+  if (!company.isMeeting(it)) return null;
+  const m = /^Meeting from [^:]+:\s*(.+?)\s*\((\d{4}-\d{2}-\d{2})\)\.?\s*$/m.exec(it.notes ?? ""); if (!m) return null;
+  const title = m[1].toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  // A notetaker's default name says nothing about which call it was: two "Impromptu Zoom Meeting"s that day stay two.
+  if (!title || GENERIC_MEETING.test(title)) return null;
+  return `${title}|${m[2]}`;
+}
+
+// ── Agents reading the Company Brain (mcp.ts: search_company, read_company_item) ─────────────────────────────
+const pageText = (c: Collected, id: string): string => {
+  const at = id.indexOf(":"); const dir = c.dirs.get(id.slice(0, at)); if (!dir || at < 0) return "";
+  const slug = id.slice(at + 1); if (slug.includes("..") || slug.startsWith("pending:")) return "";
+  try { return readFileSync(join(dir, `${slug}.md`), "utf8"); } catch { return ""; }
+};
+/** Search everything on the board for an agent: every word must appear in the title, the note, the summary, the tags,
+ *  the project, who saved it, or the full text. Title hits rank first, then newest. */
+export async function teamSearch(catalog: Catalog, q: string, limit = 15, boardId = defaultId()) {
+  const c = await collect(catalog, boardId); const words = q.toLowerCase().split(/\s+/).filter((w) => w.length > 1).slice(0, 12);
+  if (!words.length) return [];
+  const names = new Map(panelsOf(catalog, boardId, c.byProject).map((p) => [p.id, p.name]));
+  const hits: { post: Post; score: number }[] = [];
+  for (const post of c.all.values()) {
+    if (post.pending || c.dupes.has(post.id)) continue;
+    const it = post.item; const head = [it.title, post.notes, it.summary, (it.tags ?? []).join(" "), it.project ? names.get(it.project) : "", post.who].join(" ").toLowerCase();
+    const body = head + " " + pageText(c, post.id).toLowerCase();
+    if (!words.every((w) => body.includes(w))) continue;
+    hits.push({ post, score: words.filter((w) => it.title.toLowerCase().includes(w)).length * 10 + words.filter((w) => head.includes(w)).length });
+  }
+  hits.sort((a, b) => b.score - a.score || (b.post.item.saved_at ?? b.post.saved).localeCompare(a.post.item.saved_at ?? a.post.saved));
+  return hits.slice(0, limit).map(({ post }) => ({ id: post.id, title: post.title, line: post.item.summary || post.notes.slice(0, 200), project: post.item.project ? names.get(post.item.project) ?? post.item.project : undefined, by: post.who, saved: post.saved, kind: post.item.kind }));
+}
+/** One item on the board, whole: only what is on the board right now (switched on, not private, not hidden). */
+export async function teamItemText(catalog: Catalog, id: string, boardId = defaultId()) {
+  const c = await collect(catalog, boardId); const post = c.all.get(id); if (!post || post.pending) return null;
+  const md = pageText(c, id); if (!md) return null;
+  return { id, title: post.title, by: post.who, saved: post.saved, project: post.item.project, tags: post.item.tags ?? [], url: post.item.url, markdown: md.replace(/^---[\s\S]*?\n---\n?/, "") };
+}
+/** The board's meetings, newest first (one copy of each call). */
+export async function teamMeetings(catalog: Catalog, limit = 10, boardId = defaultId()) {
+  const c = await collect(catalog, boardId);
+  return [...c.all.values()].filter((p) => !p.pending && !c.dupes.has(p.id) && company.isMeeting(p.item)).sort((a, b) => (meetingKey(b.item)?.split("|")[1] ?? b.saved).localeCompare(meetingKey(a.item)?.split("|")[1] ?? a.saved))
+    .slice(0, limit).map((p) => ({ id: p.id, title: p.title, date: meetingKey(p.item)?.split("|")[1] ?? p.saved, recorded_by: p.who, line: p.item.summary || undefined }));
 }
 
 /** The board's panels: its shared projects, then any project that has only single items sent to the Company Brain
