@@ -42,7 +42,11 @@ const env = {
   OLLAMA_BASE_URL: `http://127.0.0.1:${MODEL}/v1`, LIBRARIAN_ENGINE: "local",
   GBRAIN_URL: `http://127.0.0.1:${BRAIN}/mcp`, GBRAIN_TEST_AUTH: "Bearer qa",
   ANTHROPIC_API_KEY: "", DEEPGRAM_API_KEY: "", XAI_API_KEY: "", RESEND_API_KEY: "",
+  // On a Mac with Recall installed: act as the Linux server does (production), and never read this Mac's own keys
+  // (~/.gbrain/serve/deepgram.key and the like) or call real services with them.
+  RECALL_AS_SERVER: "1", HOME: join(DATA, "home"), PATH: `${join(Bun.env.HOME ?? "", ".bun/bin")}:${Bun.env.PATH ?? ""}`,
 };
+mkdirSync(join(DATA, "home"), { recursive: true });
 const kids = [
   Bun.spawn(["bun", join(import.meta.dir, "fake-brain.ts"), String(BRAIN), DATA], { env, stdout: "inherit", stderr: "inherit" }),
   Bun.spawn(["bun", join(import.meta.dir, "fake-model.ts"), String(MODEL)], { env, stdout: "inherit", stderr: "inherit" }),

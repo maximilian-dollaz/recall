@@ -1,5 +1,6 @@
 // The core flows, done the way a person does them, start to finish: save, voice, Clarify, Find, projects.
 import { test, expect, openTab, checkScreen, seed, stamp } from "./qa";
+import type { Page } from "@playwright/test";
 
 const unique = (what: string) => `${what} ${Date.now().toString(36)}`;
 
@@ -74,6 +75,10 @@ test.describe("Voice note", () => {
   test.beforeEach(async ({ page }) => {
     // A fake microphone (a tone) and fake live speech that "hears" a sentence: the real mic code runs on top.
     await page.addInitScript(() => {
+      // The real site is https; the twin is plain http, where Safari offers no microphone at all. Pretend it's secure.
+      Object.defineProperty(window, "isSecureContext", { get: () => true });
+      if (!navigator.mediaDevices) Object.defineProperty(navigator, "mediaDevices", { value: {} });
+      if (!(window as any).MediaRecorder) (window as any).MediaRecorder = class { static isTypeSupported() { return true; } };
       navigator.mediaDevices.getUserMedia = async () => { const ctx = new AudioContext(); const o = ctx.createOscillator(); const d = ctx.createMediaStreamDestination(); o.connect(d); o.start(); return d.stream; };
       class FakeSpeech { continuous = false; interimResults = false; lang = "en-US"; onresult: any; onend: any; onerror: any; onstart: any; private t: any;
         start() { this.onstart?.(); this.t = setTimeout(() => { const alt = { transcript: "Fitness idea from a walk", confidence: 0.9 }; const res: any = [alt]; res.isFinal = true; const results: any = [res]; this.onresult?.({ resultIndex: 0, results }); }, 400); }
@@ -105,7 +110,7 @@ test.describe("Voice note", () => {
   });
 
   test("no microphone allowed: says so plainly", async ({ page }) => {
-    await page.addInitScript(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("Permission denied", "NotAllowedError"); }; });
+    await page.addInitScript(() => { navigator.mediaDevices!.getUserMedia = async () => { throw new DOMException("Permission denied", "NotAllowedError"); }; });
     await page.goto("/");
     await page.locator("#mic").click();
     await expect(page.locator("#mic-status")).toContainText(/Microphone not available|Allow/i);
@@ -113,53 +118,64 @@ test.describe("Voice note", () => {
 });
 
 test.describe("Clarify", () => {
-  test.beforeEach(async ({ page }) => { await seed(page, `An unsorted thought ${stamp()}`, `Another loose idea ${stamp()}`); });
+  // Each test answers cards it made itself (unique words, no project named), so order and leftovers don't matter.
+  let mine: string[] = [];
+  test.beforeEach(async ({ page }) => { mine = [`An unsorted thought ${stamp()}`, `Another loose idea ${stamp()}`]; await seed(page, ...mine); });
+  const cardFor = (page: Page, words: string) => page.locator("#cue-list .cue").filter({ has: page.locator("b", { hasText: words }) });
+
   test("answering a card files the item and the count goes down", async ({ page, problems }) => {
     await page.goto("/"); await openTab(page, "cues");
-    const cards = page.locator("#cue-list .cue");
-    const before = await cards.count(); expect(before).toBeGreaterThan(0);
-    const card = cards.first(); const title = (await card.locator("b").first().innerText()).trim();
-    await card.locator("[data-opt]").first().click();
-    await expect(page.locator("#cue-list .cue", { hasText: title })).toHaveCount(0);
+    const card = cardFor(page, mine[0]);
+    await expect(card).toBeVisible();
     const badge = page.locator("#cue-count");
+    const before = Number(await badge.innerText());
+    await card.locator("[data-opt]").first().click();
+    await expect(card).toHaveCount(0);
     if (before - 1 > 0) await expect(badge).toHaveText(String(before - 1)); else await expect(badge).toBeHidden();
   });
 
   test("typing a new project name makes it and files there", async ({ page, problems }) => {
     await page.goto("/"); await openTab(page, "cues");
-    const first = page.locator("#cue-list .cue").first();
-    await expect(first).toBeVisible();
-    const card = page.locator("#cue-list .cue", { hasText: (await first.locator("b").first().innerText()).trim() });
+    const card = cardFor(page, mine[0]);
+    await expect(card).toBeVisible();
     const name = unique("QA Garden");
     await card.locator("input[name=p]").fill(name);
     await card.getByRole("button", { name: "Use" }).click();
-    await expect(card).toBeHidden();
+    await expect(card).toHaveCount(0);
     await openTab(page, "find");
     await expect(page.getByRole("button", { name: new RegExp(`^${name}$`, "i") })).toBeVisible(); // Recall title-cases new names
   });
 
   test("Delete removes the card and Undo brings it back", async ({ page, problems }) => {
     await page.goto("/"); await openTab(page, "cues");
-    const card = page.locator("#cue-list .cue").first();
+    const card = cardFor(page, mine[1]);
     await expect(card).toBeVisible();
-    const title = (await card.locator("b").first().innerText()).trim();
     await card.getByRole("button", { name: /^Delete/ }).click();
-    await expect(page.locator("#cue-list .cue", { hasText: title })).toHaveCount(0);
+    await expect(card).toHaveCount(0);
     const undo = page.getByRole("button", { name: /undo/i });
     await expect(undo).toBeVisible();
     await undo.click();
-    await expect(page.locator("#cue-list .cue", { hasText: title })).toHaveCount(1);
+    await expect(card).toHaveCount(1);
   });
 
   test("a card's title opens its full text, and Back returns to Clarify", async ({ page, problems }) => {
     await page.goto("/"); await openTab(page, "cues");
-    const open = page.locator("#cue-list .cue b.copen").first();
+    const open = cardFor(page, mine[0]).locator("b.copen");
     await expect(open).toBeVisible();
-    const title = (await open.innerText()).trim();
     await open.click();
-    await expect(page.locator("#browse h2").first()).toHaveText(title);
+    await expect(page.locator("#browse h2").first()).toContainText(mine[0]);
     await page.locator("#back").click();
     await expect(page.locator("#cues")).toBeVisible();
+  });
+
+  test("answering with no connection keeps the card, ready to try again", async ({ page }) => {
+    await page.goto("/"); await openTab(page, "cues");
+    const card = cardFor(page, mine[0]);
+    await expect(card).toBeVisible();
+    await page.route("**/api/cues/resolve", (r) => r.abort());
+    await card.locator("[data-opt]").first().click();
+    await expect(card.locator("[data-opt]").first()).toBeEnabled();
+    await expect(card).toBeVisible();
   });
 });
 

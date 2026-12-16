@@ -24,18 +24,23 @@ for (const [name, open] of Object.entries(SCREENS)) {
       // Only what a finger can reach now: on screen-sized layers, not covered by an open panel.
       const vis = (e: Element) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); if (!(r.width > 0 && r.height > 0 && s.visibility !== "hidden" && !(e as HTMLElement).closest("[hidden]"))) return false;
         e.scrollIntoView({ block: "center" }); const q = e.getBoundingClientRect(); const top = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !!top && (e === top || e.contains(top)); };
-      const cover = (() => { for (let x = document.elementFromPoint(innerWidth / 2, innerHeight / 2); x && x !== document.body; x = x.parentElement) { const r = x.getBoundingClientRect(); if (getComputedStyle(x).position === "fixed" && r.width * r.height >= 0.9 * innerWidth * innerHeight) return x; } return undefined; })();
+      const cover = (() => { let found: Element | undefined; for (let x = document.elementFromPoint(innerWidth / 2, innerHeight / 2); x && x !== document.body; x = x.parentElement) { const r = x.getBoundingClientRect(); if (getComputedStyle(x).position === "fixed" && r.width * r.height >= 0.75 * innerWidth * innerHeight) found = x; } return found; })();
       const list = [...(cover ?? document).querySelectorAll("button, [role=button], a[href]")].filter(vis).filter((e) => !(e as HTMLButtonElement).disabled);
-      return list.map((e, i) => { e.setAttribute("data-qa-hit", String(i)); return { i, label: ((e as HTMLElement).innerText || e.getAttribute("aria-label") || e.getAttribute("title") || "").trim().replace(/\s+/g, " ").slice(0, 50), href: e.getAttribute("href") ?? "", type: e.getAttribute("type") ?? "" }; });
+      return list.map((e, i) => { e.setAttribute("data-qa-hit", String(i)); return { i, kind: `${e.tagName}.${[...e.classList].sort().join(".")}`, label: ((e as HTMLElement).innerText || e.getAttribute("aria-label") || e.getAttribute("title") || "").trim().replace(/\s+/g, " ").slice(0, 50), href: e.getAttribute("href") ?? "", type: e.getAttribute("type") ?? "" }; });
     });
     expect(targets.length, `${name} has something to press`).toBeGreaterThan(0);
-    const pressed: string[] = [];
+    // The same control repeated (each Clarify card's "Fitness", each tile) is pressed a few times, not every time:
+    // the sweep stays minutes long however much is in the library.
+    const pressed: string[] = []; const seen = new Map<string, number>();
     for (const t of targets) {
+      const key = `${t.kind}|${t.label.replace(/[0-9a-z]{8}$/i, "")}`, kindKey = t.kind;
+      if ((seen.get(key) ?? 0) >= 1 || (seen.get(kindKey) ?? 0) >= 3) continue;
+      seen.set(key, (seen.get(key) ?? 0) + 1); seen.set(kindKey, (seen.get(kindKey) ?? 0) + 1);
       if (SKIP.test(t.label) || /^https?:\/\/(?!127\.0\.0\.1)/.test(t.href) || t.href.startsWith("/connect/") || t.type === "submit") continue;
       await open(page);
       await page.evaluate(() => { const vis = (e: Element) => { const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0 && !(e as HTMLElement).closest("[hidden]"))) return false;
         e.scrollIntoView({ block: "center" }); const q = e.getBoundingClientRect(); const top = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !!top && (e === top || e.contains(top)); };
-        const cover = (() => { for (let x = document.elementFromPoint(innerWidth / 2, innerHeight / 2); x && x !== document.body; x = x.parentElement) { const r = x.getBoundingClientRect(); if (getComputedStyle(x).position === "fixed" && r.width * r.height >= 0.9 * innerWidth * innerHeight) return x; } return undefined; })();
+        const cover = (() => { let found: Element | undefined; for (let x = document.elementFromPoint(innerWidth / 2, innerHeight / 2); x && x !== document.body; x = x.parentElement) { const r = x.getBoundingClientRect(); if (getComputedStyle(x).position === "fixed" && r.width * r.height >= 0.75 * innerWidth * innerHeight) found = x; } return found; })();
         [...(cover ?? document).querySelectorAll("button, [role=button], a[href]")].filter(vis).filter((e) => !(e as HTMLButtonElement).disabled).forEach((e, i) => e.setAttribute("data-qa-hit", String(i))); });
       const el = page.locator(`[data-qa-hit="${t.i}"]`);
       if (!(await el.count()) || !(await el.isVisible())) continue;

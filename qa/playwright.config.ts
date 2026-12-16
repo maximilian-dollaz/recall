@@ -9,7 +9,10 @@ import { defineConfig, devices } from "@playwright/test";
 const SEEDED = Number(process.env.QA_PORT ?? 4504);
 const EMPTY = SEEDED + 20;
 const phone = process.env.QA_NO_WEBKIT ? { ...devices["iPhone 15"], browserName: "chromium" as const, defaultBrowserType: "chromium" as const } : devices["iPhone 15"];
-const desktop = { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 860 } };
+// Desktop is a Mac, as Max's is, on every machine the suite runs on: pages that read the browser (Connectors offers
+// the Mac shortcut to a Mac) must show the same thing in CI as on his desk.
+const desktop = { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 860 },
+  userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36" };
 
 export default defineConfig({
   testDir: "tests",

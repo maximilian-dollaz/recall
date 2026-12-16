@@ -1911,8 +1911,9 @@ function learnLine(inline) {
 }
 async function answerCue(card, option) {
   card.querySelectorAll('button').forEach(b => b.disabled = true);
-  const r = await fetch('/api/cues/resolve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: card.dataset.cue, option }) });
-  if (!r.ok) { card.querySelectorAll('button').forEach(b => b.disabled = false); return; }
+  // A dropped connection leaves the card as it was, ready to answer again (it used to stay greyed out; found by the QA suite).
+  const r = await fetch('/api/cues/resolve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: card.dataset.cue, option }) }).catch(() => null);
+  if (!r?.ok) { card.querySelectorAll('button').forEach(b => b.disabled = false); if (!r) toast("Couldn't save that. Try again."); return; }
   if (card.classList.contains('crow')) { boardDirty = true; indexRows = null; }
   card.classList.add('gone'); setTimeout(() => { const box = card.closest('.checks'); card.remove(); if (box && !box.querySelector('.crow')) box.remove(); refreshCueCount().then(() => { if (!$('#cue-list').children.length || (box && !$('#cue-list .crow'))) loadCues(); }); }, 382);
 }
