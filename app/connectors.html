@@ -138,6 +138,7 @@ function card(c) {
     + (c.link ? '<details class="more"><summary>Get my link</summary><ol class="steps">' + c.link.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>'
         + '<div class="field"><div class="copyrow"><code data-link="' + esc(c.link.get) + '">Loading.</code><button class="copy" data-from-link>Copy</button></div></div>'
         + '<button class="act" data-new-link="' + esc(c.link.get) + '">Make a new link (the old one stops)</button></details>' : '')
+    + (c.steps ? '<ol class="steps">' + c.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>' : '')
     + (c.pick ? '<button class="act go" data-drive-pick>Add from Google Drive</button><p class="last" data-drive-said></p>' : '')
     + act + '</div>';
 }

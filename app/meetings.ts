@@ -242,7 +242,9 @@ async function granolaNotes(c: Client, id: string): Promise<string> {
 async function granolaTranscript(c: Client, id: string, me: string): Promise<string> {
   let out = "", offset = 0;
   for (let page = 0; page < 15; page++) {
-    const r = await call(c, "get_meeting_transcript", { meeting_ids: [id], ...(offset ? { offset } : {}) }).catch(() => null);
+    // Granola's free plan has no transcripts: that's an empty transcript for good. Anything else (its rate limit, say)
+    // throws, so the meeting waits for the next sync instead of being saved without the transcript it should have.
+    const r = await call(c, "get_meeting_transcript", { meeting_ids: [id], ...(offset ? { offset } : {}) }).catch((e) => { if (!/rate.?limit|too many|429/i.test(String(e)) && /only available to paid|paid granola tier/i.test(String(e))) return null; throw e; });
     const m = r?.meetings?.[0]; const text = typeof m?.transcript === "string" ? m.transcript : "";
     if (!text) break;
     out += text;

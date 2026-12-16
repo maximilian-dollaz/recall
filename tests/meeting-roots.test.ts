@@ -87,3 +87,12 @@ test("a localhost Recall never asks Fathom to push (Fathom can't reach it)", asy
   await quiet(() => meetings.setKey("fathom", "sam", "fk-3"));
   expect(calls.some((c) => c.url.pathname.endsWith("/webhooks"))).toBe(false);
 });
+
+test("Granola: a transcript blocked by the rate limit waits for the next sync; the free plan's 'paid only' is just no transcript", async () => {
+  const src = readFileSync(join(import.meta.dir, "../app/meetings.ts"), "utf8");
+  const rule = /\.catch\(\(e\) => \{ if \((.*?)\) return null; throw e; \}\)/.exec(src)![1];
+  const keep = new Function("e", `return ${rule};`) as (e: unknown) => boolean;
+  expect(keep(new Error("get_meeting_transcript: Transcripts are only available to paid Granola tiers."))).toBe(true);
+  expect(keep(new Error("get_meeting_transcript: Rate limit reached for this account. Paid Granola plans have higher rate limits"))).toBe(false);
+  expect(keep(new Error("network down"))).toBe(false);
+});

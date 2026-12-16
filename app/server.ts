@@ -1375,7 +1375,7 @@ const routed = Bun.serve({
       return json(out, 200);
     }) },
     // Older meetings, on purpose: the first sync reaches back 30 days; this reaches back `days` (default a year).
-    "/api/connectors/:vendor/older": { POST: withPerson(async (req, p) => { const v = (req as any).params?.vendor; if (!meetings.isVendor(v) || !meetings.connected(v, p.id)) return json({ error: "unknown" }, 404); const b: any = await req.json().catch(() => ({})); meetings.bringOlder(v, p.id, Number(b.days) || 365); meetings.syncPerson(v, p, meetingSaver(p)).catch(() => {}); return json({ ok: true, ...meetings.status(v, p.id) }, 200); }) },
+    "/api/connectors/:vendor/older": { POST: withPerson(async (req, p) => { const v = (req as any).params?.vendor; if (!meetings.isVendor(v) || !meetings.connected(v, p.id)) return json({ error: "unknown" }, 404); const b: any = (await req.json().catch(() => null)) ?? {}; meetings.bringOlder(v, p.id, Number(b?.days) || 365); meetings.syncPerson(v, p, meetingSaver(p)).catch(() => {}); return json({ ok: true, ...meetings.status(v, p.id) }, 200); }) },
     "/api/connectors/:vendor/disconnect": { POST: withPerson(async (req, p) => { const v = (req as any).params?.vendor; if (!meetings.isVendor(v)) return json({ error: "unknown" }, 404); meetings.disconnect(v, p.id); return json({ ok: true }, 200); }) },
     // Remind (remind.ts): the card a notification opens, the list, and turning it on for a phone.
     "/remind": withPerson(async (req) => page(req, "remind.html")),

@@ -43,7 +43,9 @@ export type Connector = { id: string; name: string; what: string; direction: "in
   // A private link to copy (any other notetaker); `get` answers { url }, POSTing it makes a new one.
   link?: { get: string; steps: string[] };
   // Opens Google's file picker (Drive): the page asks /api/drive/picker for its settings and posts picks to /api/drive/add.
-  pick?: boolean };
+  pick?: boolean;
+  // How to use it, in a few numbered steps (shown above the button).
+  steps?: string[] };
 type With = (fn: (req: Request, p: Person) => Promise<Response>) => (req: Request) => Promise<Response>;
 export type Saver = (person: Person, input: { notes: string; files: string[]; source: string; sections?: { title: string; text: string }[] }) => Promise<unknown>;
 const json = (d: unknown, status = 200) => Response.json(d, { status });
@@ -337,7 +339,11 @@ export function all(person: { id: string }, opts: { keyBoxes?: string[] } = {}):
   // Apple Notes has no web API. A person adds the notes they choose (Max, 3 Dec 2026: no bulk sync): in Notes, Share,
   // then Save to Recall. The shortcut sends a note's words as text, so its links stay inside it.
   out.push({ id: "apple-notes", name: "Apple Notes", what: "Open a note, tap Share, then Save to Recall. Works on iPhone, iPad and Mac. Recall gets only the notes you share.", direction: "in",
-    state: notesLast ? "on" : "shortcut", ...(notesLast ? { last: notesLast } : {}), action: { label: "Add Save to Recall", href: "/my-shortcut" } });
+    state: notesLast ? "on" : "shortcut", ...(notesLast ? { last: notesLast } : {}), action: { label: "Add Save to Recall", href: "/my-shortcut" },
+    // What "Add Save to Recall" leads to is Apple's own screen for adding a shortcut, which looks like a detour unless it's said.
+    steps: ["Tap Add Save to Recall below. Apple's Shortcuts app opens: tap Add Shortcut. That's the only setup, once per iPhone or iPad.",
+      "In Notes, open a note and tap Share. If the top says Collaborate, tap it and choose Send Copy.",
+      "Tap Save to Recall in the list. The note is saved and sorted; nothing to type."] });
   const d = safe(() => driveStatus(person.id), { connected: false, saved: 0, syncing: false } as ReturnType<typeof driveStatus>);
   out.push({ id: "drive", name: "Google Drive", what: "Pick the Docs, PDFs and pictures you want Recall to have, whenever you like. Recall reads only what you pick.", direction: "in",
     ...(!safe(pickerConfig, null) ? { state: "needs-you", needs: PICK_NEEDS, ...box("googlepicker", "Add the Google Picker key") }
