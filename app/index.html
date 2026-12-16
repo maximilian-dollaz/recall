@@ -386,7 +386,7 @@
   @media (min-width:721px) { .dock.homegrid { grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)) } .dock.homegrid .panel.empty .ptext .pname { font-size:1.1rem; -webkit-line-clamp:3 } }
   @media (max-width:720px) { .dock.homegrid .pshare { display:none } .dock.homegrid .ptext .pname { -webkit-line-clamp:3; overflow-wrap:normal; word-break:normal; hyphens:auto } .dock.homegrid .panel.empty .ptext .pname { font-size:.9rem } } /* a tile is too small for it on a phone; Share is inside the project */
   @media (prefers-color-scheme: light) { .dock.homegrid .mosaic .kic { background:rgba(60,50,40,.07); border-color:rgba(60,50,40,.14); color:#5f564a } .dock.homegrid .mosaic .more { color:#5f564a; background:rgba(60,50,40,.05) } }
-  .actions a, .actions button { max-width:100%; overflow-wrap:anywhere; white-space:normal }
+  .actions a, .actions button, .sh-links a, .sh-links button { max-width:100%; overflow-wrap:anywhere; white-space:normal; min-width:0 } .sh-links { flex-wrap:wrap; min-width:0 }
   .stage-label.sl-gap { margin-top:21px } .stage-label.sl-gap:empty { display:none }
   .dock.homegrid .ptext .pname { white-space:normal !important; text-overflow:clip; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow-wrap:anywhere }
   @media (max-width:520px) { .cue { grid-template-columns:56px minmax(0,1fr); gap:10px; padding:10px } .cue .cthumb { width:56px; height:56px } .cue .copts button { padding:8px 10px } }

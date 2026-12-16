@@ -550,6 +550,9 @@ async function organizeAll() {
     await organize.backfill(p.dir, pages.filter((it) => !it.project)).catch((e) => console.error(`[organize] backfill ${p.id}: ${String(e).slice(0, 200)}`));
     await organize.prune(p.dir, new Set(pages.map((it) => it.id))).catch(() => {});
     await cues.wholeItems(p.dir, projects.pieceMap(p.dir)).catch(() => {}); // cards about pieces now ask about the whole item
+    // Written down once, so the note's own page says where it lives (and "No project" on it sticks).
+    for (const it of pages.filter((x) => x.inherited && x.project)) await setItemProject(p, it.id, it.project!, false).catch(() => {});
+    await organize.drop(p.dir, pages.filter((it) => it.project).map((it) => it.id)).catch(() => {}); // placed (or placed through its pieces): stops waiting
     { const all = projects.projectsOf(await loadCatalog());
       await cues.pruneOptions(p.dir, new Set(all.map((x) => x.id))).catch(() => {});
       // A project that has its place (in an area, or an area itself) has answered its own "Keep it?".

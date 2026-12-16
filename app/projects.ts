@@ -10,7 +10,7 @@ import { updateCatalog, type Catalog } from "./librarian.ts";
 import * as store from "./store.ts";
 
 export type Project = { id: string; name: string; aliases?: string[]; team?: boolean; area?: boolean; parent?: string };
-export type ProjectItem = { id: string; title: string; kind: string; thumb?: string; summary: string; saved: string; project?: string; url?: string; files: string[]; notes?: string; key?: string; by?: string; tags: string[]; batch?: string; placed?: string; saved_at?: string; company?: boolean; personal?: boolean ; thought?: string; of?: string };
+export type ProjectItem = { id: string; title: string; kind: string; thumb?: string; summary: string; saved: string; project?: string; url?: string; files: string[]; notes?: string; key?: string; by?: string; tags: string[]; batch?: string; placed?: string; saved_at?: string; company?: boolean; personal?: boolean ; thought?: string; of?: string; inherited?: boolean };
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "project";
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\b(the|a|an|our|my)\b/g, " ").replace(/\s+/g, " ").trim();
@@ -165,6 +165,13 @@ export function scanPages(dir: string): ProjectItem[] {
     const src = byId.get(it.of) ?? items.find((x) => !x.of && (x.id.endsWith("/" + it.of) || it.of!.endsWith("/" + x.id.split("/").pop())));
     if (src) { it.of = src.id; it.kind = src.kind; if (src.tags.includes("meeting") && !it.tags.includes("meeting")) it.tags.push("meeting"); } }
   const map = new Map<string, string>(); for (const it of items) if (it.of) map.set(it.id, it.of);
+  // A note sorted through its pieces keeps that place now that it is whole: the project most of its pieces were in,
+  // and the kind of thought most of them were (only where the note has none of its own).
+  const most = (xs: (string | undefined)[]) => { const n = new Map<string, number>(); for (const x of xs) if (x) n.set(x, (n.get(x) ?? 0) + 1); return [...n].sort((a, b) => b[1] - a[1])[0]?.[0]; };
+  const kids = new Map<string, ProjectItem[]>(); for (const it of items) if (it.of) kids.set(it.of, [...(kids.get(it.of) ?? []), it]);
+  for (const it of items) { if (it.of) continue; const ks = kids.get(it.id); if (!ks) continue;
+    if (!it.project) { it.project = most(ks.map((k) => k.project)); if (it.project) it.inherited = true; }
+    if (!it.thought) it.thought = most(ks.map((k) => k.thought)); }
   pieceCache.set(dir, map);
   const whole = items.filter((it) => !it.of);
   whole.sort((a, b) => b.saved.localeCompare(a.saved) || b.id.localeCompare(a.id));
