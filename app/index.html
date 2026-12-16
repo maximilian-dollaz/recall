@@ -726,6 +726,36 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
   // on to Deepgram, and words land as fast as they're said. If it's off or doesn't connect, the browser's
   // own speech below takes over.
   let dg = null, dgOff = false;
+  // A copy of the sound while Deepgram listens live. If the live words come back empty (an iPhone can hand sound
+  // processing a near-silent feed, e.g. right after the camera), the copy is transcribed when the mic stops, so a
+  // long spoken note is never lost.
+  let backup = null, backupChunks = [], backupT0 = 0;
+  function startBackup(s) {
+    try {
+      const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+      backupChunks = []; backupT0 = Date.now();
+      backup = new MediaRecorder(s, type ? { mimeType: type } : undefined);
+      backup.ondataavailable = e => { if (e.data.size) backupChunks.push(e.data); };
+      backup.start(1000);
+    } catch (e) { backup = null; log('backup-fail', String(e)); }
+  }
+  function dropBackup() { try { backup?.stop(); } catch {} backup = null; backupChunks = []; }
+  async function finishBackup(heardChars) {
+    const b = backup; backup = null; if (!b) return;
+    await new Promise(res => { if (b.state === 'inactive') return res(); b.onstop = res; try { b.stop(); } catch { res(); } });
+    const secs = (Date.now() - backupT0) / 1000, parts = backupChunks; backupChunks = [];
+    if (heardChars >= 15 || secs < 3 || !parts.length) return; // the live words came through
+    log('backup-used', { secs: Math.round(secs), heardChars });
+    const blob = new Blob(parts, { type: b.mimeType || 'audio/mp4' });
+    const fd = new FormData(); fd.append('audio', blob, 'note.' + ((b.mimeType || '').includes('webm') ? 'webm' : 'm4a'));
+    mic.disabled = true; st.textContent = 'Writing out what you said…';
+    try {
+      const r = await fetch('/api/transcribe', { method: 'POST', body: fd }); const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'transcription failed');
+      if (d.text) { setText(d.text); st.textContent = ''; } else fail("Recall couldn't hear any words in that recording. Check the microphone and try again.");
+    } catch (e) { fail(e.message); }
+    mic.disabled = false;
+  }
   async function startDeepgram(ctx, passP) {
     const pass = await passP;
     if (pass.off || !pass.path) { dgOff = true; return false; }
@@ -744,18 +774,19 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
     if (!open) { try { node.disconnect(); ws.close(); } catch {} log('deepgram-noopen', ctx.state); return false; }
     let heard = '', closed; const ended = new Promise(r => (closed = r));
     ws.onmessage = (m) => { stats.msgs++; try { const d = JSON.parse(m.data); if (d.type !== 'Results') return; const t = d.channel?.alternatives?.[0]?.transcript || ''; if (d.is_final) { if (t) heard += (heard ? ' ' : '') + t; setText(heard); } else setText((heard + ' ' + t).trim()); } catch {} };
-    ws.onclose = (e) => { closed(); if (dg?.ws === ws && listening) { log('deepgram-closed', { code: e.code, ...stats }); listening = false; dg = null; cancelAnimationFrame(raf); glowOff(); cursorOff(); $('#typeinstead').hidden = true; stream?.getTracks().forEach(t => t.stop()); try { ctx.close(); } catch {} } };
+    ws.onclose = (e) => { closed(); if (dg?.ws === ws && listening) { log('deepgram-closed', { code: e.code, ...stats }); listening = false; dg = null; finishBackup(box.value.length - base.length); cancelAnimationFrame(raf); glowOff(); cursorOff(); $('#typeinstead').hidden = true; stream?.getTracks().forEach(t => t.stop()); try { ctx.close(); } catch {} } };
     dg = { ws, ctx, node, ended, stats };
     // Some iPhones hand sound processing a silent feed. If nothing at all is heard in the first moment,
     // switch to the browser's own live speech (Apple's on an iPhone), which reads the mic another way.
     setTimeout(async () => {
-      if (dg?.ws !== ws || stats.peak > 0 || !SR || liveBroken) return; // a dead feed is exactly 0; a quiet room isn't
-      log('deepgram-silent', { frames: stats.frames, state: ctx.state });
-      try { node.disconnect(); ws.close(); ctx.close(); } catch {} dg = null; dgOff = true;
+      // A dead feed is 0 or the noise floor (0.002 after the camera, Dec 16); a quiet room still reads above 0.01.
+      if (dg?.ws !== ws || stats.peak > 0.01 || !SR || liveBroken) return;
+      log('deepgram-silent', { frames: stats.frames, peak: stats.peak, state: ctx.state });
+      try { node.disconnect(); ws.close(); ctx.close(); } catch {} dg = null; dgOff = true; dropBackup();
       stream?.getTracks().forEach(t => t.stop());
       try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); meter(stream); await startLive(); log('live-start', 'after silent feed'); }
       catch (e) { listening = false; glowOff(); cursorOff(); fail('Microphone not available: ' + (e.message || e)); }
-    }, 1200);
+    }, 1800);
     return true;
   }
   async function stopDeepgram() {
@@ -770,7 +801,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
   mic.onclick = async () => {
     if (listening && dg) {
       cancelAnimationFrame(raf); glowOff(); cursorOff(); $('#typeinstead').hidden = true;
-      await stopDeepgram(); stream?.getTracks().forEach(t => t.stop()); try { audioCtx?.close(); } catch {} log('deepgram-stop', box.value.length); box.focus();
+      const before = base.length; await stopDeepgram(); await finishBackup(box.value.length - before); stream?.getTracks().forEach(t => t.stop()); try { audioCtx?.close(); } catch {} log('deepgram-stop', box.value.length); box.focus();
       return;
     }
     if (!listening && !dgOff) {
@@ -782,7 +813,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
       // Made after the microphone is on: an iPhone feeds silence to sound processing made before it.
       const ctx = new (window.AudioContext || window.webkitAudioContext)(); ctx.resume().catch(() => {});
       listening = true; cursorOn(); glowOn(); meter(stream, ctx); $('#typeinstead').hidden = false;
-      if (await startDeepgram(ctx, passP)) { log('deepgram-start', ctx.state); return; }
+      if (await startDeepgram(ctx, passP)) { log('deepgram-start', ctx.state); if (dg) startBackup(stream); return; }
       try { ctx.close(); } catch {} dgOff = true; listening = false; cancelAnimationFrame(raf); glowOff(); cursorOff(); $('#typeinstead').hidden = true;
       stream.getTracks().forEach(t => t.stop());
     }
@@ -877,7 +908,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
     sock.onclose = () => { if (ws === sock && rec && !ending) { log('dg-closed'); ws = null; if (SR) liveApple(); } };
     ws = sock;
     // Some iPhones give sound processing a silent feed: then the phone's own speech shows the words instead.
-    setTimeout(() => { if (ws === sock && rec && peak === 0 && SR) { log('dg-silent'); try { node.disconnect(); sock.close(); } catch {} ws = null; liveApple(); } }, 1500);
+    setTimeout(() => { if (ws === sock && rec && peak < 0.01 && SR) { log('dg-silent', { peak }); try { node.disconnect(); sock.close(); } catch {} ws = null; liveApple(); } }, 1800);
     return true;
   }
   // Live words, way 2: the phone's own speech recognizer (Apple's on an iPhone).
