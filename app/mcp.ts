@@ -76,6 +76,12 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { id: { type: "string", description: "The id from search_recall or recent_meetings." }, offset: { type: "number", description: "Where to start reading (characters). Leave out for the start." } }, required: ["id"] }, annotations: { readOnlyHint: true } },
   { name: "recent_meetings", description: "The person's most recent meetings in Recall (from Granola or Otter), newest first, with who was in them.",
     inputSchema: { type: "object", properties: { limit: { type: "number", description: "How many (default 10, at most 30)." } } }, annotations: { readOnlyHint: true } },
+  { name: "search_company", description: "Search the company's shared Recall (the Company Brain): every teammate's meetings and the saves they shared with the company. Read-only. Returns ids, titles, who saved each and a line each. Read one in full with read_company_item.",
+    inputSchema: { type: "object", properties: { query: { type: "string", description: "What to look for, in plain words." }, limit: { type: "number", description: "How many (default 15, at most 30)." } }, required: ["query"] }, annotations: { readOnlyHint: true } },
+  { name: "read_company_item", description: "Read one item from the Company Brain in full (a meeting's notes and transcript, a document). Long items come in parts; pass the next_offset you got back to read on.",
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "The id from search_company or company_meetings." }, offset: { type: "number", description: "Where to start reading (characters). Leave out for the start." } }, required: ["id"] }, annotations: { readOnlyHint: true } },
+  { name: "company_meetings", description: "The team's most recent meetings in the Company Brain, newest first, each call once (whoever recorded it).",
+    inputSchema: { type: "object", properties: { limit: { type: "number", description: "How many (default 10, at most 30)." } } }, annotations: { readOnlyHint: true } },
   { name: "save_to_recall", description: "Save something into the person's Recall: a note, a decision, or a whole piece of work (an artifact, document, plan, code, a draft). Recall's librarian files it into the right project by itself. To keep a piece of work, put all of it in content (never a summary) and say in note what it is and what it's for. Only call this when the person asked to save or said yes to saving.",
     inputSchema: { type: "object", properties: {
       note: { type: "string", description: "A line or two: what this is and what it's for. With no content, the note itself is what's saved." },
@@ -115,6 +121,30 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
       const r = await inner(`/api/meetings/recent?limit=${n}`);
       if (r.status !== 200) return text(`Couldn't list meetings (${r.status}).`, true);
       return text(r.body?.meetings?.length ? r.body.meetings : "No meetings in Recall yet.");
+    }
+    case "search_company": {
+      const q = str(args.query, 300); if (!q) return text("Say what to look for.", true);
+      const n = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 15)));
+      const r = await inner(`/api/team/search?q=${encodeURIComponent(q)}&limit=${n}`);
+      if (r.status === 403) return text("This person isn't on the company's team board, so there's no Company Brain to search.", true);
+      if (r.status !== 200) return text(`Search failed (${r.status}).`, true);
+      return text(r.body?.results?.length ? r.body.results : "Nothing in the Company Brain matches that.");
+    }
+    case "read_company_item": {
+      const id = str(args.id, 400); if (!id) return text("Give the id from search_company.", true);
+      const r = await inner(`/api/team/item?id=${encodeURIComponent(id)}`);
+      if (r.status === 403) return text("This person isn't on the company's team board.", true);
+      if (r.status !== 200 || !r.body) return text("That isn't in the Company Brain (it may be private or switched off).", true);
+      const all = String(r.body.markdown ?? ""); const from = Math.max(0, Math.floor(Number(args.offset) || 0));
+      const part = all.slice(from, from + PART); const next = from + PART < all.length ? from + PART : undefined;
+      return text({ id, title: r.body.title, saved_by: r.body.by, saved: r.body.saved, project: r.body.project, tags: r.body.tags, url: r.body.url || undefined, length: all.length, offset: from, ...(next ? { next_offset: next } : {}), text: part });
+    }
+    case "company_meetings": {
+      const n = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 10)));
+      const r = await inner(`/api/team/meetings?limit=${n}`);
+      if (r.status === 403) return text("This person isn't on the company's team board.", true);
+      if (r.status !== 200) return text(`Couldn't list meetings (${r.status}).`, true);
+      return text(r.body?.meetings?.length ? r.body.meetings : "No meetings in the Company Brain yet.");
     }
     case "save_to_recall": {
       const note = str(args.note, 20_000); if (!note) return text("Write the note to save.", true);
@@ -156,12 +186,13 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
 
 // What every connected app is told (Claude reads this): Recall is the person's memory, and finished work gets offered a home.
 export const INSTRUCTIONS = `Recall is this person's memory: everything they saved, and every meeting they recorded. Search it before asking them something it may already hold.
+If they're on a company team, the Company Brain is the team's shared memory: everyone's meetings and what they chose to share. Use search_company, read_company_item and company_meetings for anything about the team, the company or what others are working on. It is read-only.
 When you finish something they may want to keep (an artifact, a document, a plan, a decision, a useful piece of code or research), ask once in a short line at the end: "Save this to Recall?" Don't ask again for the same thing, and don't ask for small talk or quick answers. On yes, call save_to_recall with the whole piece of work in content (word for word, never a summary), a title, and a one-line note on what it is and what it's for. Recall files it into the right project by itself, so don't ask where it should go.
 Never say something was saved or answered unless the tool said so.`;
 
 /** One MCP request (Streamable HTTP, stateless: every request stands alone). */
 export async function handle(req: Request, inner: Inner, agent = "Grok Bot"): Promise<Response> {
-  const server = new Server({ name: "recall", version: "1.1.0" }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
+  const server = new Server({ name: "recall", version: "1.2.0" }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS as any }));
   server.setRequestHandler(CallToolRequestSchema, async (r) => {
     try { return await callTool(r.params.name, (r.params.arguments ?? {}) as Record<string, unknown>, inner, agent) as any; }

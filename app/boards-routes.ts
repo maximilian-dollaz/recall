@@ -71,6 +71,11 @@ export function boardRoutes(withPerson: WithPerson) {
     // ── The default board, at the addresses today's UI uses (members only now) ──
     "/api/team": withPerson(async (_req, p) => json({ board: boards.defaultId(), name: onDefault(p) ? boards.getBoard(boards.defaultId())?.name : undefined, member: onDefault(p), projects: onDefault(p) ? await boards.teamPanels(await loadCatalog()) : [] }, 200)),
     // The company view's search: everything on the team board, for people on it (the Me / company switch in Find).
+    // Agents reading the Company Brain (mcp.ts): search, one item whole, the latest meetings. Members only, read-only.
+    "/api/team/search": withPerson(async (req, p) => onDefault(p) ? json({ results: await boards.teamSearch(await loadCatalog(), query(req, "q").slice(0, 300), Math.min(30, Math.max(1, Number(query(req, "limit")) || 15))) }, 200) : json({ error: "not on the team board" }, 403)),
+    "/api/team/item": withPerson(async (req, p) => { if (!onDefault(p)) return json({ error: "not on the team board" }, 403);
+      const r = await boards.teamItemText(await loadCatalog(), query(req, "id")); return r ? json(r, 200) : json({ error: "not in the Company Brain" }, 404); }),
+    "/api/team/meetings": withPerson(async (req, p) => onDefault(p) ? json({ meetings: await boards.teamMeetings(await loadCatalog(), Math.min(30, Math.max(1, Number(query(req, "limit")) || 10))) }, 200) : json({ error: "not on the team board" }, 403)),
     "/api/team/items": withPerson(async (_req, p) => onDefault(p) ? json({ items: await boards.teamItems(await loadCatalog()) }, 200) : json({ error: "not on the team board" }, 403)),
     "/api/team/project": withPerson(async (req, p) => {
       const r = onDefault(p) ? await boards.teamProject(await loadCatalog(), query(req, "id")) : null;
