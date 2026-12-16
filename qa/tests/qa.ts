@@ -10,7 +10,7 @@ type Problems = { errors: string[] };
 export const test = base.extend<{ problems: Problems }>({
   problems: async ({ page }, use, info) => {
     const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(`page error: ${e.message}`));
+    page.on("pageerror", (e) => { if (!IGNORED_PAGE.some((r) => r.test(e.message))) errors.push(`page error: ${e.message}`); });
     page.on("console", (m) => { if (m.type() === "error" && !IGNORED_CONSOLE.some((r) => r.test(m.text()))) errors.push(`console error: ${m.text()}`); });
     page.on("response", (r) => { if (r.status() >= 500) errors.push(`HTTP ${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`); });
     page.on("requestfailed", (r) => { const f = r.failure()?.errorText ?? ""; if (!/ERR_ABORTED|cancelled|NS_BINDING_ABORTED|Load request cancelled|Frame load interrupted/i.test(f) && !info.annotations.some((a) => a.type === "offline")) errors.push(`request failed: ${r.method()} ${new URL(r.url()).pathname} (${f})`); });
@@ -23,6 +23,9 @@ export { expect };
 // Noise that is not a bug in Recall: a browser refusing a missing favicon, a fake mic's permission chatter.
 // (Requests: a cancelled one is not a failure; "Frame load interrupted" is Safari handing a file to Downloads.)
 const IGNORED_CONSOLE = [/favicon/i, /Failed to load resource: the server responded with a status of 4\d\d/];
+// Safari's words for a request cut off because the page was left (every request here is same-origin, so it is never
+// a real access-control problem). The sweep reloads pages fast, so these come up there and mean nothing.
+const IGNORED_PAGE = [/due to access control checks/];
 
 /** Save notes straight to the twin (as the page does) and wait until the fake model has filed them. A note that
  *  names a project ("for Fitness") lands there; one that names none becomes a Clarify card. Lets each test make
@@ -60,8 +63,11 @@ export async function layoutProblems(page: Page): Promise<string[]> {
     const label = (e: Element) => `${((e as HTMLElement).innerText || e.getAttribute("aria-label") || e.getAttribute("title") || e.tagName).trim().replace(/\s+/g, " ").slice(0, 40)} [${where(e)}]`;
     // With a dialog open (an item's sheet), only what is in it can be tapped: check that layer alone.
     // The same for a panel that covers the whole screen (an open project board): what is under it is out of reach.
-    const cover = (e: Element) => { const st = getComputedStyle(e); if (st.position !== "fixed") return false; const r = e.getBoundingClientRect(); return r.width * r.height >= 0.75 * innerWidth * innerHeight; };
-    const topCover = () => { let found: Element | undefined; for (let x = document.elementFromPoint(innerWidth / 2, innerHeight / 2); x && x !== document.body; x = x.parentElement) if (cover(x)) found = x; return found; };
+    // A screen-covering panel is a fixed layer over most of the screen that has controls of its own (a backdrop
+    // picture has none). Found by shape, not by a point test, so it works the same in Safari and Chrome.
+    const hasCtrl = (e: Element) => !!e.querySelector("button, a[href], input, textarea, [role=button]");
+    const cover = (e: Element) => { const st = getComputedStyle(e); if (st.position !== "fixed" || !visible(e) || !hasCtrl(e)) return false; const r = e.getBoundingClientRect(); return r.width * r.height >= 0.6 * innerWidth * innerHeight; };
+    const topCover = () => [...document.querySelectorAll("body *")].filter(cover).filter((e, _, all) => !all.some((o) => o !== e && o.contains(e))).pop();
     const modal = [...document.querySelectorAll("[role=dialog], dialog[open]")].filter(visible).pop() ?? topCover();
     // And a control under an opaque panel that covers the screen (the home grid under an open project) can't be
     // tapped either: keep only controls that are on top where they sit (or under the floating gear), plus any off screen.

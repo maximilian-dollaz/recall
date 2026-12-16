@@ -24,7 +24,7 @@ for (const [name, open] of Object.entries(SCREENS)) {
       // Only what a finger can reach now: on screen-sized layers, not covered by an open panel.
       const vis = (e: Element) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); if (!(r.width > 0 && r.height > 0 && s.visibility !== "hidden" && !(e as HTMLElement).closest("[hidden]"))) return false;
         e.scrollIntoView({ block: "center" }); const q = e.getBoundingClientRect(); const top = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !!top && (e === top || e.contains(top)); };
-      const cover = (() => { let found: Element | undefined; for (let x = document.elementFromPoint(innerWidth / 2, innerHeight / 2); x && x !== document.body; x = x.parentElement) { const r = x.getBoundingClientRect(); if (getComputedStyle(x).position === "fixed" && r.width * r.height >= 0.75 * innerWidth * innerHeight) found = x; } return found; })();
+      const cover = (() => { const c = [...document.querySelectorAll("body *")].filter((x) => { const r = x.getBoundingClientRect(); return getComputedStyle(x).position === "fixed" && !x.closest("[hidden]") && r.width * r.height >= 0.6 * innerWidth * innerHeight && !!x.querySelector("button, a[href], [role=button]"); }); return c.filter((x) => !c.some((o) => o !== x && o.contains(x))).pop(); })();
       const list = [...(cover ?? document).querySelectorAll("button, [role=button], a[href]")].filter(vis).filter((e) => !(e as HTMLButtonElement).disabled);
       return list.map((e, i) => { e.setAttribute("data-qa-hit", String(i)); return { i, kind: `${e.tagName}.${[...e.classList].sort().join(".")}`, label: ((e as HTMLElement).innerText || e.getAttribute("aria-label") || e.getAttribute("title") || "").trim().replace(/\s+/g, " ").slice(0, 50), href: e.getAttribute("href") ?? "", type: e.getAttribute("type") ?? "" }; });
     });
@@ -40,7 +40,7 @@ for (const [name, open] of Object.entries(SCREENS)) {
       await open(page);
       await page.evaluate(() => { const vis = (e: Element) => { const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0 && !(e as HTMLElement).closest("[hidden]"))) return false;
         e.scrollIntoView({ block: "center" }); const q = e.getBoundingClientRect(); const top = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !!top && (e === top || e.contains(top)); };
-        const cover = (() => { let found: Element | undefined; for (let x = document.elementFromPoint(innerWidth / 2, innerHeight / 2); x && x !== document.body; x = x.parentElement) { const r = x.getBoundingClientRect(); if (getComputedStyle(x).position === "fixed" && r.width * r.height >= 0.75 * innerWidth * innerHeight) found = x; } return found; })();
+        const cover = (() => { const c = [...document.querySelectorAll("body *")].filter((x) => { const r = x.getBoundingClientRect(); return getComputedStyle(x).position === "fixed" && !x.closest("[hidden]") && r.width * r.height >= 0.6 * innerWidth * innerHeight && !!x.querySelector("button, a[href], [role=button]"); }); return c.filter((x) => !c.some((o) => o !== x && o.contains(x))).pop(); })();
         [...(cover ?? document).querySelectorAll("button, [role=button], a[href]")].filter(vis).filter((e) => !(e as HTMLButtonElement).disabled).forEach((e, i) => e.setAttribute("data-qa-hit", String(i))); });
       const el = page.locator(`[data-qa-hit="${t.i}"]`);
       if (!(await el.count()) || !(await el.isVisible())) continue;
