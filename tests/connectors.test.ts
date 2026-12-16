@@ -196,7 +196,7 @@ test("Apple Notes: caps at 25, oldest first, skips locked, remembers what was se
   const now = new Date("2026-11-22T00:00:00Z");
   const one = await notes.run(reader(list), async (n) => { sent.push(n); }, { sent: {} }, { now });
   expect(one.sent).toBe(25); expect(one.more).toBe(true); expect(one.skippedLocked).toBe(1);
-  expect(sent[0]).toEqual({ title: "Note 1", text: "Body of n1" });
+  expect(sent[0]).toEqual({ id: "n1", title: "Note 1", text: "Body of n1" });
   expect(sent.some((s) => s.title === "Note 3")).toBe(false); // locked
   expect(Object.keys(one.state.sent).length).toBe(25);
   expect(one.state.last_sync).toBe(list[25].modified); // the 25th sent (n26): the clock stops there, not at "now"

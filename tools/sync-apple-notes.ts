@@ -3,7 +3,7 @@
 //
 //   bun tools/sync-apple-notes.ts            save new notes (at most 25 per run, oldest first)
 //   bun tools/sync-apple-notes.ts --dry      print what it would send; nothing is sent, nothing is recorded
-//   --since 2026-01-01   where the very first run starts (default: 30 days back)    --edited   send a note again when it changes
+//   --since 2026-01-01   where the very first run starts (default: 90 days back)    --edited   send a note again when it changes
 //
 // The first run makes macOS ask "allow Terminal to control Notes": the owner must say yes, once.
 // Where it saves: RECALL_URL (default http://localhost:3344). On the Mac that runs Recall, that is enough.
@@ -17,7 +17,7 @@ import { join } from "node:path";
 import * as store from "../app/store.ts";
 
 export const CAP = 25;
-const FIRST_DAYS = 30;
+const FIRST_DAYS = Number(process.env.APPLE_NOTES_FIRST_DAYS ?? 90); // Max, 16 Dec 2026: the past 90 days, then every new or edited note
 export type Note = { id: string; title: string; modified: string; locked: boolean; html: string };
 export type State = { last_sync?: string; sent: Record<string, string> };
 export type Listed = Omit<Note, "html">;
@@ -60,7 +60,7 @@ export function advance(state: State, sent: Listed[], more: boolean, startedAt: 
 }
 
 export type Reader = { list: () => Promise<Listed[]>; body: (id: string) => Promise<string> };
-export type Send = (note: { title: string; text: string }) => Promise<void>;
+export type Send = (note: { id: string; title: string; text: string }) => Promise<void>;
 
 /** One run. The reader and the sender are passed in, so tests never touch the Notes app or the network. */
 export async function run(reader: Reader, send: Send, state: State, opts: { dry?: boolean; cap?: number; now?: Date; since?: string; edited?: boolean; log?: (s: string) => void } = {}): Promise<{ state: State; sent: number; would: number; skippedLocked: number; more: boolean; error?: string }> {
@@ -72,7 +72,7 @@ export async function run(reader: Reader, send: Send, state: State, opts: { dry?
       const text = htmlToText(await reader.body(n.id));
       const title = n.title.trim() || text.split("\n")[0]?.slice(0, 80) || "Untitled note";
       if (opts.dry) { log(`would send: ${title} (${text.length} characters, changed ${n.modified.slice(0, 10)})`); continue; }
-      if (text) await send({ title, text }); // an empty note has nothing to save, and is not looked at again
+      if (text) await send({ id: n.id, title, text }); // an empty note has nothing to save, and is not looked at again
       done.push(n);
     } catch (e) { error = String((e as Error).message ?? e).slice(0, 240); break; } // what was sent stays recorded; the rest waits for the next run
   }
@@ -97,15 +97,16 @@ const notesApp: Reader = {
 if (import.meta.main) {
   const args = process.argv.slice(2), dry = args.includes("--dry"), edited = args.includes("--edited");
   const since = args.includes("--since") ? new Date(args[args.indexOf("--since") + 1] ?? "").toISOString() : undefined;
-  const home = join(process.env.HOME ?? "", ".gbrain/serve"), FILE = join(home, "apple-notes-sync.json");
+  const home = join(process.env.HOME ?? "", ".gbrain/serve"), FILE = process.env.APPLE_NOTES_STATE ?? join(home, "apple-notes-sync.json");
   const base = (process.env.RECALL_URL ?? "http://localhost:3344").replace(/\/$/, "");
   const key = process.env.RECALL_KEY || (() => { try { return readFileSync(join(home, "apple-notes.key"), "utf8").trim(); } catch { return ""; } })();
   const url = key ? `${base}/k/${key}/api/save` : `${base}/api/save`;
   const who = process.env.RECALL_WHO ?? "";
-  const send: Send = async ({ title, text }) => {
+  const send: Send = async ({ id, title, text }) => {
     const form = new FormData();
     form.set("notes", `From Apple Notes: ${title}\n\n${text}`);
-    form.set("intake", "1"); // waits in Recall for a yes, ten at a time
+    form.set("intake", "1"); // filed and sorted on its own, like any connector's save
+    form.set("source", `apple-notes:${id}`); // an edited note replaces its own page instead of making a second one
     if (who) form.set("who", who);
     const r = await fetch(url, { method: "POST", body: form, signal: AbortSignal.timeout(60_000) });
     if (!r.ok) throw new Error(`Recall answered ${r.status} at ${base}${key ? "" : " (no save key set)"}`); // never the key
