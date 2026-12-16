@@ -346,6 +346,24 @@ test("Company Brain: on puts one save on the team board, off takes it off a shar
   expect(await boards.canFetch(c, "pat", "libraries/lee/files/lee-bar/1.jpg")).toBe(false); // lee's other saves stay theirs
 });
 
+// ── Personal items: voice notes and reflections (an imported Memoket or Granola archive) ──
+test("personal: never on a board, even in a shared project or as a meeting, unless switched on by hand", async () => {
+  const page = (lib: string, slug: string, fm: string, body = "") => write(`${lib}/projects/${slug}.md`, `---\ntitle: "${slug}"\nkind: note\nsaved: 2026-07-01\ntags: []\n${fm}---\n\n> ${slug}\n${body}`);
+  page("libraries/pat", "pat-voice", "project: frequency\npersonal: true\n");
+  page("libraries/pat", "pat-voice-meeting", "personal: true\n", "\n## Why I saved this\n\nMeeting from Granola: Voice note (2026-11-20).\n");
+  page("libraries/pat", "pat-voice-shared", "project: frequency\npersonal: true\ncompany: true\ncompany_why: hand\n");
+  const projects = await import("../app/projects.ts");
+  projects.invalidate(join(D, "libraries/pat"));
+  expect(projects.scanPages(join(D, "libraries/pat")).find((i) => i.id === "projects/pat-voice")?.personal).toBe(true);
+  boards.invalidate();
+  const c = await catalog();
+  const freq = (await boards.teamProject(c, "frequency"))!.items.map((i) => i.id);
+  expect(freq).not.toContain("pat:projects/pat-voice");        // a shared project doesn't show it
+  expect(freq).toContain("pat:projects/pat-voice-shared");     // the person's own switch does
+  const loose = (await boards.teamProject(c, boards.LOOSE))!.items.map((i) => i.id);
+  expect(loose).not.toContain("pat:projects/pat-voice-meeting"); // nor does looking like a meeting
+});
+
 // ── Agents reading the Company Brain (search_company, read_company_item, company_meetings) ──
 test("Company Brain for agents: one copy of a shared call, search across full text, read only what's on the board", async () => {
   const page = (lib: string, slug: string, fm: string, body = "") => write(`${lib}/projects/${slug}.md`, `---\ntitle: "${slug}"\nkind: note\nsaved: 2026-12-10\ntags: []\n${fm}---\n\n> ${slug}\n${body}`);

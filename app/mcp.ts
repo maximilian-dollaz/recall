@@ -89,6 +89,8 @@ const TOOLS = [
       content: { type: "string", description: "The whole piece of work, word for word: the artifact's or document's full text, Markdown, HTML or code. Saved as a file." },
       format: { type: "string", enum: ["markdown", "html", "text"], description: "What content is (default markdown). An HTML artifact is html." },
       url: { type: "string", description: "A link to save with it, if there is one (a published artifact's link, a source)." },
+      personal: { type: "boolean", description: "true for the person's own voice notes, journal entries and reflections: filed into their projects, never shown to their team or the Company Brain, and never held to ask Private or Shareable." },
+      date: { type: "string", description: "The day it was said or written, as YYYY-MM-DD, when that was before today (an old voice note or transcript). It is filed on that day and brings back no reminders." },
       meeting: { type: "object", description: "Set this when content is a meeting's transcript or notes (pasted from a phone, a notetaker, an email). It is then filed as a meeting and shared with the person's company team like their recorded meetings.",
         properties: { title: { type: "string", description: "The meeting's name, as in the calendar or notetaker." }, date: { type: "string", description: "The day it happened, YYYY-MM-DD." }, app: { type: "string", description: "Where it came from, like Granola, Otter, Fathom or Voice Memos." } }, required: ["title"] } }, required: ["note"] }, annotations: { readOnlyHint: false, destructiveHint: false } },
   { name: "waiting_on_me", description: "What Recall's own agents are waiting on the person for: each run's question and options, plus runs still working. Answer one with answer_agent.",
@@ -152,6 +154,8 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
       const note = str(args.note, 20_000); if (!note) return text("Write the note to save.", true);
       const f = new FormData(); f.set("notes", note); f.set("who", agent.slice(0, 40) || "Grok Bot");
       const url = str(args.url, 2000); if (/^https?:\/\//i.test(url)) f.append("url", url);
+      if (args.personal === true) f.set("personal", "1");
+      const day = str(args.date, 10); if (/^\d{4}-\d{2}-\d{2}$/.test(day)) f.set("date", day);
       const content = String(args.content ?? "").slice(0, 2_000_000);
       if (content.trim()) {
         const title = str(args.title, 120) || note.split("\n")[0];

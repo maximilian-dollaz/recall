@@ -25,6 +25,8 @@ import { isSoulPath, soulProxy } from "./soul.ts";
 import * as topics from "./topics.ts";
 import * as cues from "./cues.ts";
 import * as teach from "./teach.ts";
+import * as store from "./store.ts";
+import * as thoughts from "./thoughts.ts";
 import * as organize from "./organize.ts";
 import { join_ as joinDoor, joinPage, sessionEmail, page as doorPage, mintHandoff, helloDoor, helloManifest, startPair, pairPage, approvePair, pollPair } from "./door.ts";
 import { teamEntry, googleSignIn, signInPage, privacyPage } from "./google.ts";
@@ -63,7 +65,7 @@ const json = (data: unknown, status = 400) => Response.json(data, { status });
 const recent = new Map<string, string[]>(); // per person: recent searches (for "when we work on X")
 
 // ── Pages ──────────────────────────────────────────────────────────────────
-function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why | "kept-out" }) {
+function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why | "kept-out"; personal?: boolean; said_on?: string; thought?: string }) {
   const fm = [
     "---",
     `title: ${JSON.stringify(f.title)}`,
@@ -73,12 +75,15 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
     f.batch ? `batch: ${f.batch}` : null,
     f.duplicate_of ? `duplicate_of: ${f.duplicate_of}` : null,
     f.company === "kept-out" ? "company: false\ncompany_why: rule" : f.company ? `company: true\ncompany_why: ${f.company}` : null, // the Company Brain switch (company.ts)
+    f.personal ? "personal: true" : null, // only its owner sees it, whatever project it's in (board.ts)
     `kind: ${f.kind}`,
+    f.thought ? `thought: ${f.thought}` : null, // the kind of thought (thoughts.ts)
     `state: ${f.state ?? "idea"}`,
     f.bring_back ? `bring_back: ${f.bring_back}` : null,
     f.bring_back_when ? `bring_back_when: ${JSON.stringify(f.bring_back_when)}` : null,
     `tags: [${f.tags.map((t) => JSON.stringify(t)).join(", ")}]`,
-    `saved: ${today()}`,
+    `saved: ${f.said_on ?? today()}`, // something said long ago (an imported voice note) sits on the day it was said
+    f.said_on ? `imported: ${today()}` : null,
     `saved_at: ${new Date().toISOString()}`,
     `saved_via: app`,
     f.saved_by ? `saved_by: ${JSON.stringify(f.saved_by)}` : null,
@@ -96,7 +101,7 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
 
 // ── Save: instant acknowledge, background filing ───────────────────────────
 type Job = { source?: string; id: string; person: string; notes: string; url: string; keepLocal: boolean; remind: string; remindWhen: string; who: string; files: string[]; created: string; attempts?: number; privacyDecided?: boolean; project?: string; batch?: string; title?: string; device?: "phone" | "computer"; company?: boolean; preview?: string; heldTitle?: string;
-  /** A newer version of something already filed (a picked Drive file that was edited): it takes that page's place. */ replaces?: string };
+  /** A newer version of something already filed (a picked Drive file that was edited): it takes that page's place. */ replaces?: string; personal?: boolean; dated?: string };
 // Behind the person's Google sign-in: fetched from here, these are only ever the sign-in page.
 const SIGNED_IN = /^https:\/\/(docs|drive)\.google\.com\//i;
 
@@ -223,6 +228,11 @@ async function save(req: Request, person: Person) {
   const who = (rawWho.match(/^(.+?)[’']s\b/)?.[1] ?? rawWho.replace(/\s+(iPhone|iPad|phone)$/i, "")).trim().slice(0, 40) || person.name;
   const remind = String(form.get("remind") ?? "2m");
   const remindWhen = remind === "when" ? String(form.get("remind_when") ?? "").trim() : "";
+  // Personal: the person's own voice notes and reflections. Filed into their projects like anything else, but never on a
+  // team board or in the Company Brain unless they switch it on by hand, and never held for "Private or Shareable?".
+  const personal = /^(1|true|on|yes)$/i.test(String(form.get("personal") ?? ""));
+  // The day something was said, for an archive brought in later (Memoket, Granola): the page sits on that day.
+  const dated = /^\d{4}-\d{2}-\d{2}$/.test(String(form.get("date") ?? "").trim()) && !isNaN(Date.parse(String(form.get("date")).trim())) ? String(form.get("date")).trim() : undefined;
   const pageTitle = String(form.get("title") ?? "").trim().slice(0, 300); // the browser tab's own title (the extension sends it)
   const uploads = form.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
   if (shared && !sharedLink) {
@@ -281,7 +291,7 @@ async function save(req: Request, person: Person) {
   // Phone or computer: only matters with RECALL_USE_COMPUTERS on (librarian.ts engineFor); otherwise Claude reads every save. The shortcut's
   // key says so when it was made for a Mac; else the device name the shortcut sends ("Max's iPhone"); else the browser.
   const device: Job["device"] = (req.headers.get("x-recall-device") as Job["device"]) || (/iPhone|iPad|iPod/i.test(rawWho) ? "phone" : /\b(Mac|MacBook|iMac)\b/i.test(rawWho) ? "computer" : deviceKind(req.headers.get("user-agent") ?? "") as Job["device"]);
-  const job: Job = { id, person: person.id, device, notes, url, keepLocal, remind, remindWhen, who, files: saved, created: new Date().toISOString(), project: project ?? (named.length === 1 ? named[0].id : undefined), title: pageTitle || undefined, batch: batch ?? (links.length > 1 ? `${person.id}-${id}` : undefined) };
+  const job: Job = { id, person: person.id, device, notes, url, keepLocal, remind, remindWhen, who, files: saved, created: new Date().toISOString(), project: project ?? (named.length === 1 ? named[0].id : undefined), title: pageTitle || undefined, batch: batch ?? (links.length > 1 ? `${person.id}-${id}` : undefined), ...(personal ? { personal: true, privacyDecided: true } : {}), ...(dated ? { dated } : {}) };
   if (pastedMeeting) job.source = "meeting:pasted"; // filed as a meeting; a call that reads personal still asks Private or Shareable
   await Bun.write(join(inboxDir(person), `${id}.json`), JSON.stringify(job));
   // Every further link becomes its own save with the same words, shown together on the board.
@@ -308,6 +318,7 @@ async function process(job: Job, person: Person) {
   if (job.url && !SIGNED_IN.test(job.url) && await publicUrl(job.url)) { const e = await extractUrl(job.url).catch(() => null); if (e) { kind = "link"; title = e.title ?? title; body += (body ? "\n\n" : "") + e.text; } }
   // A sign-in wall's title ("Instagram: Log in") or none: the title the person's browser showed.
   if (job.title && (!title || /\b(sign[ -]?in|log ?in)\b/i.test(title))) title = job.title;
+  if (projects.VOICE_APPS.test(job.who ?? "") && (kind === "document" || kind === "other" || kind === "note")) kind = "voice";
   const whole = stripSecrets(body); // the page keeps 200k characters; the pieces read up to 1M
   body = whole.slice(0, 200_000);
 
@@ -338,10 +349,13 @@ async function process(job: Job, person: Person) {
     return;
   }
   const shelf = catalog.shelves.find((s) => s.id === filing.shelf)!;
-  const finalTitle = job.title && SIGNED_IN.test(job.url) ? job.title : title && filing.confidence < 0.6 ? title : filing.title;
+  const finalTitle = job.title && (SIGNED_IN.test(job.url) || job.personal) ? job.title : title && filing.confidence < 0.6 ? title : filing.title;
   // An update of a living file keeps its page (same address, links and project); anything else gets a new one.
   const updating = !!job.replaces && /^[\w-]+\/[\w.-]+$/.test(job.replaces);
-  const slug = updating ? job.replaces! : `${shelf.id}/${today()}-${slugify(finalTitle)}-${job.id.slice(-6)}`; // the job id keeps same-day, same-title saves apart
+  const slug = updating ? job.replaces! : `${shelf.id}/${job.dated ?? today()}-${slugify(finalTitle)}-${job.id.slice(-6)}`; // the job id keeps same-day, same-title saves apart
+  // An archive (said before today, brought in now): filed and findable, but quiet. No reminders, no "when should this
+  // come back?" questions and no Remind lines from hundreds of old notes at once.
+  const archive = !!job.dated && job.dated < today();
   const rel = job.files.map((p) => p.replace(ROOT + "/", ""));
   // The note's "when to resurface" wins over the form's default; an explicit form choice wins over both.
   let remindWhen = job.remindWhen;
@@ -368,7 +382,11 @@ async function process(job: Job, person: Person) {
   const inferred = guess && !spokenProject && guessed && !mentioned && (filing.project_confidence ?? 0.5) >= 0.4 ? guessed : undefined;
   const candidate = spokenProject ?? (mentioned ? filing.project : inferred?.name);
   const isNew = !chosen && !!candidate && !projects.matchProject(catalog, candidate) && !projects.projectsOf(catalog).some((x) => x.id === slugify(candidate));
-  const project = chosen ?? await projects.resolveProject(catalog, candidate);
+  // Projects come from trends (Max, 16 Dec 2026): a new project the librarian thought of for one save isn't made here.
+  // The save joins the pool with that name as a hint, and organize.ts proposes the project once several point to it.
+  // Meetings keep their own flow below; a project the person named is always made.
+  const heldNew = isNew && !spokenProject && !job.source?.startsWith("meeting:") ? candidate : undefined;
+  const project = chosen ?? (heldNew ? undefined : await projects.resolveProject(catalog, candidate));
   // A copy of something already filed (the same picture or link): say so on the page, and ask once.
   const dup = job.keepLocal ? undefined : dupes.duplicateOf(person.dir, ROOT, job.files, job.url || undefined);
 
@@ -377,9 +395,9 @@ async function process(job: Job, person: Person) {
   } else {
     // The Company Brain: switched on while it waited in Clarify, asked for in the person's words or in the thing
     // itself ("Save to Company Brain"), or a meeting (company.ts). The care rule already made distress private.
-    const toCompany = job.company ? "hand" as const : company.decide({ notes, body: whole, meeting: !!job.source?.startsWith("meeting:"), title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
+    const toCompany = job.company ? "hand" as const : company.decide({ notes, body: job.personal ? "" : whole, meeting: !job.personal && !!job.source?.startsWith("meeting:"), title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
-    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany });
+    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
     // Apple Notes are the person's own thinking: in their library (Find and their own agents read it), never on the team
     // board by itself, even when sorted into a shared project. The note's own words ("save to Company Brain") or the
     // switch on the item still put it there.
@@ -392,18 +410,18 @@ async function process(job: Job, person: Person) {
     // Remind reads every new note, meeting and voice note with real text: lines worth living, and things to make real.
     // A typed note, or a voice note from the shortcut, keeps its words in the note itself, not the body: read both.
     const said = [job.notes, whole].filter(Boolean).join("\n\n");
-    if (!care && kind !== "image" && kind !== "video" && said.length >= 120 && (remind.on(person.dir) || await isOwner(person).catch(() => false)))
+    if (!care && !archive && kind !== "image" && kind !== "video" && said.length >= 120 && (remind.on(person.dir) || await isOwner(person).catch(() => false)))
       sparksFrom(person, slug, finalTitle, said).catch((e) => console.error(`[remind] ${person.id}: ${String(e).slice(0, 200)}`));
-    if (!care && kind !== "image" && kind !== "video") await pieces.queue(person, { id: job.id, slug, title: finalTitle, notes, project: project?.id, who: job.who || undefined, body: whole.slice(0, 1_000_000), engine: engineFor(person.id, job) });
+    if (!care && kind !== "image" && kind !== "video" && Bun.env.RECALL_PIECES === "1") await pieces.queue(person, { id: job.id, slug, title: finalTitle, notes, project: project?.id, who: job.who || undefined, body: whole.slice(0, 1_000_000), engine: engineFor(person.id, job), personal: job.personal, dated: job.dated });
   }
   const itemId = job.keepLocal ? `vault:${job.id}` : slug;
-  if ((bringBack || remindWhen) && !care) await addReminder(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, local: job.keepLocal, saved: today(), due: bringBack, when: remindWhen || undefined });
+  if ((bringBack || remindWhen) && !care && !archive) await addReminder(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, local: job.keepLocal, saved: today(), due: bringBack, when: remindWhen || undefined });
   if (filing.proposed_shelf && filing.confidence < 0.5) await noteProposal(catalog, filing.proposed_shelf, itemId, job.notes.slice(0, 120));
   const thumb = rel.find((f) => VISUAL.test(f));
   // An action: the librarian says so, or the words do ("I need to email…", "follow up with…", "call…").
   const actionWords = /\b(need to|have to|got to|must|should (?:email|call|text|send|ask|book|buy|follow)|remind me to|follow up|to-?do|action item|email|call|text|send|book|schedule)\b/i.test(notes);
   const saidWhen = saidDate || /\b(remind me|bring (this|it) back|come back|when we)\b/i.test(notes); // only what the person said counts, not the librarian's guess
-  if ((filing.action || actionWords) && !saidWhen && !care && !updating)
+  if ((filing.action || actionWords) && !saidWhen && !care && !updating && !archive)
     await cues.add(person.dir, { kind: "when", item: itemId, title: finalTitle, snippet: filing.summary, thumb, question: "This sounds like something to do. When should it come back?",
       options: [{ id: "tomorrow", label: "Tomorrow" }, { id: "week", label: "Next week" }, { id: "month", label: "In a month" }, { id: "never", label: "No reminder" }] });
   // Meetings arrive by the hundred: one question per new project the librarian made, not one per meeting,
@@ -416,24 +434,20 @@ async function process(job: Job, person: Person) {
       question: `Recall made a new project, "${project.name}", from ${n} meeting${n === 1 ? "" : "s"}. Keep it?`,
       options: [{ id: "keep", label: `Keep "${project.name}"` }, ...others.map((o) => ({ id: `to:${o.id}`, label: `Move to ${o.name}` })), { id: "none", label: "Not a project" }] }));
   } else if (meeting && !project && !job.keepLocal && !care) {
-    await organize.note(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, tags: filing.tags });
+    await organize.note(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, tags: filing.tags, meeting: true });
   }
   if (!meeting && project && isNew && !spokenProject && !job.keepLocal && !care && !updating) {
     const others = projects.projectsFor(person.dir, catalog).filter((x) => x.id !== project.id).slice(0, 3);
-    await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: filing.summary, thumb, question: `The librarian started a new project for this: "${project.name}". Keep it?`,
+    await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: filing.summary, thumb, project: project.id, question: `The librarian started a new project for this: "${project.name}". Keep it?`,
       options: [{ id: "keep", label: `Keep "${project.name}"` }, ...others.map((o) => ({ id: `to:${o.id}`, label: `Move to ${o.name}` })), { id: "none", label: "No project" }] });
   }
   if (!meeting && !job.keepLocal && !care && !chosen && !updating) {
-    const mine = projects.projectsFor(person.dir, catalog);
-    const offer = (ids: string[]) => [...new Set(ids)].map((pid) => projects.projectsOf(catalog).find((x) => x.id === pid)).filter(Boolean).slice(0, 4) as projects.Project[];
     if (inNotes.length > 1)
       await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: filing.summary, thumb, question: `You named ${inNotes.map((x) => x.name).join(" and ")}. Which one is this for?`,
         options: [{ id: "keep", label: inNotes[0].name }, ...inNotes.slice(1, 4).map((o) => ({ id: `to:${o.id}`, label: o.name }))] });
-    else if (!project && !dup) {
-      const choices = offer([...projects.projectsOf(catalog).filter((x) => x.team).map((x) => x.id), ...mine.map((x) => x.id)]);
-      await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: job.notes.slice(0, 160) || filing.summary, thumb, question: "Which project is this for?",
-        options: [...choices.map((o) => ({ id: `to:${o.id}`, label: o.name })), ...(free && !projects.generic(free) ? [{ id: `new:${free}`, label: `New: ${free.replace(/\b\w/g, (c) => c.toUpperCase())}` }] : []), { id: "none", label: "No project" }] });
-    }
+    // Nowhere to put it yet: it joins the pool, where buckets form from what keeps coming up (organize.ts).
+    else if (!project && !dup) await organize.note(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, tags: filing.tags, hint: heldNew ?? (free && !projects.generic(free) ? free : undefined) });
+
   }
   // "Right place?": Recall placed it in a project it already knew, nobody named one. Asked every time at first, then
   // less as that project earns trust; every guess is remembered so a move in Find teaches as well.
@@ -444,7 +458,7 @@ async function process(job: Job, person: Person) {
     if (teach.shouldAsk(person.dir, ownGuess.id, sure)) {
       const others = projects.projectsFor(person.dir, catalog).filter((x) => x.id !== ownGuess.id).slice(0, 3);
       await cues.add(person.dir, { kind: "check", item: itemId, title: finalTitle, snippet: filing.summary, thumb, project: ownGuess.id,
-        question: `Recall put this in ${ownGuess.name}. Right place?`,
+        question: `Recall put this in ${projects.fullName(catalog, ownGuess)}. Right place?`,
         options: [{ id: "right", label: "Right" }, ...others.map((o) => ({ id: `to:${o.id}`, label: o.name })), { id: "none", label: "No project" }] });
     }
   }
@@ -538,12 +552,79 @@ setInterval(() => refreshDrive().catch(() => {}), Number(Bun.env.DRIVE_REFRESH_M
 async function organizeAll() {
   const people = await listPeople();
   for (const email of Object.keys(people.people)) {
-    const p = await whoIs("127.0.0.1", email); if (!p || organize.waiting(p.dir) < 3) continue;
+    const p = await whoIs("127.0.0.1", email); if (!p) continue;
+    // The first time: what was filed before buckets formed by themselves joins the pool.
+    const pages = projects.scanPages(p.dir).filter((it) => projects.isSavedItem(it.id));
+    await organize.backfill(p.dir, pages.filter((it) => !it.project)).catch((e) => console.error(`[organize] backfill ${p.id}: ${String(e).slice(0, 200)}`));
+    await organize.prune(p.dir, new Set(pages.map((it) => it.id))).catch(() => {});
+    await cues.wholeItems(p.dir, projects.pieceMap(p.dir)).catch(() => {}); // cards about pieces now ask about the whole item
+    // Written down once, so the note's own page says where it lives (and "No project" on it sticks).
+    for (const it of pages.filter((x) => x.inherited && x.project)) await setItemProject(p, it.id, it.project!, false).catch(() => {});
+    await organize.drop(p.dir, pages.filter((it) => it.project).map((it) => it.id)).catch(() => {}); // placed (or placed through its pieces): stops waiting
+    { const all = projects.projectsOf(await loadCatalog());
+      await cues.pruneOptions(p.dir, new Set(all.map((x) => x.id))).catch(() => {});
+      // A project that has its place (in an area, or an area itself) has answered its own "Keep it?".
+      for (const x of all.filter((q) => q.parent || q.area)) await cues.settleProject(p.dir, x.id, x.name).catch(() => {}); }
+    await askAreas(p).catch((e) => console.error(`[areas] ${p.id}: ${String(e).slice(0, 200)}`));
+    // Each loose note on its own first (zero gaps): placed where it clearly fits, with a "Right place?" to confirm.
+    { const cat = await loadCatalog(); const loose = projects.scanPages(p.dir).filter((it) => projects.isSavedItem(it.id) && !it.project && !organize.isAside(p.dir, it.id));
+      const placed = loose.length ? await usage.withPerson(p.id, () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.place(p.dir, cat, loose))).catch((e) => { console.error(`[place] ${p.id}: ${String(e).slice(0, 200)}`); return []; }) : [];
+      const back = new Set<string>();
+      for (const x of placed) { const it = loose.find((q) => q.id === x.id); const pr = projects.projectsOf(cat).find((q) => q.id === x.project); if (!it || !pr) continue;
+        await setItemProject(p, it.id, pr.id, false).catch(() => {}); back.add(it.id); await organize.drop(p.dir, [it.id]);
+        await teach.guessed(p.dir, it.id, pr.id, x.sure).catch(() => {});
+        await cues.add(p.dir, { kind: "check", item: it.id, title: it.title, snippet: it.summary, thumb: it.thumb, project: pr.id, question: `Recall put this in ${projects.fullName(cat, pr)}. Right place?`, options: [{ id: "right", label: "Right" }, { id: "none", label: "No project" }] }); }
+      // What fits nowhere waits in the pool for a trend, with a fresh set of looks.
+      for (const it of loose.filter((q) => !back.has(q.id))) await organize.note(p.dir, { id: it.id, title: it.title, summary: it.summary, tags: it.tags });
+      if (placed.length) console.log(`[place] ${p.id}: ${placed.length} loose notes placed (${loose.length - placed.length} still loose)`); }
+    if (organize.waiting(p.dir) < 3) continue;
     const catalog = await loadCatalog();
     await usage.withPerson(p.id, () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.organize(p.dir, catalog))).catch((e) => console.error(`[organize] ${p.id}: ${String(e).slice(0, 200)}`));
   }
 }
+// Zero gaps (Max, 16 Dec 2026): a project that sits in no area of life gets one question, "Which area?", for the
+// owner who set the areas. "Leave it" is remembered, so it isn't asked again.
+const areaKept = (dir: string) => join(dir, "area-kept.json");
+async function askAreas(p: Person) {
+  if (!(await isOwner(p).catch(() => false))) return;
+  const cat = await loadCatalog(); const all = projects.projectsOf(cat); const areas = all.filter((x) => x.area);
+  if (!areas.length) return;
+  const kept = new Set(store.read<string[]>(areaKept(p.dir), []));
+  const waiting = new Set((await cues.list(p.dir)).filter((c) => c.item.startsWith("area:")).map((c) => c.item));
+  const pages = projects.scanPages(p.dir);
+  for (const x of all) {
+    if (x.area || x.parent || x.team || kept.has(x.id) || waiting.has(`area:${x.id}`)) continue;
+    const its = pages.filter((it) => it.project === x.id); if (!its.length) continue;
+    await cues.add(p.dir, { kind: "project", item: `area:${x.id}`, items: its.slice(0, 12).map((it) => it.id), title: x.name, snippet: `${its.length} ${its.length === 1 ? "save" : "saves"}: ${its.slice(0, 3).map((it) => it.title).join(", ")}`,
+      thumb: its.find((it) => it.thumb)?.thumb, project: x.id, question: `Which area of your life does "${x.name}" belong to?`,
+      options: [...areas.map((a) => ({ id: `in:${a.id}`, label: a.name })), { id: "own", label: "Its own area" }, { id: "keep", label: "Leave it" }] });
+  }
+}
 setInterval(() => organizeAll().catch(() => {}), 5 * 60_000);
+// Kinds of thought for notes saved before they existed (thoughts.ts): a few dozen every 5 minutes, per person.
+const thoughtsTried = (dir: string) => join(dir, "thoughts-tried.json");
+async function thoughtsTick() {
+  for (const p of await allPeople()) {
+    const tried = new Set(store.read<string[]>(thoughtsTried(p.dir), []));
+    const todo = projects.scanPages(p.dir).filter((it) => projects.isSavedItem(it.id) && !it.thought && !tried.has(it.id) && !["image", "video", "link"].includes(it.kind)).slice(0, 40);
+    if (!todo.length) continue;
+    const scope = gb.scopeFor(p.source);
+    const notes = todo.map((it) => { let text = ""; try { text = readFileSync(join(p.dir, `${it.id}.md`), "utf8").replace(/^---[\s\S]*?\n---\n?/, "");
+      // The words themselves: past an imported file's own header, straight to its transcript when it has one.
+      text = text.replace(/(^|\n)---\n(?:[a-z_]+:[^\n]*\n)+---\n*/gi, "$1"); const tr = text.split(/^## Transcript\s*$/m)[1]; if (tr) text = tr;
+      text = text.replace(/^(#+ .*|> .*|Saved by .*|Date: .*|## \w+.*)$/gm, "").replace(/\[[\d:]+\]\s*([A-Z]:\s*)?/g, "").replace(/\n{2,}/g, "\n").trim(); } catch {} return { id: it.id, title: it.title, text: text || it.summary }; });
+    const kinds = await usage.withPerson(p.id, () => withEngine({ kind: "claude" }, () => thoughts.classify(notes))).catch((e) => { console.error(`[thoughts] ${p.id}: ${String(e).slice(0, 160)}`); return null; });
+    if (!kinds) continue;
+    for (const [id, k] of Object.entries(kinds.kinds)) {
+      const page = await gb.getPage(scope, id).catch(() => null); const content: string = page?.content ?? page?.markdown ?? ""; if (!content.startsWith("---")) continue;
+      await gb.putPage(scope, id, content.replace(/^(---\n[\s\S]*?)\n---/, `$1\nthought: ${k}\n---`)).catch(() => {});
+    }
+    await store.update<string[]>(thoughtsTried(p.dir), [], (l) => [...new Set([...l, ...kinds.answered])]);
+    projects.invalidate(p.dir);
+    console.log(`[thoughts] ${p.id}: ${Object.keys(kinds.kinds).length} of ${todo.length} notes got a kind (${kinds.answered.length} answered)`);
+  }
+}
+setInterval(() => thoughtsTick().catch((e) => console.error(`[thoughts] ${String(e).slice(0, 160)}`)), 2 * 60_000);
 // Remind: the moments worth living come back to the person's phone (remind.ts). Checked every 5 minutes.
 async function sparksFrom(person: Person, slug: string, title: string, text: string) {
   const date = text.match(/^Date: (\d{4}-\d{2}-\d{2})/m)?.[1] ?? today();
@@ -655,8 +736,11 @@ async function find(person: Person, q: string) {
   const tagCount = new Map<string, { n: number; rare: number; page: any }>();
   tagHits.forEach((rows) => { const rare = (rows as any[]).length <= 3 ? 1 : 0; for (const p of rows as any[]) { const e = tagCount.get(p.slug) ?? { n: 0, rare: 0, page: p }; e.n++; e.rare += rare; tagCount.set(p.slug, e); } });
   const byTag = [...tagCount.entries()].sort((a, b) => (b[1].rare * 2 + b[1].n) - (a[1].rare * 2 + a[1].n)).map(([slug, e]) => ({ slug, title: e.page.title ?? slug, type: e.page.type, chunk_text: e.page.summary ?? "", score: e.rare * 2 + e.n } as gb.Hit));
+  // A piece of a long item answers for its whole item: the result is the item, with the passage that matched (Max, 16 Dec).
+  const pages = new Map(projects.scanPages(person.dir).map((it) => [it.id, it])); const pm = projects.pieceMap(person.dir);
+  const whole = (h: gb.Hit): gb.Hit => { const of = pm.get(h.slug); const src = of ? pages.get(of) : undefined; return src ? { ...h, slug: src.id, title: src.title } : of ? { ...h, slug: of } : h; };
   const seen = new Set<string>(); const lib: gb.Hit[] = [];
-  for (const h of [...byTag.filter((h) => (h.score ?? 0) >= 2), ...sem, ...byTag, ...kw]) if (!seen.has(h.slug)) { seen.add(h.slug); lib.push(h); }
+  for (const h0 of [...byTag.filter((h) => (h.score ?? 0) >= 2), ...sem, ...byTag, ...kw]) { const h = whole(h0); if (!seen.has(h.slug)) { seen.add(h.slug); lib.push(h); } }
   const local = vaultFor(person.dir).search(stripped, 6);
   const v = (x: any) => ({ id: `vault:${x.id}`, title: x.title, snippet: x.summary || x.notes.slice(0, 200), local: true, score: 1, thumb: x.files.find((f: string) => VISUAL.test(f)) });
   const top = lib.slice(0, 10);
@@ -719,7 +803,7 @@ async function recentMeetings(person: Person, limit: number) {
     const c: string = pg.content ?? pg.markdown ?? "";
     if (!/^From (Granola|Otter)\b/m.test(c) && !/^tags:[\s\S]*?\bmeeting\b/m.test(c)) return null;
     const fm = c.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
-    return { id: slug, title: fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^"|"$/g, "") || pg.title || slug,
+    return { id: slug, title: fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^(["'])(.*)\1$/, "$2") || pg.title || slug,
       date: c.match(/^Date: (\d{4}-\d{2}-\d{2})/m)?.[1] ?? fm.match(/^saved: *'?([\d-]+)/m)?.[1] ?? "",
       with: c.match(/^With: (.+?)\s*$/m)?.[1], summary: c.replace(/^---[\s\S]*?\n---\n?/, "").match(/^> (.+)$/m)?.[1] };
   }));
@@ -751,17 +835,20 @@ async function item(person: Person, id: string): Promise<any> {
   const p = await gb.getPage(gb.scopeFor(person.source), id).catch(() => null); if (!p) return null;
   const content: string = p.content ?? p.markdown ?? "";
   const fm = content.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
-  const get = (k: string) => fm.match(new RegExp(`^${k}: *(.*)$`, "m"))?.[1]?.replace(/^"|"$/g, "") ?? "";
+  // Read the frontmatter as YAML ("title: >-" and 'Max''s' are YAML, not text); a line match only if it won't parse.
+  let parsed: any = null; try { parsed = Bun.YAML.parse(fm); } catch {}
+  const get = (k: string) => parsed && parsed[k] != null && typeof parsed[k] !== "object" ? String(parsed[k] instanceof Date ? (parsed[k] as Date).toISOString().slice(0, 10) : parsed[k]).trim()
+    : fm.match(new RegExp(`^${k}: *(.*)$`, "m"))?.[1]?.replace(/^(["'])(.*)\1$/, "$2") ?? "";
   const files = fmList(fm, "files");
   const tags = fmList(fm, "tags");
   // A piece of a long item: say which item, and the passage, so the page can open the whole at that spot.
   const from = pieces.origin(fm);
-  const fromTitle = from ? await gb.getPage(gb.scopeFor(person.source), from.of).then((s: any) => (s?.content ?? "").match(/^title: *(.*)$/m)?.[1]?.replace(/^"|"$/g, "") || s?.title).catch(() => undefined) : undefined;
-  return { id, title: get("title") || p.title || id, shelf: get("shelf") || id.split("/")[0], tags, summary: "", local: false, state: get("state") || "idea",
+  const fromTitle = from ? await gb.getPage(gb.scopeFor(person.source), from.of).then((s: any) => (() => { const f = (s?.content ?? "").match(/^---\n([\s\S]*?)\n---/)?.[1] ?? ""; try { const t = Bun.YAML.parse(f)?.title; if (t) return String(t); } catch {} return s?.title; })()).catch(() => undefined) : undefined;
+  return { id, title: (get("title") || p.title || id).replace(/''/g, "'"), shelf: get("shelf") || id.split("/")[0], tags, summary: "", local: false, state: get("state") || "idea",
     from: from && fromTitle ? { id: from.of, title: fromTitle, quote: content.match(/## The passage\n\n([\s\S]*?)\n\n## From/)?.[1]?.trim() } : undefined,
     bring_back: describeReminder({ due: get("bring_back") || undefined, when: get("bring_back_when") || undefined }),
     markdown: content.replace(/^---[\s\S]*?\n---\n?/, ""), files, url: get("url"), project: get("project") || undefined,
-    projectName: get("project") ? projects.projectsOf(await loadCatalog()).find((x) => x.id === get("project"))?.name : undefined,
+    projectName: await (async () => { if (!get("project")) return undefined; const c = await loadCatalog(); const x = projects.projectsOf(c).find((q) => q.id === get("project")); return x ? projects.fullName(c, x) : undefined; })(),
     company: await companyOf(person, { ...company.read(content), title: get("title") || id, tags, notes: content.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim(), project: get("project") || undefined, text: content, shelf: get("shelf") || id.split("/")[0], kind: get("kind") }) };
 }
 
@@ -789,7 +876,7 @@ async function setCompany(person: Person, ids: string[], on: boolean) {
     const p = await gb.getPage(scope, id).catch(() => null); if (!p) continue;
     const content: string = p.content ?? p.markdown ?? "";
     const fm = content.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
-    const was = company.read(content); const tags = fmList(fm, "tags"); const title = fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^"|"$/g, "") || id;
+    const was = company.read(content); const tags = fmList(fm, "tags"); const title = fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^(["'])(.*)\1$/, "$2") || id;
     const notes = content.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim() ?? "";
     if (typeof was.company === "boolean" && was.company === on) { done.push(id); continue; }
     await gb.putPage(scope, id, company.mark(content, on, "hand")); done.push(id);
@@ -851,6 +938,7 @@ async function resolveCue(person: Person, id: string, option: string) {
   // Delete: what the card is about never enters the library (it goes to Trash, with Undo), and the card goes.
   if (option === "delete") {
     const c = (await cues.list(person.dir)).find((x) => x.id === id); if (!c) return json({ error: "That question was already answered." }, 404);
+    if (c.item.startsWith("area:")) return json({ error: "This card is about a whole project; open the project to delete what's in it." }, 409);
     const r = await trash.deleteItems(person, cueItems(c), findDeps);
     if (!r.deleted.length) return json({ error: r.refused[0]?.why ?? "Couldn't delete it. Try again in a moment." }, 409);
     await cues.take(person.dir, id); if (c.items) await organize.drop(person.dir, c.items);
@@ -878,11 +966,18 @@ async function resolveCue(person: Person, id: string, option: string) {
     else if (option.startsWith("to:")) await setItemProject(person, c.item, option.slice(3));
     else if (option.startsWith("name:")) { const t = await projects.resolveProject(await loadCatalog(), option.slice(5).trim()); if (t) await setItemProject(person, c.item, t.id); }
     else if (option === "none") await setItemProject(person, c.item, null);
+  } else if (c.kind === "project" && c.item.startsWith("area:")) {
+    const pid = c.item.slice(5);
+    if (option.startsWith("in:")) await projects.placeIn(pid, option.slice(3));
+    else if (option === "own") await projects.placeIn(pid, null);
+    else await store.update<string[]>(areaKept(person.dir), [], (l) => [...new Set([...l, pid])]);
+    if (option !== "keep") { const x = projects.projectsOf(await loadCatalog()).find((q) => q.id === pid); if (x) await cues.settleProject(person.dir, pid, x.name); }
+    for (const q of await allPeople()) projects.invalidate(q.dir); boards.invalidate();
   } else if (c.kind === "project") {
     // A group question answers for every item in it; "name:" is a project typed or spoken on the card, "new:" one offered.
     const items = c.items ?? [c.item];
     let target: string | null | undefined;
-    if (option.startsWith("new:") || option.startsWith("name:")) target = (await projects.resolveProject(await loadCatalog(), option.replace(/^(new|name):/, "").trim()))?.id ?? undefined;
+    if (option.startsWith("new:") || option.startsWith("name:")) { const [nm, area] = option.replace(/^(new|name):/, "").split("@"); target = (await projects.createIn(await loadCatalog(), nm.trim(), area))?.id ?? undefined; }
     else if (option.startsWith("to:")) target = option.slice(3);
     else if (option === "none") target = null;
     if (target !== undefined) for (const it of items) await setItemProject(person, it, target);
@@ -892,7 +987,7 @@ async function resolveCue(person: Person, id: string, option: string) {
 }
 
 /** Put a filed item in another project (or none): rewrite its page's project line and project tag. */
-async function setItemProject(person: Person, slug: string, projectId: string | null) {
+async function setItemProject(person: Person, slug: string, projectId: string | null, teaches = true) {
   const scope = gb.scopeFor(person.source);
   const p = await gb.getPage(scope, slug); const content: string = p.content ?? p.markdown ?? "";
   const old = content.match(/^---[\s\S]*?^project: *([^\n]*)$/m)?.[1]?.trim();
@@ -902,7 +997,7 @@ async function setItemProject(person: Person, slug: string, projectId: string | 
   await gb.putPage(scope, slug, md);
   // Every placement by the person teaches the sorter where things like this go (teach.ts).
   const fm = content.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? ""; let meta: any = {}; try { meta = Bun.YAML.parse(fm) ?? {}; } catch {}
-  await teach.learn(person.dir, { item: slug, title: String(meta.title ?? slug), summary: content.match(/^> (.+)$/m)?.[1] ?? "", tags: Array.isArray(meta.tags) ? meta.tags.map(String) : [] }, projectId).catch((e) => console.error(`[teach] ${String(e).slice(0, 160)}`));
+  if (teaches) await teach.learn(person.dir, { item: slug, title: String(meta.title ?? slug), summary: content.match(/^> (.+)$/m)?.[1] ?? "", tags: Array.isArray(meta.tags) ? meta.tags.map(String) : [] }, projectId).catch((e) => console.error(`[teach] ${String(e).slice(0, 160)}`));
   await cues.forgetKind(person.dir, slug, "check"); // placed by hand: the "Right place?" is answered
   if (old) await gb.removeTag(scope, slug, `project:${old}`).catch(() => {});
   if (projectId) await gb.addTag(scope, slug, `project:${projectId}`).catch(() => {});
@@ -1301,7 +1396,7 @@ const routed = Bun.serve({
     "/api/proposal": { POST: withPerson(async (req, p) => { const b = await req.json(); return decideProposal(p, b.name, b.action, b.description); }) },
     "/api/shelves": async () => json(await loadCatalog(), 200),
     "/api/index": withPerson(async (_req, p) => json({ items: await indexFor(p) }, 200)),
-    "/api/projects": withPerson(async (_req, p) => json({ projects: projects.projectsFor(p.dir, await loadCatalog()).map((r) => ({ ...r, shared: boards.isShared(r.id, p.id) })) }, 200)),
+    "/api/projects": withPerson(async (_req, p) => { const cat = await loadCatalog(); return json({ projects: projects.projectsFor(p.dir, cat).map((r) => ({ ...r, shared: boards.isShared(r.id, p.id), area: !!projects.projectsOf(cat).find((q) => q.id === r.id)?.area, kids: projects.childrenOf(cat, r.id).map((k) => ({ id: k.id, name: k.name })) })) }, 200); }),
     "/api/share": { POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({})) as any; const r = await share.create(p, String(b.project ?? ""), Array.isArray(b.items) ? b.items.map(String) : null); return json(r, (r as any).error ? 404 : 200); }) },
     "/api/recipients": { GET: withPerson(async (_req, p) => json(share.recipients(p), 200)), POST: withPerson(async (req, p) => json(share.remember(p, await req.json().catch(() => ({}))), 200)) },
     "/api/share/email": { POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({})) as any; const r = await share.emailLink(p, String(b.token ?? ""), String(b.to ?? "").trim()); return json(r, (r as any).error ? 400 : 200); }) },
@@ -1315,8 +1410,13 @@ const routed = Bun.serve({
       const on = (id: string) => { if (id.startsWith("pending:")) { for (const f of ["held", "inbox"]) { try { return !!JSON.parse(readFileSync(join(p.dir, f, `${id.slice(8)}.json`), "utf8")).company; } catch {} } return false; }
         const it = pages.get(id); if (!it) return false;
         return company.isOn(it, rules, () => { let t = ""; try { t = readFileSync(join(p.dir, `${it.id}.md`), "utf8"); } catch {} return company.judge({ person: p.id, kind: it.kind, title: it.title, tags: it.tags, notes: it.notes, text: t, project: it.project, shelf: it.id.split("/")[0] }, rules, facts); }); };
-      const pnames = new Map(projects.projectsOf(await loadCatalog()).map((x) => [x.id, x.name]));
-      return json({ learning: teach.stats(p.dir), cues: (await cues.list(p.dir)).map((c) => ({ ...c, open: cueItems(c), ...(c.project ? { projectName: pnames.get(c.project) ?? c.project } : {}), ...(c.items ? { itemTitles: c.items.map((i) => titles.get(i) ?? i) } : {}),
+      const cat0 = await loadCatalog();
+      // Where each save sits right now (Max, 16 Dec): its area › project, and what kind of save it is, so a move can be judged.
+      const projOf = (id?: string) => { if (!id) return null; const x = projects.projectsOf(cat0).find((q) => q.id === id); return x ? projects.fullName(cat0, x) : null; };
+      const whereNow = (id: string) => { if (id.startsWith("pending:")) return { pending: true };
+        const it = pages.get(id); if (!it) return null;
+        return { p: projOf(it.project), kind: it.kind, meeting: it.kind === "meeting" || (it.tags ?? []).includes("meeting") }; };
+      return json({ learning: teach.stats(p.dir), cues: (await cues.list(p.dir)).map((c) => ({ ...c, open: cueItems(c), ...(c.project ? { projectName: (() => { const all = projects.projectsOf(cat0); const x = all.find((q) => q.id === c.project); return x ? projects.fullName(cat0, x) : c.project; })() } : {}), ...(c.items ? { itemTitles: c.items.map((i) => titles.get(i) ?? i), itemSnips: c.items.map((i) => (pages.get(i)?.summary ?? "").slice(0, 160)) } : {}), where: cueItems(c).map(whereNow),
         ...(member && (c.kind === "privacy" || c.kind === "project" || c.kind === "check") ? { company: cueItems(c).every(on) } : {}) })) }, 200); }),
     "/api/cues/resolve": { POST: withPerson(async (req, p) => { const b = await req.json(); return resolveCue(p, String(b.id), String(b.option)); }) },
     // "All right": every "Right place?" card shown, confirmed in one tap.
@@ -1354,9 +1454,29 @@ const routed = Bun.serve({
       const r = await projects.createProject(p.dir, String(b?.name ?? "")); if (r.error) return json({ error: r.error });
       projects.invalidate(p.dir); indexCache.delete(p.id); return json({ project: r.project, existed: !!r.existed }, 200); }) },
     "/api/project/rename": { POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({})); const id = String(b?.id ?? "");
-      if (!projects.projectsFor(p.dir, await loadCatalog()).some((x) => x.id === id)) return json({ error: "You can rename only your own projects." }, 403);
+      const cat = await loadCatalog(), mine = new Set(projects.projectsFor(p.dir, cat).map((x) => x.id));
+      if (!mine.has(id) && !projects.projectsOf(cat).some((x) => x.id === id && x.parent && mine.has(x.parent))) return json({ error: "You can rename only your own projects." }, 403);
       const r = await projects.renameProject(id, String(b?.name ?? "")); if (r.error) return json({ error: r.error });
       projects.invalidate(p.dir); indexCache.delete(p.id); boards.invalidate(); return json({ project: r.project }, 200); }) },
+    // Areas of life (owner only): set the areas, place projects in them, and take projects away. A removed project's
+    // saves stay; they leave it and join the pool, to be sorted again into the areas (Max, 16 Dec 2026).
+    "/api/areas": { POST: withPerson(async (req, p) => { if (!(await isOwner(p))) return json({ error: "Only the owner sets the areas." }, 403);
+      const b = await req.json().catch(() => ({})) as any;
+      const made = Array.isArray(b.areas) ? await projects.setAreas(b.areas.map(String), b.place && typeof b.place === "object" ? b.place : {}) : [];
+      let freed = 0; const gone: string[] = [];
+      for (const name of Array.isArray(b.remove) ? b.remove.map(String) : []) {
+        const cat = await loadCatalog(); const x = projects.projectsOf(cat).find((q) => q.id === name || q.name.toLowerCase() === name.toLowerCase()); if (!x) continue;
+        for (const person of await allPeople()) for (const it of projects.scanPages(person.dir).filter((i) => i.project === x.id)) {
+          await setItemProject(person, it.id, null, false); await organize.setAside(person.dir, [it.id]); freed++; // left out of projects (Max, 16 Dec); Find still has it
+        }
+        await updateCatalog((c) => { (c as any).projects = projects.projectsOf(c).filter((q) => q.id !== x.id).map((q) => (q.parent === x.id ? { ...q, parent: undefined } : q));
+          (c as any).retired = [...new Set([...((c as any).retired ?? []), x.name])]; }); // never proposed again (organize.ts)
+        for (const person of await allPeople()) await cues.dropProject(person.dir, x.id).catch(() => {});
+        for (const person of await allPeople()) await store.update<string[]>(join(person.dir, "my-projects.json"), [], (l) => l.filter((i) => i !== x.id)).catch(() => {});
+        gone.push(x.name);
+      }
+      for (const person of await allPeople()) { projects.invalidate(person.dir); indexCache.delete(person.id); } boards.invalidate();
+      return json({ ok: true, areas: made.map((x) => x.name), removed: gone, freed }, 200); }) },
     "/api/connectors": withPerson(async (_req, p) => json(Object.fromEntries((Object.keys(meetings.VENDORS) as meetings.Vendor[]).map((v) => [v, meetings.status(v, p.id)])), 200)),
     "/api/connectors/:vendor/sync": { POST: withPerson(async (req, p) => { const v = (req as any).params?.vendor; if (!meetings.isVendor(v)) return json({ error: "unknown" }, 404); meetings.syncPerson(v, p, meetingSaver(p)).catch(() => {}); return json({ ok: true, started: true }, 200); }) },
     // Fathom: the person pastes their own API key once; it's checked, then their meetings start coming in.
