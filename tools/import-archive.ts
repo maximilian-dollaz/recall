@@ -47,7 +47,7 @@ if (import.meta.main) {
     const f = new FormData();
     f.set("notes", notes); f.set("title", x.title); f.set("who", x.source); f.set("personal", "1"); f.set("remind", "never");
     if (x.date) f.set("date", x.date);
-    f.append("files", new File([md], `${x.title.replace(/[/\\:*?"<>|#]+/g, "-").replace(/\s+/g, " ").slice(0, 80).trim() || "Voice note"}.md`, { type: "text/markdown" }));
+    f.append("files", new File([x.body], `${x.title.replace(/[/\\:*?"<>|#]+/g, "-").replace(/\s+/g, " ").slice(0, 80).trim() || "Voice note"}.md`, { type: "text/markdown" }));
     const headers: Record<string, string> = { "x-client-ip": "127.0.0.1" }; if (as) headers["x-tailscale-login"] = as;
     const r = await fetch(`${url}/api/save`, { method: "POST", headers, body: f });
     const out: any = await r.json().catch(() => ({}));

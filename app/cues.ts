@@ -53,6 +53,8 @@ export async function group(dir: string, key: string, item: string, make: (n: nu
   });
 }
 
+/** Names of the new projects suggested and still waiting for an answer (organize.ts adds to them by name). */
+export const openGroups = (dir: string) => load(dir).filter((c) => c.kind === "project" && c.item.startsWith("make:")).map((c) => c.title);
 /** Whether a group question with this key is still waiting. */
 export const hasGroup = (dir: string, key: string) => load(dir).some((c) => c.kind === "project" && c.item === key);
 
@@ -68,6 +70,44 @@ export async function take(dir: string, id: string): Promise<Cue | undefined> {
 export async function forgetKind(dir: string, item: string, kind: CueKind) {
   if (!peek(dir).some((c) => c.item === item && c.kind === kind)) return;
   await change(dir, (cues) => cues.filter((c) => !(c.item === item && c.kind === kind)));
+}
+/** Drop one single-item question about an item, by its wording. */
+export async function forgetQuestion(dir: string, items: string[], question: string) {
+  const set = new Set(items), hit = (c: Cue) => set.has(c.item) && !c.items && c.question === question;
+  if (!peek(dir).some(hit)) return;
+  await change(dir, (cues) => cues.filter((c) => !hit(c)));
+}
+/** A project was removed: its "move here" and "Right place?" cards go, and no card offers it any more. */
+export async function dropProject(dir: string, id: string) {
+  await change(dir, (cues) => cues.filter((c) => c.item !== `move:${id}` && !(c.kind === "check" && c.project === id))
+    .map((c) => ({ ...c, options: c.options.filter((o) => o.id !== `to:${id}`) })));
+}
+/** Options that point at a project no longer in the catalog go; a card left with nothing to pick goes too. */
+export async function pruneOptions(dir: string, alive: Set<string>) {
+  const dead = (o: { id: string }) => o.id.startsWith("to:") && !alive.has(o.id.slice(3)) || o.id.startsWith("in:") && !alive.has(o.id.slice(3));
+  if (!peek(dir).some((c) => c.options.some(dead))) return;
+  await change(dir, (cues) => cues.map((c) => ({ ...c, options: c.options.filter((o) => !dead(o)) })).filter((c) => c.options.length > 1 || c.kind === "privacy"));
+}
+/** A project's own questions ("Keep it?") once it has been given a place: placing it answered them. */
+export async function settleProject(dir: string, id: string, name: string) {
+  const hit = (c: Cue) => c.kind === "project" && c.question.startsWith("The librarian started a new project") && (c.project === id || c.question.includes(`for this: "${name}"`));
+  if (!peek(dir).some(hit)) return;
+  await change(dir, (cues) => cues.filter((c) => !hit(c)));
+}
+/** Cards that named pieces of a long item name the item itself, once each; the count in the question follows. */
+export async function wholeItems(dir: string, pieceOf: Map<string, string>) {
+  if (!peek(dir).some((c) => pieceOf.has(c.item) || (c.items ?? []).some((i) => pieceOf.has(i)))) return;
+  await change(dir, (cues) => {
+    const out: Cue[] = [];
+    for (const c of cues) {
+      const item = pieceOf.get(c.item) ?? c.item;
+      if (c.kind === "check" && out.some((x) => x.kind === "check" && x.item === item)) continue;
+      if (!c.items) { out.push({ ...c, item }); continue; }
+      const items = [...new Set(c.items.map((i) => pieceOf.get(i) ?? i))];
+      out.push({ ...c, item, items, question: c.question.replace(/^\d+ (saves?|meetings?)\b/, (_m, w) => `${items.length} ${items.length === 1 ? w.replace(/s$/, "") : w.replace(/s?$/, "s")}`) });
+    }
+    return out;
+  });
 }
 /** Drop any cue about an item (it was deleted, moved or answered elsewhere). */
 export async function forget(dir: string, item: string) {

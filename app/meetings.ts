@@ -242,7 +242,9 @@ async function granolaNotes(c: Client, id: string): Promise<string> {
 async function granolaTranscript(c: Client, id: string, me: string): Promise<string> {
   let out = "", offset = 0;
   for (let page = 0; page < 15; page++) {
-    const r = await call(c, "get_meeting_transcript", { meeting_ids: [id], ...(offset ? { offset } : {}) }).catch(() => null);
+    // Granola's free plan has no transcripts: that's an empty transcript for good. Anything else (its rate limit, say)
+    // throws, so the meeting waits for the next sync instead of being saved without the transcript it should have.
+    const r = await call(c, "get_meeting_transcript", { meeting_ids: [id], ...(offset ? { offset } : {}) }).catch((e) => { if (!/rate.?limit|too many|429/i.test(String(e)) && /only available to paid|paid granola tier/i.test(String(e))) return null; throw e; });
     const m = r?.meetings?.[0]; const text = typeof m?.transcript === "string" ? m.transcript : "";
     if (!text) break;
     out += text;
@@ -385,6 +387,19 @@ async function saveMeeting(person: Who, save: Saver, m: Meeting, b: Body, source
   const path = join(tmp, `${`${day} ${m.title}`.trim().replace(/[/\\:*?"<>|]+/g, "-").slice(0, 90) || "Meeting"}.md`); writeFileSync(path, md);
   try { await save(person, { notes: `Meeting from ${from}: ${m.title}${day ? ` (${day})` : ""}.`, files: [path], source: `meeting:${source}` }); }
   finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// ── A pasted transcript ──────────────────────────────────────────────────────
+// Granola's free plan gives outside apps only the summary, though its own app shows the whole transcript. So the
+// person copies the transcript there and pastes it into Recall: it's saved as a meeting, like one that synced.
+export async function pasted(person: Who, save: Saver, input: { title?: string; date?: string; text: string; app?: string }): Promise<{ title: string }> {
+  const text = String(input.text ?? "").replace(/\r\n?/g, "\n").trim().slice(0, 2_000_000);
+  if (text.replace(/\s/g, "").length < 40) throw new Error("Paste the meeting's transcript (or notes) first.");
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(input.date ?? "")) ? String(input.date) : new Date().toISOString().slice(0, 10);
+  const title = String(input.title ?? "").trim().slice(0, 200) || `Meeting on ${day}`;
+  const app = String(input.app ?? "Granola").trim().slice(0, 40) || "Granola";
+  await saveMeeting(person, save, { id: randomBytes(6).toString("hex"), title, date: day, attendees: [] }, { notes: "", transcript: text }, "paste", `${app} (pasted)`);
+  return { title };
 }
 
 // ── Any other notetaker: a private "send here" link ─────────────────────────
