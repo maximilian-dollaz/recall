@@ -15,7 +15,10 @@ test("a move card drops saves already there, then goes", async () => {
   await cues.settleMoves(DIR, (id) => where[id]);
   let c = (await cues.list(DIR)).find((x) => x.item === "move:nmsi")!;
   expect(c.items).toEqual(["b", "c"]); expect(c.question.startsWith("2 saves")).toBe(true);
-  where.b = "nmsi"; where.c = "nmsi";
+  where.b = "nmsi"; await cues.settleMoves(DIR, (id) => where[id]);
+  c = (await cues.list(DIR)).find((x) => x.item === "move:nmsi")!;
+  expect(c.question).toBe("1 save looks like it belongs in Next Mission SI. Move it there?");
+  where.c = "nmsi";
   await cues.settleMoves(DIR, (id) => where[id]);
   expect((await cues.list(DIR)).find((x) => x.item === "move:nmsi")).toBeUndefined();
 });

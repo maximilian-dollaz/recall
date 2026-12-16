@@ -117,7 +117,10 @@ export async function settleMoves(dir: string, projectOf: (id: string) => string
   await change(dir, (cues) => cues.flatMap((c) => {
     if (!stale(c)) return [c];
     const items = (c.items ?? []).filter((i) => projectOf(i) !== c.item.slice(5)); if (!items.length) return [];
-    return [{ ...c, items, question: c.question.replace(/^\d+ (saves?|meetings?)\b/, (_m, w) => `${items.length} ${items.length === 1 ? w.replace(/s$/, "") : w.replace(/s?$/, "s")}`), snippet: c.snippet }];
+    const n = items.length, one = n === 1;
+    let q = c.question.replace(/^\d+ (saves?|meetings?)\b/, (_m, w) => `${n} ${one ? w.replace(/s$/, "") : w.replace(/s?$/, "s")}`);
+    q = one ? q.replace("look like they belong", "looks like it belongs").replace("Move them there?", "Move it there?") : q.replace("looks like it belongs", "look like they belong").replace("Move it there?", "Move them there?");
+    return [{ ...c, items, question: q }];
   }));
 }
 /** Drop any cue about an item (it was deleted, moved or answered elsewhere). */
