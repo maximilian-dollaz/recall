@@ -959,6 +959,7 @@ async function followSave(jobId) {
     const it = await fetch('/api/item?id=' + encodeURIComponent('pending:' + jobId)).then(r => r.ok ? r.json() : null).catch(() => null);
     if (!it || it.pending) continue;
     if (it.failed) { $('#status').innerHTML = '<span class="err">Saved, but not sorted yet. Recall tries again every hour.</span>'; return; }
+    if (it.project && !projectRows.some(p => p.id === it.project)) { try { projectRows = (await (await fetch('/api/projects')).json()).projects || projectRows; } catch {} }
     const proj = it.project ? (projectRows.find(p => p.id === it.project)?.name || it.project) : '';
     $('#status').innerHTML = proj ? `<span class="ok">✓ In <button class="linkbtn" id="rgo">${esc(proj)}</button></span>` : `<span class="ok">✓ Saved. <button class="linkbtn" id="rgo">Clarify</button> will ask which project.</span>`;
     const go = $('#rgo'); if (go) go.onclick = () => { if (proj) { show('find'); openProject(it.project); } else show('cues'); };
