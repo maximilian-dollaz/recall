@@ -8,8 +8,12 @@
 // Recall registers itself as a client); the vendor sends it back to /connect/<vendor>/callback, which the public
 // door finishes without needing a Recall session (an iPhone home-screen app keeps its own sign-in).
 // Sync: every half hour, each connected person's new meetings are fetched (notes or summary, plus the full
-// transcript when the plan includes it) and saved like any other save, one item per meeting. The first sync
-// takes the whole history, so the librarian files every past meeting and pieces.ts pulls out its ideas.
+// transcript when the plan includes it) and saved like any other save, one item per meeting.
+// Roots, not a flood (Max, 15 Dec 2026): the first sync reaches back MEETINGS_FIRST_DAYS (30) only. Older meetings
+// come in when the person asks ("Bring in older meetings", bringOlder), because every meeting also feeds the
+// Company Brain and a whole history of private calls should never arrive there in one go.
+// Fathom also pushes each meeting the moment it is ready (a webhook made with the person's own key, one private
+// address per person, signed by Fathom and checked here), so it doesn't wait for the half-hourly pass.
 // Sign-ins live outside every library (never in git or GBrain): ~/.gbrain/serve/connectors/<person>/<vendor>.json, 600.
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -31,13 +35,16 @@ export type Vendor = keyof typeof VENDORS;
 export const isVendor = (v: unknown): v is Vendor => typeof v === "string" && v in VENDORS;
 
 const DIR = Bun.env.RECALL_CONNECTORS ?? (TWIN ? join(DATA, "connectors") : join(Bun.env.HOME ?? "", ".gbrain/serve/connectors"));
-/** The first sync takes everything since this date (the whole history, in practice). */
+/** How far back the first sync reaches (days). Older meetings come in only when asked (bringOlder). */
+const FIRST_DAYS = Number(Bun.env.MEETINGS_FIRST_DAYS ?? 30);
 const HISTORY_FROM = "2015-01-01";
 const BOOT = Date.now();
 
 type Who = { id: string; name: string; email: string };
 type Stored = { redirect?: string; client?: OAuthClientInformationMixed; tokens?: OAuthTokens; verifier?: string; state?: string;
-  connected_at?: string; last_sync?: string; last_error?: string; seen?: string[]; saved?: number; syncing?: string; api_key?: string };
+  connected_at?: string; last_sync?: string; last_error?: string; seen?: string[]; saved?: number; syncing?: string; api_key?: string;
+  /** The first sync (and a "bring in older" pass) reaches back to here. */ from?: string;
+  /** Fathom's push: its webhook id and signing secret, and the private token in the address it posts to. */ hook?: { id: string; secret: string; token: string; url: string } };
 
 const file = (pid: string, v: Vendor) => join(DIR, pid.replace(/[^a-z0-9_-]/gi, "_"), `${v}.json`);
 function read(pid: string, v: Vendor): Stored { try { return JSON.parse(readFileSync(file(pid, v), "utf8")); } catch { return {}; } }
@@ -106,9 +113,10 @@ export function adopt(v: Vendor, pid: string, from: { client?: OAuthClientInform
 
 export function status(v: Vendor, pid: string) {
   const s = read(pid, v);
-  return { connected: !!(s.tokens || s.api_key), connected_at: s.connected_at, last_sync: s.last_sync, saved: s.saved ?? 0, syncing: !!s.syncing, error: s.last_error };
+  return { connected: !!(s.tokens || s.api_key), connected_at: s.connected_at, last_sync: s.last_sync, saved: s.saved ?? 0, syncing: !!s.syncing, error: s.last_error,
+    from: s.from ?? (s.connected_at ? new Date(Date.parse(s.connected_at) - FIRST_DAYS * 864e5).toISOString() : undefined), push: !!s.hook };
 }
-export function disconnect(v: Vendor, pid: string) { rmSync(file(pid, v), { force: true }); }
+export function disconnect(v: Vendor, pid: string) { const s = read(pid, v); if (s.hook && s.api_key) fathomUnhook(s.api_key, s.hook.id); rmSync(file(pid, v), { force: true }); }
 export const connected = (v: Vendor, pid: string) => existsSync(file(pid, v)) && !!(read(pid, v).tokens || read(pid, v).api_key);
 
 /** Keep this person's key for a vendor that connects with one (Fathom), after checking that it works. */
@@ -119,7 +127,55 @@ export async function setKey(v: Vendor, pid: string, key: string): Promise<void>
   const r = await fathomGet(key, "/meetings", {}).catch((e) => ({ error: String((e as Error).message ?? e) }));
   if ("error" in r) throw new Error(/401|403/.test(r.error) ? `${VENDORS[v].name} didn't accept that key. Copy it again from Fathom: Settings, API Access.` : `Couldn't reach ${VENDORS[v].name} just now. Try again in a minute.`);
   const s = read(pid, v);
-  write(pid, v, { ...s, api_key: key, connected_at: new Date().toISOString(), seen: s.seen ?? [], last_error: undefined });
+  if (s.hook && s.api_key) await fathomUnhook(s.api_key, s.hook.id);
+  write(pid, v, { ...s, api_key: key, connected_at: new Date().toISOString(), seen: s.seen ?? [], last_error: undefined, hook: undefined });
+  await fathomHook(pid, key).catch((e) => console.error(`[meetings] ${pid} fathom push not set up: ${String((e as Error).message ?? e).slice(0, 160)}`));
+}
+
+// ── Fathom's push ────────────────────────────────────────────────────────────
+// Made with the person's own key, so it fires for their own recordings. Only on a public https address (a localhost
+// test can't be reached from Fathom; it still gets meetings from the half-hourly pass).
+let PUBLIC = "";
+export function usePublicUrl(u: string) { PUBLIC = u.replace(/\/$/, ""); }
+async function fathomHook(pid: string, key: string) {
+  if (!/^https:\/\//.test(PUBLIC) || /localhost|127\.0\.0\.1/.test(PUBLIC)) return;
+  const token = randomBytes(24).toString("base64url"), url = `${PUBLIC}/hook/fathom/${pid}.${token}`;
+  const r = await fetch(VENDORS.fathom.url + "/webhooks", { method: "POST", headers: { "X-Api-Key": key, "content-type": "application/json", accept: "application/json" }, signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify({ destination_url: url, triggered_for: ["my_recordings", "shared_external_recordings"], include_transcript: true, include_summary: true, include_action_items: true }) });
+  if (!r.ok) throw new Error(`Fathom ${r.status}: ${(await r.text()).slice(0, 160)}`);
+  const d: any = await r.json();
+  if (!d?.id || !d?.secret) throw new Error("Fathom made the push without an id or secret");
+  patch(pid, "fathom", (x) => { x.hook = { id: String(d.id), secret: String(d.secret), token, url }; });
+  console.log(`[meetings] ${pid} fathom: push on`);
+}
+async function fathomUnhook(key: string, id: string) {
+  await fetch(`${VENDORS.fathom.url}/webhooks/${encodeURIComponent(id)}`, { method: "DELETE", headers: { "X-Api-Key": key }, signal: AbortSignal.timeout(20_000) }).catch(() => {});
+}
+/** Fathom's signature: HMAC-SHA256 of "<webhook-id>.<webhook-timestamp>.<raw body>" with the base64 part of the secret. */
+export function fathomSigned(secret: string, headers: Headers, raw: string, now = Date.now()): boolean {
+  const id = headers.get("webhook-id") ?? "", ts = headers.get("webhook-timestamp") ?? "", sigs = headers.get("webhook-signature") ?? "";
+  if (!id || !/^\d+$/.test(ts) || Math.abs(now / 1000 - Number(ts)) > 300) return false;
+  const want = new Bun.CryptoHasher("sha256", Buffer.from(secret.replace(/^whsec_/, ""), "base64")).update(`${id}.${ts}.${raw}`).digest("base64");
+  return sigs.split(" ").some((s) => { const got = s.split(",")[1] ?? ""; return got.length === want.length && timingSafeEqual(Buffer.from(got), Buffer.from(want)); });
+}
+/** A meeting Fathom pushed to /hook/fathom/<person>.<token>. Returns the title saved, or null when it isn't theirs. */
+export async function fathomPushed(token: string, headers: Headers, raw: string, people: (pid: string) => Promise<Who | null>, save: Saver): Promise<string | null> {
+  const i = token.indexOf("."); if (i <= 0) return null;
+  const pid = token.slice(0, i), s = read(pid, "fathom");
+  if (!s.hook || !s.api_key) return null;
+  const a = Buffer.from(token.slice(i + 1)), b = Buffer.from(s.hook.token);
+  if (a.length !== b.length || !timingSafeEqual(a, b) || !fathomSigned(s.hook.secret, headers, raw)) return null;
+  const person = await people(pid); if (!person) return null;
+  const m = JSON.parse(raw); const one = fathomMeeting(m); if (!one) return null;
+  if ((s.seen ?? []).includes(one.meeting.id)) return one.meeting.title;
+  await saveMeeting(person, save, one.meeting, one.body, "fathom", "Fathom");
+  patch(pid, "fathom", (x) => { x.seen = [...new Set([...(x.seen ?? []), one.meeting.id])]; x.saved = (x.saved ?? 0) + 1; });
+  return one.meeting.title;
+}
+
+/** Reach further back on the next sync: `days` before today (meetings already in Recall are skipped). */
+export function bringOlder(v: Vendor, pid: string, days: number) {
+  patch(pid, v, (x) => { x.from = new Date(Date.now() - Math.max(1, Math.min(days, 3650)) * 864e5).toISOString(); delete x.last_sync; });
 }
 
 async function withClient<T>(v: Vendor, pid: string, fn: (c: Client) => Promise<T>): Promise<T> {
@@ -174,8 +230,12 @@ async function granolaList(c: Client, since: Date | null): Promise<Meeting[]> {
   return out;
 }
 async function granolaNotes(c: Client, id: string): Promise<string> {
-  let t = String(await call(c, "get_meetings", { meeting_ids: [id] }).catch((e) => `(notes unavailable: ${String(e).slice(0, 120)})`));
+  // A failed read (Granola's rate limit, say) throws: the meeting is tried again next sync, never saved as an error page.
+  let t = String(await call(c, "get_meetings", { meeting_ids: [id] }));
   const i = t.indexOf("<meetings_data"); if (i >= 0) t = t.slice(i);
+  // No summary and no notes yet (the meeting is still being written up): nothing to save yet.
+  const inner = (tag: string) => (new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, "i").exec(t)?.[1] ?? "").replace(/<[^>]+>/g, "").trim();
+  if (/<summary\b/i.test(t) && !inner("summary") && !inner("private_notes") && !inner("notes")) return "";
   t = t.replace(/<transcript\b[^>]*>[\s\S]*?<\/transcript>/gi, ""); // guidance for AI assistants, not the meeting
   return unescape(t.replace(/<\/?(meetings_data|meeting|known_participants|folders|private_notes|summary|notes?)\b[^>]*>/gi, "\n")).replace(/\n\s*\n(\s*\n)+/g, "\n\n").trim();
 }
@@ -227,22 +287,24 @@ async function fathomGet(key: string, path: string, q: Record<string, string>): 
 }
 type Body = { notes: string; transcript: string };
 const FATHOM_PAUSE = Number(Bun.env.FATHOM_PAUSE_MS ?? 2500);
+/** One Fathom meeting (an item of GET /meetings, or a pushed one: the same shape), with its notes and transcript. */
+function fathomMeeting(m: any): { meeting: Meeting; body: Body } | null {
+  if (m?.recording_id == null) return null;
+  const id = String(m.recording_id);
+  const people = ((m.calendar_invitees ?? []) as any[]).map((i) => i?.name || i?.email).filter(Boolean);
+  const meeting = { id, title: String(m.meeting_title || m.title || "Meeting"), date: String(m.recording_start_time || m.scheduled_start_time || m.created_at || ""), attendees: people };
+  const actions = ((m.action_items ?? []) as any[]).filter((a) => a?.description)
+    .map((a) => `- [${a.completed ? "x" : " "}] ${a.description}${a.assignee?.name || a.assignee?.email ? ` (${a.assignee.name || a.assignee.email})` : ""}`);
+  const notes = [m.default_summary?.markdown_formatted ?? "", actions.length ? `### Action items\n\n${actions.join("\n")}` : "", m.share_url ? `Recording: ${m.share_url}` : ""].filter(Boolean).join("\n\n");
+  const transcript = ((m.transcript ?? []) as any[]).map((t) => `${t?.timestamp ? `[${t.timestamp}] ` : ""}${t?.speaker?.display_name ?? "Speaker"}: ${t?.text ?? ""}`).join("\n");
+  return { meeting, body: { notes, transcript } };
+}
 async function fathomList(key: string, since: Date | null): Promise<{ list: Meeting[]; bodies: Map<string, Body> }> {
   const list: Meeting[] = [], bodies = new Map<string, Body>(); let cursor: string | undefined;
   for (let page = 0; page < 500; page++) {
     const d = await fathomGet(key, "/meetings", { include_summary: "true", include_transcript: "true", include_action_items: "true",
       ...(since ? { created_after: since.toISOString() } : {}), ...(cursor ? { cursor } : {}) });
-    for (const m of (d?.items ?? []) as any[]) {
-      if (m?.recording_id == null) continue;
-      const id = String(m.recording_id);
-      const people = ((m.calendar_invitees ?? []) as any[]).map((i) => i?.name || i?.email).filter(Boolean);
-      list.push({ id, title: String(m.meeting_title || m.title || "Meeting"), date: String(m.recording_start_time || m.scheduled_start_time || m.created_at || ""), attendees: people });
-      const actions = ((m.action_items ?? []) as any[]).filter((a) => a?.description)
-        .map((a) => `- [${a.completed ? "x" : " "}] ${a.description}${a.assignee?.name || a.assignee?.email ? ` (${a.assignee.name || a.assignee.email})` : ""}`);
-      const notes = [m.default_summary?.markdown_formatted ?? "", actions.length ? `### Action items\n\n${actions.join("\n")}` : "", m.share_url ? `Recording: ${m.share_url}` : ""].filter(Boolean).join("\n\n");
-      const transcript = ((m.transcript ?? []) as any[]).map((t) => `${t?.timestamp ? `[${t.timestamp}] ` : ""}${t?.speaker?.display_name ?? "Speaker"}: ${t?.text ?? ""}`).join("\n");
-      bodies.set(id, { notes, transcript });
-    }
+    for (const m of (d?.items ?? []) as any[]) { const one = fathomMeeting(m); if (one) { list.push(one.meeting); bodies.set(one.meeting.id, one.body); } }
     cursor = d?.next_cursor || undefined; if (!cursor) break;
     await Bun.sleep(FATHOM_PAUSE);
   }
@@ -278,7 +340,7 @@ export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<n
   // A sync this process started is still running; one from before a restart is over and picks up where it stopped.
   if (s.syncing && Date.parse(s.syncing) >= BOOT) return 0;
   patch(person.id, v, (x) => { x.syncing = new Date().toISOString(); });
-  const since = s.last_sync ? new Date(Date.parse(s.last_sync) - 2 * 864e5) : null;
+  const since = s.last_sync ? new Date(Date.parse(s.last_sync) - 2 * 864e5) : new Date(Date.parse(s.from ?? "") || Date.now() - FIRST_DAYS * 864e5);
   const seen = new Set(s.seen ?? []);
   let saved = 0;
   try {
@@ -289,9 +351,13 @@ export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<n
       console.log(`[meetings] ${person.id} ${v}: ${fresh.length} new of ${listed.length} listed`);
       let n = 0;
       for (const m of fresh) {
-        const { notes, transcript } = await src.body(m);
-        // An empty recording (a few words, no summary) is not worth a page.
+        // Digestion: what can't be read now is left for the next pass, never filed as an error page.
+        let b: Body; try { b = await src.body(m); } catch (e) { console.error(`[meetings] ${person.id} ${v}: one meeting not read yet (${String(e).slice(0, 120)}), next sync tries again`); break; }
+        const { notes, transcript } = b;
+        // Nothing written yet: a meeting from the last day is probably still being summarised, so it waits;
+        // an older one that's still empty (a few words, no summary) is not worth a page.
         if (!notes.trim() && transcript.replace(/\[[^\]]*\]|Speaker[^:\n]{0,20}:|\s/g, "").length < 200) {
+          if (Date.now() - (Date.parse(m.date) || 0) < 864e5) continue;
           seen.add(m.id); patch(person.id, v, (x) => { x.seen = [...seen]; }); continue;
         }
         await saveMeeting(person, save, m, { notes, transcript }, v, VENDORS[v].name);

@@ -552,7 +552,8 @@
 <script>
 // A signed-out browser gets the door's HTML page instead of JSON. Say so plainly instead of failing with a parse error.
 const _fetch = window.fetch.bind(window);
-window.fetch = async (...a) => { const r = await _fetch(...a); if (r.status === 401) { const bar = document.getElementById('signedout'); if (bar) bar.hidden = false; } return r; };
+const projCache = new Map(); // project id -> its last view, so opening it again is instant
+window.fetch = async (...a) => { if (a[1]?.method && a[1].method !== 'GET' ) projCache.clear(); /* any change: no stale project paints */ const r = await _fetch(...a); if (r.status === 401) { const bar = document.getElementById('signedout'); if (bar) bar.hidden = false; } return r; };
 const $ = (s) => document.querySelector(s);
 // Pictures fade in when they arrive instead of popping in; the tile already holds their space. One already in the
 // browser's cache shows at once (no fade on every redraw).
@@ -1336,11 +1337,23 @@ function folderHtml(p) {
 }
 async function openProject(id, team = false, fromEl = null, topic = null, who = null) {
   const my = ++openSeq; clearTimeout(pendingPoll);
-  const req = fetch((team ? `/api/boards/${encodeURIComponent(teamBoard)}/project?id=` : '/api/project?id=') + encodeURIComponent(id)).then(r => r.json()).catch(() => ({ error: true }));
+  const key = (team ? 't:' : 'm:') + id, hit = projCache.get(key);
+  const req = fetch((team ? `/api/boards/${encodeURIComponent(teamBoard)}/project?id=` : '/api/project?id=') + encodeURIComponent(id)).then(r => r.ok || r.status === 404 ? r.json() : { error: true, retry: true }).catch(() => ({ error: true, retry: true }));
   const el = boardEl || growBoard(fromEl, id);
   backTo = () => openProject(id, team, null, topic, who);
+  // Instant (Max, 16 Dec 2026: "it needs to pop up as soon as I click it"): the last view of this project paints at once,
+  // then the fresh one replaces it only if something changed.
+  if (hit) paint(hit.d);
   const d = await req; if (my !== openSeq || el !== boardEl) return;
-  if (d.error) { el.querySelector('.bd-body').innerHTML = '<div class="status">This project isn\'t available any more.</div>'; return; }
+  if (d.error) {
+    if (hit) return; // keep showing what we have
+    el.querySelector('.bd-body').innerHTML = d.retry ? '<div class="status">This project didn\'t load. <button class="linkbtn" id="bd-retry">Try again</button></div>' : '<div class="status">This project isn\'t available any more.</div>';
+    const rb = el.querySelector('#bd-retry'); if (rb) rb.onclick = () => openProject(id, team, null, topic, who);
+    return;
+  }
+  const s = JSON.stringify(d); if (hit && hit.s === s) return;
+  projCache.set(key, { d, s }); paint(d);
+  function paint(d) {
   const thumb = team ? teamThumb : myThumb, full = team ? teamFull : (f) => '/files/' + encodeURIComponent(f);
   const again = (t, w = who) => openProject(id, team, null, t, w);
   const groups = d.groups || [];
@@ -1408,6 +1421,7 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
     if (selecting) startSelect(ctx, selMode);
   }
   const pc = el.querySelector('#pcopy'); if (pc) pc.onclick = async () => { try { await navigator.clipboard.writeText(text); pc.textContent = 'Copied. Paste it into Claude.'; } catch { pc.textContent = 'Select and copy'; } };
+  }
 }
 // Share: two ways. The entire project, or specific artifacts you pick on the board (tap, tap more, or drag across).
 // The link is made the moment the sheet opens, so every channel is one tap. Anyone with it can open it, no Recall

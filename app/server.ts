@@ -46,6 +46,7 @@ import * as mcp from "./mcp.ts";
 import * as oauth from "./oauth.ts";
 import * as create from "./create.ts";
 import { connectorRoutes } from "./connectors.ts";
+import * as connectors from "./connectors.ts";
 import * as intake from "./intake.ts";
 import * as social from "./social.ts";
 import * as canva from "./canva.ts";
@@ -96,7 +97,8 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
 }
 
 // ── Save: instant acknowledge, background filing ───────────────────────────
-type Job = { source?: string; id: string; person: string; notes: string; url: string; keepLocal: boolean; remind: string; remindWhen: string; who: string; files: string[]; created: string; attempts?: number; privacyDecided?: boolean; project?: string; batch?: string; title?: string; device?: "phone" | "computer"; company?: boolean; preview?: string; heldTitle?: string; personal?: boolean; dated?: string };
+type Job = { source?: string; id: string; person: string; notes: string; url: string; keepLocal: boolean; remind: string; remindWhen: string; who: string; files: string[]; created: string; attempts?: number; privacyDecided?: boolean; project?: string; batch?: string; title?: string; device?: "phone" | "computer"; company?: boolean; preview?: string; heldTitle?: string;
+  /** A newer version of something already filed (a picked Drive file that was edited): it takes that page's place. */ replaces?: string; personal?: boolean; dated?: string };
 // Behind the person's Google sign-in: fetched from here, these are only ever the sign-in page.
 const SIGNED_IN = /^https:\/\/(docs|drive)\.google\.com\//i;
 
@@ -147,7 +149,7 @@ async function previewImage(page: string): Promise<string | null> {
 }
 
 /** A save made by Recall itself (a picture kept from Visualize): queued and filed like any other, into the project picked. */
-async function queueSave(person: Person, input: { notes: string; files: string[]; project?: string; source?: string; keepLocal?: boolean; remind?: boolean }) {
+async function queueSave(person: Person, input: { notes: string; files: string[]; project?: string; source?: string; keepLocal?: boolean; remind?: boolean; replaces?: string }) {
   const id = `${today()}-${Math.random().toString(36).slice(2, 8)}`;
   const dir = join(person.dir, input.keepLocal ? "vault" : "files", id); mkdirSync(dir, { recursive: true });
   const files = input.files.map((src) => { const p = join(dir, basename(src)); copyFileSync(src, p); return p; });
@@ -156,7 +158,7 @@ async function queueSave(person: Person, input: { notes: string; files: string[]
   const project = !input.project ? undefined : projects.projectsOf(cat).some((p) => p.id === input.project) ? input.project : (await projects.resolveProject(cat, input.project))?.id;
   // A meeting the person connected their recorder for is theirs to keep in Recall: never held for the privacy question.
   // Anything else a connector brings in is sorted like a phone save: if it looks personal, Clarify asks.
-  const job: Job = { id, person: person.id, notes: input.notes, url: "", keepLocal: !!input.keepLocal, remind: input.remind ? "2m" : "never", remindWhen: "", who: person.name, files, created: new Date().toISOString(), project, source: input.source, ...(input.source?.startsWith("meeting:") ? { privacyDecided: true } : {}) };
+  const job: Job = { id, person: person.id, notes: input.notes, url: "", keepLocal: !!input.keepLocal, remind: input.remind ? "2m" : "never", remindWhen: "", who: person.name, files, created: new Date().toISOString(), project, source: input.source, ...(input.source?.startsWith("meeting:") || input.replaces ? { privacyDecided: true } : {}), ...(input.replaces ? { replaces: input.replaces } : {}) };
   await Bun.write(join(inboxDir(person), `${id}.json`), JSON.stringify(job));
   boards.invalidate(); kick();
   return { id };
@@ -329,7 +331,9 @@ async function process(job: Job, person: Person) {
   }
   const shelf = catalog.shelves.find((s) => s.id === filing.shelf)!;
   const finalTitle = job.title && (SIGNED_IN.test(job.url) || job.personal) ? job.title : title && filing.confidence < 0.6 ? title : filing.title;
-  const slug = `${shelf.id}/${job.dated ?? today()}-${slugify(finalTitle)}-${job.id.slice(-6)}`; // the job id keeps same-day, same-title saves apart
+  // An update of a living file keeps its page (same address, links and project); anything else gets a new one.
+  const updating = !!job.replaces && /^[\w-]+\/[\w.-]+$/.test(job.replaces);
+  const slug = updating ? job.replaces! : `${shelf.id}/${job.dated ?? today()}-${slugify(finalTitle)}-${job.id.slice(-6)}`; // the job id keeps same-day, same-title saves apart
   // An archive (said before today, brought in now): filed and findable, but quiet. No reminders, no "when should this
   // come back?" questions and no Remind lines from hundreds of old notes at once.
   const archive = !!job.dated && job.dated < today();
@@ -394,7 +398,7 @@ async function process(job: Job, person: Person) {
   // An action: the librarian says so, or the words do ("I need to email…", "follow up with…", "call…").
   const actionWords = /\b(need to|have to|got to|must|should (?:email|call|text|send|ask|book|buy|follow)|remind me to|follow up|to-?do|action item|email|call|text|send|book|schedule)\b/i.test(notes);
   const saidWhen = saidDate || /\b(remind me|bring (this|it) back|come back|when we)\b/i.test(notes); // only what the person said counts, not the librarian's guess
-  if ((filing.action || actionWords) && !saidWhen && !care && !archive)
+  if ((filing.action || actionWords) && !saidWhen && !care && !updating && !archive)
     await cues.add(person.dir, { kind: "when", item: itemId, title: finalTitle, snippet: filing.summary, thumb, question: "This sounds like something to do. When should it come back?",
       options: [{ id: "tomorrow", label: "Tomorrow" }, { id: "week", label: "Next week" }, { id: "month", label: "In a month" }, { id: "never", label: "No reminder" }] });
   // Meetings arrive by the hundred: one question per new project the librarian made, not one per meeting,
@@ -409,12 +413,12 @@ async function process(job: Job, person: Person) {
   } else if (meeting && !project && !job.keepLocal && !care) {
     await organize.note(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, tags: filing.tags, meeting: true });
   }
-  if (!meeting && project && isNew && !spokenProject && !job.keepLocal && !care) {
+  if (!meeting && project && isNew && !spokenProject && !job.keepLocal && !care && !updating) {
     const others = projects.projectsFor(person.dir, catalog).filter((x) => x.id !== project.id).slice(0, 3);
     await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: filing.summary, thumb, question: `The librarian started a new project for this: "${project.name}". Keep it?`,
       options: [{ id: "keep", label: `Keep "${project.name}"` }, ...others.map((o) => ({ id: `to:${o.id}`, label: `Move to ${o.name}` })), { id: "none", label: "No project" }] });
   }
-  if (!meeting && !job.keepLocal && !care && !chosen) {
+  if (!meeting && !job.keepLocal && !care && !chosen && !updating) {
     if (inNotes.length > 1)
       await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: filing.summary, thumb, question: `You named ${inNotes.map((x) => x.name).join(" and ")}. Which one is this for?`,
         options: [{ id: "keep", label: inNotes[0].name }, ...inNotes.slice(1, 4).map((o) => ({ id: `to:${o.id}`, label: o.name }))] });
@@ -424,7 +428,7 @@ async function process(job: Job, person: Person) {
   }
   // "Right place?": Recall placed it in a project it already knew, nobody named one. Asked every time at first, then
   // less as that project earns trust; every guess is remembered so a move in Find teaches as well.
-  const ownGuess = project && !chosen && !spokenProject && !isNew && !job.keepLocal && !care ? project : undefined;
+  const ownGuess = project && !chosen && !spokenProject && !isNew && !job.keepLocal && !care && !updating ? project : undefined;
   if (ownGuess && guess) {
     const sure = filing.project_confidence ?? 0.5;
     await teach.guessed(person.dir, itemId, ownGuess.id, sure);
@@ -435,8 +439,10 @@ async function process(job: Job, person: Person) {
         options: [{ id: "right", label: "Right" }, ...others.map((o) => ({ id: `to:${o.id}`, label: o.name })), { id: "none", label: "No project" }] });
     }
   }
-  if (dup && !care) await cues.add(person.dir, dupes.duplicateCue(dup, { title: finalTitle, snippet: filing.summary, thumb, kind: job.files.some((f) => /\/web-\d+\./.test(f)) ? "image" : kind }));
+  if (dup && !care && !updating) await cues.add(person.dir, dupes.duplicateCue(dup, { title: finalTitle, snippet: filing.summary, thumb, kind: job.files.some((f) => /\/web-\d+\./.test(f)) ? "image" : kind }));
   filedAs.set(`${person.id}:${job.id}`, itemId);
+  // A picked Drive file: remember which page holds it, so an edit in Drive updates that page (connectors.ts).
+  if (job.source?.startsWith("drive:") && !job.keepLocal) connectors.driveFiled(person.id, job.source.slice(6), itemId, project?.id);
   // A meeting: tagged so the connector can list it, and the person's Grok routine (if they set one) starts on it (mcp.ts).
   if (meeting && !job.keepLocal && !care) {
     gb.addTag(gb.scopeFor(person.source), itemId, "meeting").catch(() => {});
@@ -509,6 +515,15 @@ async function syncMeetings() {
     }
   }
 }
+// Living files: every person's picked Drive files are checked each 20 minutes; an edited one replaces its page (connectors.ts).
+async function refreshDrive() {
+  const people = await listPeople();
+  for (const email of Object.keys(people.people)) {
+    const p = await whoIs("127.0.0.1", email); if (!p || !connectors.living(p.id).on) continue;
+    await connectors.driveRefresh(p, (who, input) => queueSave(who, { ...input, keepLocal: false, remind: false })).catch((e) => console.error(`[drive] ${p.id} refresh: ${String(e).slice(0, 200)}`));
+  }
+}
+setInterval(() => refreshDrive().catch(() => {}), Number(Bun.env.DRIVE_REFRESH_MS ?? 20 * 60_000));
 // Meetings waiting for a project: grouped into Clarify questions once filing has caught up (organize.ts).
 async function organizeAll() {
   const people = await listPeople();
@@ -981,6 +996,7 @@ const guidePage = (req: Request) => page(req, "guide.html");
 
 /** GET /my-shortcut: this person's own "Share to Recall", with a fresh phone key built in, signed so an iPhone can add it. */
 const PUBLIC_URL = TWIN && !Bun.env.RECALL_PUBLIC_URL ? `http://127.0.0.1:${PORTS.door}` : CONFIG_URL;
+meetings.usePublicUrl(PUBLIC_URL);
 async function shareShortcut(req: Request, person: Person) {
   const q = new URL(req.url).searchParams, mac = q.get("for") === "mac";
   // /my-shortcut?camera=open|save: the two halves of Recall Camera (see shortcuts/build_camera.py).
@@ -1107,6 +1123,20 @@ async function inboundDoor(req: Request, token: string): Promise<Response> {
   }
 }
 
+/** POST /hook/fathom/<person>.<token>: a meeting Fathom pushed the moment it was ready (meetings.ts checks the signature). */
+async function fathomDoor(req: Request, token: string): Promise<Response> {
+  if (req.method !== "POST") return new Response("not found", { status: 404 });
+  const raw = await req.text();
+  const person = async (pid: string) => { const people = await listPeople(); const email = Object.entries(people.people).find(([, r]) => r.id === pid && !r.alias_of)?.[0]; return email ? await whoIs("127.0.0.1", email) : null; };
+  try {
+    let saver: meetings.Saver | null = null;
+    const title = await meetings.fathomPushed(token, req.headers, raw, person, (who, input) => (saver ??= meetingSaver(who as Person))(who, input));
+    if (!title) return new Response("not found", { status: 404 });
+    console.log(`[meetings] fathom pushed "${title.slice(0, 60)}"`);
+    return Response.json({ ok: true });
+  } catch (e) { console.error(`[meetings] fathom push: ${String(e).slice(0, 200)}`); return Response.json({ error: "not saved" }, { status: 500 }); }
+}
+
 /** Calls the inner API as one person, for the connector (mcp.ts): the same calls the page makes, as them. */
 const innerAs = (email: string): mcp.Inner => async (path, init = {}) => {
   const headers = new Headers({ "x-client-ip": "127.0.0.1", "x-tailscale-login": email });
@@ -1166,6 +1196,7 @@ const door = Bun.serve({
     { const m = u.pathname.match(/^\/connect\/(granola|otter)\/callback$/); if (m && req.method === "GET") return meetingsReturn(req, u, m[1] as meetings.Vendor); }
     // Any other notetaker: a person's private "send here" link saves one meeting into their library (meetings.ts).
     { const m = u.pathname.match(/^\/in\/([A-Za-z0-9_.-]{20,120})$/); if (m) return inboundDoor(req, m[1]); }
+    { const m = u.pathname.match(/^\/hook\/fathom\/([A-Za-z0-9_.-]{20,160})$/); if (m) return fathomDoor(req, m[1]); }
     // Outside agents (Grok Bot): the person's agent key opens Recall's connector as that person (mcp.ts).
     // Claude and other MCP apps sign in with OAuth instead of a pasted key (oauth.ts); the token is an agent key.
     { const o = await oauth.door(req, PUBLIC_URL, () => sessionEmail(req), (r) => signInPage(r)); if (o) return o; }
@@ -1328,6 +1359,22 @@ const routed = Bun.serve({
       GET: withPerson(async (_req, p) => json({ url: `${PUBLIC_URL}/in/${meetings.inboundToken(p.id)}`, ...meetings.inboundStatus(p.id) }, 200)),
       POST: withPerson(async (_req, p) => json({ url: `${PUBLIC_URL}/in/${meetings.inboundToken(p.id, true)}`, ...meetings.inboundStatus(p.id) }, 200)),
     },
+    // The team's pulse (owner only): for each person, what flows in and when it last did, so a connection that
+    // breaks (an expired sign-in, a rebuilt server) is seen the same day instead of weeks later.
+    "/api/team/intake": { GET: withPerson(async (_req, me) => {
+      if (!(await isOwner(me))) return json({ error: "owner only" }, 403);
+      const people = await listPeople(); const out: unknown[] = [];
+      for (const [email, r] of Object.entries(people.people)) {
+        if ((r as any).alias_of) continue;
+        const p = await whoIs("127.0.0.1", email); if (!p) continue;
+        let last = 0; try { for (const d of readdirSync(join(p.dir, "files"))) last = Math.max(last, statSync(join(p.dir, "files", d)).mtimeMs); } catch {}
+        const m = Object.fromEntries((Object.keys(meetings.VENDORS) as meetings.Vendor[]).map((v) => [v, meetings.status(v, p.id)]));
+        out.push({ id: p.id, name: p.name, meetings: m, link: meetings.inboundStatus(p.id), drive: connectors.living(p.id), last_save: last ? new Date(last).toISOString() : null });
+      }
+      return json(out, 200);
+    }) },
+    // Older meetings, on purpose: the first sync reaches back 30 days; this reaches back `days` (default a year).
+    "/api/connectors/:vendor/older": { POST: withPerson(async (req, p) => { const v = (req as any).params?.vendor; if (!meetings.isVendor(v) || !meetings.connected(v, p.id)) return json({ error: "unknown" }, 404); const b: any = await req.json().catch(() => ({})); meetings.bringOlder(v, p.id, Number(b.days) || 365); meetings.syncPerson(v, p, meetingSaver(p)).catch(() => {}); return json({ ok: true, ...meetings.status(v, p.id) }, 200); }) },
     "/api/connectors/:vendor/disconnect": { POST: withPerson(async (req, p) => { const v = (req as any).params?.vendor; if (!meetings.isVendor(v)) return json({ error: "unknown" }, 404); meetings.disconnect(v, p.id); return json({ ok: true }, 200); }) },
     // Remind (remind.ts): the card a notification opens, the list, and turning it on for a phone.
     "/remind": withPerson(async (req) => page(req, "remind.html")),
@@ -1356,7 +1403,7 @@ const routed = Bun.serve({
       canCanva: (p) => canva.ready() && !!canva.status(p.id).connected,
       toCanva: (p, file, name) => canva.uploadAsset(p, file, name) }),
     "/connectors": withPerson(async (req) => page(req, "connectors.html")),
-    ...connectorRoutes(withPerson, { save: autoSaver, keyBoxes: ["metricool", "canva", "google", "googlepicker"] }),
+    ...connectorRoutes(withPerson, { save: autoSaver, keyBoxes: ["metricool", "canva", "google", "googlepicker", "googlepicker-secret"] }),
     "/api/intake": withPerson(async (_req, p) => { intake.resuggest(p); return json({ items: intake.waiting(p), limit: intake.LIMIT, projects: projects.projectsOf(await loadCatalog()).map((x) => x.name) }, 200); }),
     "/api/intake/keep": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); try { return json(await intake.keep(p, String(b.id ?? ""), { project: b.project ? String(b.project).slice(0, 60) : undefined, private: b.private !== false, remind: !!b.remind, tabs: Array.isArray(b.tabs) ? b.tabs.map((t: any) => ({ keep: !!t?.keep, private: t?.private !== false, remind: !!t?.remind })) : undefined }), 200); } catch (e) { return json({ error: String((e as Error).message) }, 400); } }) },
     "/api/intake/skip": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); await intake.skip(p, String(b.id ?? "")); return json({ ok: true }, 200); }) },

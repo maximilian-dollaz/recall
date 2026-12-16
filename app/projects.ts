@@ -4,7 +4,7 @@
 // and show every asset for it: photos, voice notes, notes, links, documents.
 
 import { join } from "node:path";
-import { reconcile } from "./topics.ts";
+import { quickTopics } from "./topics.ts";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { updateCatalog, type Catalog } from "./librarian.ts";
 import * as store from "./store.ts";
@@ -226,8 +226,7 @@ export async function projectView(dir: string, catalog: Catalog, id: string) {
   const counts: Record<string, number> = {};
   for (const it of items) counts[it.kind] = (counts[it.kind] ?? 0) + 1;
   // Living topics (meaning-based, they form, divide and fuse); the simple tag grouping if the local AI is down.
-  let groups: any[];
-  try { groups = await reconcile(dir, p, items); } catch (e) { console.error(`[topics] ${id}: ${(e as Error).message}`); groups = topicGroups(p, items); }
+  const groups: any[] = await quickTopics(dir, p, items, () => topicGroups(p, items));
   return { project: p, items, counts, groups, pack: pack(p, items) };
 }
 
