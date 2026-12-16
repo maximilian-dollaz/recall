@@ -241,6 +241,7 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
   const always = boardId === defaultId() ? teamIds(catalog) : new Set<string>();
   const hidden = new Set(b?.hidden ?? []); const main = mainIds();
   const brain = boardId === defaultId(); const rules = company.rules(); // only the team board is the Company Brain
+  const facts = brain ? companyFacts(catalog) : undefined;
   const into = (pid: string) => { let l = byProject.get(pid); if (!l) byProject.set(pid, l = []); return l; };
   const dirs = new Map<string, string>(); const meetings: { id: string; key: string; size: number }[] = [];
   for (const lib of b ? await libraries() : []) {
@@ -255,8 +256,14 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
     for (const it of scanPages(lib.dir)) {
       // The item's own switch wins: off takes it off even from a shared project; on puts it on by itself.
       let to = it.project ? feeds.get(it.project) : undefined;
-      if (brain && it.company === false) continue;
-      if (brain && company.isOn(it, rules)) to = new Set([...(to ?? []), it.project ?? LOOSE]);
+      // Off by hand takes it off everywhere; off by the meeting rule only means it doesn't go in by itself, so a
+      // project someone shared still shows it.
+      if (brain && it.company === false && (it.companyWhy !== "rule" || !to)) continue;
+      // Unswitched: a meeting is judged from its page; any other save only from what's already known (title, note,
+      // summary, project), so a board load never reads a whole library.
+      const meeting = company.isMeeting(it);
+      if (brain && company.isOn(it, rules, () => company.judge({ person: person.id, kind: it.kind, title: it.title, tags: it.tags, notes: it.notes, project: it.project, shelf: it.id.split("/")[0],
+        text: meeting ? readPage(lib.dir, it.id) : [it.title, it.notes, it.summary].filter(Boolean).join("\n") }, rules, facts))) to = new Set([...(to ?? []), it.project ?? LOOSE]);
       if (!to) continue;
       const id = `${lib.id}:${it.id}`;
       // A meeting is weighed before hiding, so hiding the copy that stays doesn't bring another copy back to agents.
@@ -294,6 +301,15 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
 }
 
 const GENERIC_MEETING = /^(untitled( meeting)?|impromptu( zoom)?( meeting)?|zoom( meeting)?|google meet( meeting)?|teams( meeting)?|meeting|new meeting|call|quick call|phone call|sync|standup|stand up|1 1|one on one|personal meeting room|my meeting)$/;
+const readPage = (dir: string, slug: string) => { try { return readFileSync(join(dir, `${slug}.md`), "utf8"); } catch { return ""; } };
+/** What the company is, for deciding which meetings are its own (company.ts): the team board's projects (shared, or
+ *  marked team) and the names they go by. */
+export function companyFacts(catalog: Catalog): company.Company {
+  const ids = new Set(teamProjects(catalog, defaultId()).map((p) => p.id));
+  const norm = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const names = projectsOf(catalog).filter((p) => ids.has(p.id)).flatMap((p) => [p.name, ...(p.aliases ?? [])]).map(norm).filter((n) => n.length >= 4);
+  return { projects: ids, names: [...new Set(names)] };
+}
 /** The same call, whoever recorded it: "Meeting from Fathom: Weekly sync (2026-12-15)." → "weekly sync|2026-12-15".
  *  No date, no key: two meetings are never merged on a title alone. */
 export function meetingKey(it: { notes?: string; title: string; tags?: string[] }): string | null {

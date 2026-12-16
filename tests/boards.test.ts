@@ -324,7 +324,7 @@ test("Company Brain: on puts one save on the team board, off takes it off a shar
   const page = (lib: string, slug: string, fm: string, body = "") => write(`${lib}/projects/${slug}.md`, `---\ntitle: "${slug}"\nkind: note\nsaved: 2026-12-10\ntags: []\n${fm}---\n\n> ${slug}\n${body}`);
   page("libraries/pat", "pat-idea", "company: true\ncompany_why: hand\n");
   page("libraries/pat", "pat-off", "project: frequency\ncompany: false\ncompany_why: hand\n");
-  page("libraries/pat", "pat-standup", "", "\n## Why I saved this\n\nMeeting from Granola: Lounge planning (2026-12-01).\n");
+  page("libraries/pat", "pat-standup", "", "\n## Why I saved this\n\nMeeting from Granola: Lounge planning (2026-12-01).\n\nWith: Pat, Lee\n\nFor the Frequency Wellness Lounge.\n\nWe walked the lounge plan room by room: seating, the bar, the lighting, the sound and who owns each part of the build. We walked the lounge plan room by room: seating, the bar, the lighting, the sound and who owns each part of the build.\n");
   page("libraries/pat", "pat-dull", "");
   page("libraries/lee", "lee-plan", "project: lees-zero\ncompany: true\ncompany_why: text\n");
   const projects = await import("../app/projects.ts");
@@ -350,7 +350,7 @@ test("Company Brain: on puts one save on the team board, off takes it off a shar
 test("Company Brain for agents: one copy of a shared call, search across full text, read only what's on the board", async () => {
   const page = (lib: string, slug: string, fm: string, body = "") => write(`${lib}/projects/${slug}.md`, `---\ntitle: "${slug}"\nkind: note\nsaved: 2026-12-10\ntags: []\n${fm}---\n\n> ${slug}\n${body}`);
   // Lee recorded the same standup Pat did, with a transcript: the fuller copy is the one the board keeps.
-  page("libraries/lee", "lee-standup", "", "\n## Why I saved this\n\nMeeting from Fathom: Lounge planning (2026-12-01).\n\n## Transcript\n\nWe agreed the lounge opens with amber lighting and a soft launch in March.\n");
+  page("libraries/lee", "lee-standup", "", "\n## Why I saved this\n\nMeeting from Fathom: Lounge planning (2026-12-01).\n\nWith: Lee, Pat\n\nFor the Frequency Wellness Lounge.\n\n## Transcript\n\nWe walked the lounge plan room by room: seating, the bar, the lighting, the sound and who owns each part of the build. We walked the lounge plan room by room: seating, the bar, the lighting, the sound and who owns each part of the build. We agreed the lounge opens with amber lighting and a soft launch in March.\n");
   page("libraries/pat", "pat-secret-plan", "company: false\n", "\nThe quarterly secret pricing.\n");
   const projects = await import("../app/projects.ts");
   for (const lib of ["libraries/pat", "libraries/lee"]) projects.invalidate(join(D, lib));

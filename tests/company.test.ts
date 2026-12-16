@@ -8,7 +8,7 @@ import type { Rules, Flip } from "../app/company.ts";
 // company.ts knows the data folder: point it at a scratch one first, so no later test file finds the real library set.
 const temp = (p?: string) => !!p && (p.startsWith(tmpdir()) || p.startsWith("/var/folders/") || p.startsWith("/tmp/"));
 if (!temp(Bun.env.RECALL_DATA)) Bun.env.RECALL_DATA = mkdtempSync(join(tmpdir(), "recall-company-"));
-const { asks, decide, isOn, mark, read, skipped, suggest } = await import("../app/company.ts");
+const { asks, decide, isOn, mark, read, skipped, suggest, meetingIn, aboutCompany, substantive, judge, itemIn } = await import("../app/company.ts");
 
 const R = (x: Partial<Rules> = {}): Rules => ({ meetings: true, phrases: [], skipMeetings: [], declined: [], flips: [], ...x });
 
@@ -18,23 +18,32 @@ test("the wording people use asks for it; talking about the idea doesn't", () =>
   expect(asks("this is for the team", R({ phrases: ["for the team"] }))).toBe(true);
 });
 
-test("said, then text, then meeting; private never", () => {
-  expect(decide({ notes: "save to company brain", body: "", meeting: false, title: "x", private: false }, R())).toBe("said");
-  expect(decide({ notes: "", body: "Plan\n\nSave to Company Brain\n", meeting: false, title: "Doc", private: false }, R())).toBe("text");
-  expect(decide({ notes: "Meeting from Otter: Kickoff", body: "", meeting: true, title: "Kickoff", private: false }, R())).toBe("meeting");
-  expect(decide({ notes: "save to company brain", body: "", meeting: true, title: "x", private: true }, R())).toBe(null);
-  expect(decide({ notes: "", body: "", meeting: true, title: "Therapy 1:1", private: false }, R({ skipMeetings: ["therapy"] }))).toBe(null);
-  expect(decide({ notes: "", body: "", meeting: true, title: "Kickoff", private: false }, R({ meetings: false }))).toBe(null);
-  expect(decide({ notes: "a photo", body: "", meeting: false, title: "x", private: false }, R())).toBe(null);
+const C = { projects: new Set(["true-nature-media", "frequency"]), names: ["true nature media", "frequency wellness lounge", "frequency"] };
+const talk = "We went through the launch order, the website copy, the reel schedule and who owns each piece. ".repeat(3);
+
+test("said, then text, then a True Nature meeting; private never; other meetings are kept out", () => {
+  expect(decide({ notes: "save to company brain", body: "", meeting: false, title: "x", private: false }, R(), C)).toBe("said");
+  expect(decide({ notes: "", body: "Plan\n\nSave to Company Brain\n", meeting: false, title: "Doc", private: false }, R(), C)).toBe("text");
+  expect(decide({ notes: "Meeting from Otter: Kickoff", body: talk, meeting: true, title: "Kickoff", private: false, project: "true-nature-media" }, R(), C)).toBe("meeting");
+  expect(decide({ notes: "Meeting from Otter: Dentist", body: talk, meeting: true, title: "Dentist", private: false, project: "health" }, R(), C)).toBe("kept-out");
+  expect(decide({ notes: "save to company brain", body: "", meeting: true, title: "x", private: true }, R(), C)).toBe(null);
+  expect(decide({ notes: "", body: talk, meeting: true, title: "Therapy 1:1", private: false, project: "true-nature-media" }, R({ skipMeetings: ["therapy"] }), C)).toBe("kept-out");
+  expect(decide({ notes: "a photo", body: "", meeting: false, title: "x", private: false }, R(), C)).toBe(null);
 });
 
-test("an item's own switch wins; unset, a meeting is on and anything else off", () => {
-  expect(isOn({ title: "a", company: false, tags: ["meeting"] }, R())).toBe(false);
-  expect(isOn({ title: "a", company: true }, R())).toBe(true);
-  expect(isOn({ title: "Standup", notes: "Meeting from Granola: Standup (2026-12-01)." }, R())).toBe(true);
-  expect(isOn({ title: "Standup", tags: ["meeting"] }, R({ skipMeetings: ["standup"] }))).toBe(false);
-  expect(isOn({ title: "A photo", tags: [] }, R())).toBe(false);
-  expect(skipped("Weekly 1:1 with the designer", R({ skipMeetings: ["1:1"] }))).toBe(true);
+test("a company meeting: filed in a company project or naming True Nature or one of its projects; and real", () => {
+  expect(aboutCompany({ project: "true-nature-media", text: "" }, C)).toBe(true);
+  expect(aboutCompany({ text: "Guest x TrueNature intro" }, C)).toBe(true);
+  expect(aboutCompany({ text: "Notes: the True Nature launch" }, C)).toBe(true);
+  expect(aboutCompany({ text: "Walkthrough of the Frequency Wellness Lounge build" }, C)).toBe(true);
+  expect(aboutCompany({ text: "The frequency of our check-ins" }, C)).toBe(false); // one-word names are everyday words
+  expect(substantive("---\ntitle: \"True Nature sync\"\ntags: [\"true-nature\", \"meeting\", \"" + "x".repeat(300) + "\"]\n---\n\n> A long summary line that the librarian wrote about an empty record.\n\n## Why I saved this\n\nMeeting from Granola: Sync (2026-12-01).\n\n## Notes\n\n(no notes)\n")).toBe(false);
+  expect(aboutCompany({ text: "# Chat\nWith: Pat, Lee\nEye drops and the drive home" }, C)).toBe(false); // teammates alone aren't enough
+  expect(substantive("# Meeting\nDate: 2026-12-01\nFrom Granola\n\n## Notes\n\n(no notes)")).toBe(false);
+  expect(substantive(talk)).toBe(true);
+  expect(meetingIn({ title: "Sync", text: talk, project: "true-nature-media" }, R(), undefined)).toBe(false); // no facts, nothing by itself
+  expect(meetingIn({ title: "Sync", text: talk, project: "true-nature-media" }, R(), C)).toBe(true);
+  expect(meetingIn({ title: "Chat", text: talk, project: "true-nature-media", shelf: "personal" }, R(), C)).toBe(false); // read as personal
 });
 
 test("the switch is written on the page and read back, replacing what was there", () => {
@@ -62,4 +71,27 @@ test("three saves put in by hand that say the same words suggest a phrase", () =
   const n = (i: number, notes: string) => flip(i, { on: true, meeting: false, notes, title: `t${i}` });
   const s = suggest(R({ flips: [n(1, "mood shots for the lounge launch"), n(2, "more for the lounge launch"), n(3, "lounge launch colours")] }));
   expect(s.find((x) => x.kind === "phrase")?.word).toBe("lounge launch");
+});
+
+test("an item's own switch wins; unset, a meeting is judged by the rules and anything else is off", () => {
+  expect(isOn({ title: "a", company: false, tags: ["meeting"] }, R(), () => true)).toBe(false);
+  expect(isOn({ title: "a", company: true }, R())).toBe(true);
+  expect(isOn({ title: "Sync", notes: "Meeting from Granola: Sync (2026-12-01)." }, R(), () => true)).toBe(true);
+  expect(isOn({ title: "Sync", notes: "Meeting from Granola: Sync (2026-12-01)." }, R(), () => false)).toBe(false);
+  expect(isOn({ title: "Sync", tags: ["meeting"] }, R())).toBe(false);                                   // nobody judged it
+  expect(judge({ person: "pat", kind: "document", title: "Standup", tags: ["meeting"], text: talk, project: "true-nature-media" }, R({ skipMeetings: ["standup"] }), C)).toBe(false);
+  expect(judge({ person: "pat", kind: "image", title: "A photo", tags: [], text: "True Nature", project: "true-nature-media" }, R(), C)).toBe(false);
+  expect(skipped("Weekly 1:1 with the designer", R({ skipMeetings: ["1:1"] }))).toBe(true);
+});
+
+test("for someone whose every True Nature save goes in: notes, voice notes and documents about it go, photos never", () => {
+  const r = R({ everything: ["max"] });
+  expect(decide({ notes: "Idea for the True Nature retreat", body: "", meeting: false, title: "Retreat idea", private: false, person: "max", kind: "note" }, r, C)).toBe("about");
+  expect(decide({ notes: "", body: "", meeting: false, title: "Lounge shot", private: false, person: "max", kind: "image", project: "true-nature-media" }, r, C)).toBe(null);
+  expect(decide({ notes: "Idea for the True Nature retreat", body: "", meeting: false, title: "Retreat idea", private: false, person: "pat", kind: "note" }, r, C)).toBe(null); // not on the list
+  expect(decide({ notes: "Groceries", body: "", meeting: false, title: "List", private: false, person: "max", kind: "note" }, r, C)).toBe(null);
+  expect(itemIn({ kind: "audio", text: "voice note", project: "true-nature-media" }, C)).toBe(true);
+  expect(itemIn({ kind: "document", text: "True Nature deck", shelf: "personal" }, C)).toBe(false);
+  expect(judge({ person: "max", kind: "note", title: "x", text: "True Nature plan" }, r, C)).toBe(true);
+  expect(judge({ person: "max", kind: "video", title: "x", text: "True Nature plan" }, r, C)).toBe(false);
 });
