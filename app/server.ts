@@ -558,6 +558,7 @@ async function organizeAll() {
     await organize.backfill(p.dir, pages.filter((it) => !it.project)).catch((e) => console.error(`[organize] backfill ${p.id}: ${String(e).slice(0, 200)}`));
     await organize.prune(p.dir, new Set(pages.map((it) => it.id))).catch(() => {});
     await cues.wholeItems(p.dir, projects.pieceMap(p.dir)).catch(() => {}); // cards about pieces now ask about the whole item
+    { const where = new Map(projects.scanPages(p.dir).map((x) => [x.id, x.project])); await cues.settleMoves(p.dir, (id) => where.get(id)).catch(() => {}); } // already there: nothing to ask
     // Written down once, so the note's own page says where it lives (and "No project" on it sticks).
     for (const it of pages.filter((x) => x.inherited && x.project)) await setItemProject(p, it.id, it.project!, false).catch(() => {});
     await organize.drop(p.dir, pages.filter((it) => it.project).map((it) => it.id)).catch(() => {}); // placed (or placed through its pieces): stops waiting

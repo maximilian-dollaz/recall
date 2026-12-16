@@ -324,7 +324,8 @@
   .lift-ghost { position:fixed !important; z-index:90; margin:0 !important; pointer-events:none; box-shadow:0 18px 42px rgba(0,0,0,.35); border-radius:12px; transition:none !important; animation:none !important; will-change:transform; opacity:.96 }
   body.lifting { cursor:grabbing } body.lifting .bd-close { outline:2px dashed var(--accent); outline-offset:3px }
   .droptray { position:fixed; left:0; right:0; bottom:0; z-index:80; display:grid; gap:10px; padding:14px max(14px, env(safe-area-inset-left, 0px)) max(14px, env(safe-area-inset-bottom, 0px)); background:#f6f2ea; color:#1f1d19; border-top:1px solid var(--line); box-shadow:0 -12px 32px rgba(0,0,0,.18); -webkit-backdrop-filter:blur(20px); backdrop-filter:blur(20px); transform:translateY(104%); transition:transform .24s ease-out }
-  .droptray.up { transform:none } @media (prefers-color-scheme: dark) { .droptray { background:#14171a; color:#f3eee6 } }
+  .droptray.up { transform:none } .droptray { max-height:62vh; overflow:auto }
+  @media (max-height:720px) { .droptray { gap:6px; padding-top:8px } .droptray .dt-h { margin-bottom:3px } .droptray button { padding:6px 11px; font-size:.82rem } .droptray .dt-kinds, .droptray .dt-places { gap:5px } .droptray .dt-places { max-height:18vh } } @media (prefers-color-scheme: dark) { .droptray { background:#14171a; color:#f3eee6 } }
   .droptray .dt-h { display:block; font-size:.78rem; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); margin-bottom:6px }
   .droptray .dt-kinds, .droptray .dt-places { display:flex; flex-wrap:wrap; gap:7px } .droptray .dt-places { max-height:28vh; overflow:auto; padding:2px }
   .droptray button { font:inherit; font-size:.86rem; padding:8px 13px; border-radius:999px; border:1px solid var(--line); background:transparent; color:inherit; cursor:inherit; transition:transform .14s, background .14s, border-color .14s }

@@ -109,6 +109,17 @@ export async function wholeItems(dir: string, pieceOf: Map<string, string>) {
     return out;
   });
 }
+/** "Move these saves to X" cards drop the saves that are already in X (moved by hand, or placed since);
+ *  a card with none left goes. */
+export async function settleMoves(dir: string, projectOf: (id: string) => string | undefined) {
+  const stale = (c: Cue) => c.item.startsWith("move:") && (c.items ?? []).some((i) => projectOf(i) === c.item.slice(5));
+  if (!peek(dir).some(stale)) return;
+  await change(dir, (cues) => cues.flatMap((c) => {
+    if (!stale(c)) return [c];
+    const items = (c.items ?? []).filter((i) => projectOf(i) !== c.item.slice(5)); if (!items.length) return [];
+    return [{ ...c, items, question: c.question.replace(/^\d+ (saves?|meetings?)\b/, (_m, w) => `${items.length} ${items.length === 1 ? w.replace(/s$/, "") : w.replace(/s?$/, "s")}`), snippet: c.snippet }];
+  }));
+}
 /** Drop any cue about an item (it was deleted, moved or answered elsewhere). */
 export async function forget(dir: string, item: string) {
   if (!peek(dir).some((c) => c.item === item)) return;

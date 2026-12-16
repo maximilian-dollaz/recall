@@ -62,6 +62,17 @@ test.describe("Drag and drop in a project", () => {
     await expect(tile(page)).toHaveCount(0);
   });
 
+  test("in a short window every place to drop can still be reached", async ({ page, problems }, info) => {
+    test.skip(/iphone/.test(info.project.name), "desktop window sizes");
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await tile(page).scrollIntoViewIfNeeded(); const a = await center(tile(page));
+    await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(a.x + 12, a.y + 12, { steps: 3 });
+    await expect(page.locator(".droptray.up")).toBeVisible(); await page.waitForTimeout(300);
+    for (const k of ["realization", "message"]) await expect(page.locator(`.droptray [data-dk=${k}]`)).toBeInViewport();
+    await expect(page.locator(".droptray .dt-out")).toBeInViewport();
+    await page.mouse.up();
+  });
+
   test("let go over nothing: it goes back, and a plain tap still opens it", async ({ page, problems }, info) => {
     await tile(page).scrollIntoViewIfNeeded(); const a = await center(tile(page)), h = { x: a.x + 30, y: a.y }; // back where it was: not a target
     await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(a.x + 12, a.y + 12, { steps: 3 });
