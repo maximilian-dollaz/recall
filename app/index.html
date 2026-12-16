@@ -1676,7 +1676,7 @@ function boardItem(it, team, full_, thumb) {
   fetch('/api/item?id=' + encodeURIComponent(it.id)).then(r => r.ok ? r.json() : null).then(d => {
     const body = sh.querySelector('.sh-body'); if (!d || !body) return;
     let text = ((d.markdown || '').match(/\n## (?:Content|The passage)\n\n([\s\S]*?)(?=\n## (?:Attached|From)\n|\s*$)/)?.[1] || '').trim();
-    text = text.replace(/^---\n[\s\S]*?\n---\n+/, '').replace(/^(?:(?:memoket_id|duration_seconds|speakers|title|date|source|recorded|language)\s*:[^\n]*\n+)+/i, '').replace(/^(Saved by|Recorded by|Sent by)[^\n]*\.\s*\n+/i, '').replace(/^From (Google Drive|Apple Notes)[^\n]*\n+/i, '').replace(/^(# [^\n]*\n+)/, '');
+    text = text.replace(/(^|\n)---\n(?:[a-z_]+:[^\n]*\n)+---\n*/gi, '$1').replace(/^(?:(?:memoket_id|duration_seconds|speakers|title|date|source|recorded|language)\s*:[^\n]*\n+)+/i, '').replace(/^(Saved by|Recorded by|Sent by)[^\n]*\.\s*\n+/i, '').replace(/^From (Google Drive|Apple Notes)[^\n]*\n+/i, '').replace(/^(# [^\n]*\n+)/, '');
     if (!text || (full && text.replace(/\s+/g, ' ').includes(full.replace(/\s+/g, ' ')) && text.length < full.length + 40)) return; // nothing beyond the note
     // The note above and the full text start the same way: show the words once.
     const flat = (x) => x.replace(/[^a-z0-9]+/gi, ' ').trim().toLowerCase();
@@ -1790,7 +1790,7 @@ async function openItem(id, quiet, passage) {
   wireMove(b, [id], () => openItem(id, true));
   wireBrain(b, [id]);
   // The summary already shows above (cap): the reader starts at the words themselves.
-  $('#reader').innerHTML = md((d.markdown || '').replace(/^---\n[\s\S]*?\n---\n*/, '').replace(/(## Content\n\n)---\n[\s\S]*?\n---\n*/, '$1').replace(cap ? /^\s*> [^\n]*\n+/ : /$^/, '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, '').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n'));
+  $('#reader').innerHTML = md((d.markdown || '').replace(/^---\n[\s\S]*?\n---\n*/, '').replace(/(^|\n)---\n(?:[a-z_]+:[^\n]*\n)+---\n*/gi, '$1').replace(cap ? /^\s*> [^\n]*\n+/ : /$^/, '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, '').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n'));
   if (!$('#reader').textContent.trim()) $('#reader-head').hidden = true; // a photo with nothing written: no empty heading
   const text = (d.title + (cap ? '\n' + cap : '') + (d.url ? '\n' + d.url : '')).trim();
   // Send: the phone's own share sheet (iMessage, WhatsApp, Mail…) with the picture attached when there is one.
