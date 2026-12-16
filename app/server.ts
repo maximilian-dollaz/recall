@@ -14,7 +14,7 @@ import { lookup } from "node:dns/promises";
 import { mkdirSync, existsSync, readdirSync, readFileSync, unlinkSync, renameSync, statfsSync, statSync, rmSync, copyFileSync, writeFileSync } from "node:fs";
 import * as gb from "./gbrain.ts";
 import * as usage from "./usage.ts";
-import { file as fileItem, loadCatalog, updateCatalog, noteProposal, chat, withEngine, engineFor, laneOf } from "./librarian.ts";
+import { file as fileItem, loadCatalog, updateCatalog, noteProposal, chat, withEngine, engineFor, laneOf, onComputer } from "./librarian.ts";
 import { extractFile, extractUrl, stripSecrets, nameFor } from "./extract.ts";
 import { vaultFor } from "./vault.ts";
 import { addReminder, setState as setReminderState, renameReminder, removeReminder, due as dueReminders, dueDate, describe as describeReminder, parseWhen, namedProject } from "./reminders.ts";
@@ -24,6 +24,7 @@ import * as projects from "./projects.ts";
 import { isSoulPath, soulProxy } from "./soul.ts";
 import * as topics from "./topics.ts";
 import * as cues from "./cues.ts";
+import * as teach from "./teach.ts";
 import * as organize from "./organize.ts";
 import { join_ as joinDoor, joinPage, sessionEmail, page as doorPage, mintHandoff, helloDoor, helloManifest, startPair, pairPage, approvePair, pollPair } from "./door.ts";
 import { teamEntry, googleSignIn, signInPage, privacyPage } from "./google.ts";
@@ -93,7 +94,7 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
 }
 
 // ── Save: instant acknowledge, background filing ───────────────────────────
-type Job = { source?: string; id: string; person: string; notes: string; url: string; keepLocal: boolean; remind: string; remindWhen: string; who: string; files: string[]; created: string; attempts?: number; privacyDecided?: boolean; project?: string; batch?: string; title?: string; device?: "phone" | "computer"; company?: boolean };
+type Job = { source?: string; id: string; person: string; notes: string; url: string; keepLocal: boolean; remind: string; remindWhen: string; who: string; files: string[]; created: string; attempts?: number; privacyDecided?: boolean; project?: string; batch?: string; title?: string; device?: "phone" | "computer"; company?: boolean; preview?: string; heldTitle?: string };
 // Behind the person's Google sign-in: fetched from here, these are only ever the sign-in page.
 const SIGNED_IN = /^https:\/\/(docs|drive)\.google\.com\//i;
 
@@ -303,9 +304,16 @@ async function process(job: Job, person: Person) {
   // Choosing a team project is choosing to share it with the team, so it is never held for the privacy question.
   const chosen = job.project ? projects.projectsOf(catalog).find((x) => x.id === job.project) : undefined;
   if (chosen?.team) job.privacyDecided = true;
-  const filing = await fileItem({ notes, text: body.slice(0, 6000), filename: job.files[0] ? nameFor(job.files[0]) : undefined, url: job.url || undefined, kind }, catalog);
+  // Teach (teach.ts): the librarian sees how this person has sorted things like this before, and, when nobody named
+  // a project, guesses the known one it most likely belongs to. Clarify then asks "Right place?" and the answer teaches.
+  const names = new Map(projects.projectsOf(catalog).map((x) => [x.id, x.name]));
+  const guess = !chosen && !onComputer() && names.size > 0;
+  const lessons = guess ? teach.lessons(person.dir, `${job.title ?? ""} ${notes} ${body.slice(0, 3000)}`, names) : "";
+  const filing = await fileItem({ notes, text: body.slice(0, 6000), filename: job.files[0] ? nameFor(job.files[0]) : undefined, url: job.url || undefined, kind, lessons, guess }, catalog);
   if (filing.sensitive && !job.keepLocal && !job.privacyDecided) {
-    // Looks personal and nobody said: wait, unsorted, until the person chooses.
+    // Looks personal and nobody said: wait, unsorted, until the person chooses. The text read so far goes with it, so
+    // the card opens to the whole transcript or document while it waits (Max, 16 Dec: read every tile in Clarify).
+    job.preview = body; job.heldTitle = filing.title;
     await Bun.write(join(cues.heldDir(person.dir), `${job.id}.json`), JSON.stringify(job));
     await cues.add(person.dir, { kind: "privacy", item: job.id, title: filing.title, snippet: filing.summary, thumb: job.files.map((f) => f.replace(ROOT + "/", "")).find((f) => VISUAL.test(f)),
       question: "This looks personal. Keep it private, or okay to share?", options: [{ id: "private", label: "Private" }, { id: "shareable", label: "Shareable" }] });
@@ -337,7 +345,9 @@ async function process(job: Job, person: Person) {
   const freeKnown = free ? projects.matchProject(catalog, free) : undefined;
   const madeByThem = free && !freeKnown && /\bproject\b/i.test(notes) ? free : undefined;
   const spokenProject = inNotes[0]?.name ?? freeKnown?.name ?? madeByThem;
-  const candidate = spokenProject ?? (mentioned ? filing.project : undefined);
+  // Recall's own guess, when nobody named a project: a known project, placed, then checked in Clarify (teach.ts).
+  const inferred = guess && !spokenProject && guessed && !mentioned && (filing.project_confidence ?? 0.5) >= 0.4 ? guessed : undefined;
+  const candidate = spokenProject ?? (mentioned ? filing.project : inferred?.name);
   const isNew = !chosen && !!candidate && !projects.matchProject(catalog, candidate) && !projects.projectsOf(catalog).some((x) => x.id === slugify(candidate));
   const project = chosen ?? await projects.resolveProject(catalog, candidate);
   // A copy of something already filed (the same picture or link): say so on the page, and ask once.
@@ -400,6 +410,19 @@ async function process(job: Job, person: Person) {
       const choices = offer([...projects.projectsOf(catalog).filter((x) => x.team).map((x) => x.id), ...mine.map((x) => x.id)]);
       await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: job.notes.slice(0, 160) || filing.summary, thumb, question: "Which project is this for?",
         options: [...choices.map((o) => ({ id: `to:${o.id}`, label: o.name })), ...(free && !projects.generic(free) ? [{ id: `new:${free}`, label: `New: ${free.replace(/\b\w/g, (c) => c.toUpperCase())}` }] : []), { id: "none", label: "No project" }] });
+    }
+  }
+  // "Right place?": Recall placed it in a project it already knew, nobody named one. Asked every time at first, then
+  // less as that project earns trust; every guess is remembered so a move in Find teaches as well.
+  const ownGuess = project && !chosen && !spokenProject && !isNew && !job.keepLocal && !care ? project : undefined;
+  if (ownGuess && guess) {
+    const sure = filing.project_confidence ?? 0.5;
+    await teach.guessed(person.dir, itemId, ownGuess.id, sure);
+    if (teach.shouldAsk(person.dir, ownGuess.id, sure)) {
+      const others = projects.projectsFor(person.dir, catalog).filter((x) => x.id !== ownGuess.id).slice(0, 3);
+      await cues.add(person.dir, { kind: "check", item: itemId, title: finalTitle, snippet: filing.summary, thumb, project: ownGuess.id,
+        question: `Recall put this in ${ownGuess.name}. Right place?`,
+        options: [{ id: "right", label: "Right" }, ...others.map((o) => ({ id: `to:${o.id}`, label: o.name })), { id: "none", label: "No project" }] });
     }
   }
   if (dup && !care) await cues.add(person.dir, dupes.duplicateCue(dup, { title: finalTitle, snippet: filing.summary, thumb, kind: job.files.some((f) => /\/web-\d+\./.test(f)) ? "image" : kind }));
@@ -680,9 +703,9 @@ async function item(person: Person, id: string): Promise<any> {
       if (!existsSync(path)) continue;
       const job: Job = JSON.parse(readFileSync(path, "utf8"));
       const held = folder === "held"; // waiting for Private or Shareable in Clarify
-      return { id, pending: !failed && !held, failed, title: job.title || job.notes.slice(0, 80) || job.url || "New item", shelf: "", tags: [], local: job.keepLocal, state: "idea",
+      return { id, pending: !failed && !held, failed, title: job.heldTitle || job.title || job.notes.slice(0, 80) || job.url || "New item", shelf: "", tags: [], local: job.keepLocal, state: "idea",
         summary: failed ? `The librarian couldn't file this one. It's kept safe; ask ${OWNER_NAME} to look at it.` : held ? "Waiting for your answer in Clarify: Private or Shareable." : "Being filed by the librarian…",
-        markdown: job.notes ? `## Why I saved this\n\n${job.notes}` : "", files: job.files.map((f) => f.replace(ROOT + "/", "")), url: job.url || undefined };
+        markdown: [job.notes ? `## Why I saved this\n\n${job.notes}` : "", job.preview ?? ""].filter(Boolean).join("\n\n"), files: job.files.map((f) => f.replace(ROOT + "/", "")), url: job.url || undefined };
     }
     return null;
   }
@@ -703,6 +726,7 @@ async function item(person: Person, id: string): Promise<any> {
     from: from && fromTitle ? { id: from.of, title: fromTitle, quote: content.match(/## The passage\n\n([\s\S]*?)\n\n## From/)?.[1]?.trim() } : undefined,
     bring_back: describeReminder({ due: get("bring_back") || undefined, when: get("bring_back_when") || undefined }),
     markdown: content.replace(/^---[\s\S]*?\n---\n?/, ""), files, url: get("url"), project: get("project") || undefined,
+    projectName: get("project") ? projects.projectsOf(await loadCatalog()).find((x) => x.id === get("project"))?.name : undefined,
     company: companyOf(person, { ...company.read(content), title: get("title") || id, tags, notes: content.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim() }) };
 }
 
@@ -811,6 +835,12 @@ async function resolveCue(person: Person, id: string, option: string) {
     if (option === "one") { const g = dupes.groupOf(person.dir, ROOT, c.item); if (g?.extras.length) { const r = await trash.deleteItems(person, g.extras, findDeps); return json({ ok: true, undo: r.undo, deleted: r.deleted }, 200); } }
   } else if (c.kind === "company") {
     await company.answer(c.item, option === "yes"); boards.invalidate();
+  } else if (c.kind === "check") {
+    // "Right place?": Right teaches that the guess was good; a move teaches where it really goes (setItemProject).
+    if (option === "right") { const it = projects.scanPages(person.dir).find((x) => x.id === c.item); if (it) await teach.learn(person.dir, { item: it.id, title: it.title, summary: it.summary, tags: it.tags }, it.project ?? null); }
+    else if (option.startsWith("to:")) await setItemProject(person, c.item, option.slice(3));
+    else if (option.startsWith("name:")) { const t = await projects.resolveProject(await loadCatalog(), option.slice(5).trim()); if (t) await setItemProject(person, c.item, t.id); }
+    else if (option === "none") await setItemProject(person, c.item, null);
   } else if (c.kind === "project") {
     // A group question answers for every item in it; "name:" is a project typed or spoken on the card, "new:" one offered.
     const items = c.items ?? [c.item];
@@ -833,6 +863,10 @@ async function setItemProject(person: Person, slug: string, projectId: string | 
   // "placed": put here by hand. It leaves Recently saved and shows first on its project's panel.
   if (projectId) md = md.replace(/^(---\n[\s\S]*?)\n---/, `$1\nproject: ${projectId}\nplaced: ${new Date().toISOString()}\n---`);
   await gb.putPage(scope, slug, md);
+  // Every placement by the person teaches the sorter where things like this go (teach.ts).
+  const fm = content.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? ""; let meta: any = {}; try { meta = Bun.YAML.parse(fm) ?? {}; } catch {}
+  await teach.learn(person.dir, { item: slug, title: String(meta.title ?? slug), summary: content.match(/^> (.+)$/m)?.[1] ?? "", tags: Array.isArray(meta.tags) ? meta.tags.map(String) : [] }, projectId).catch((e) => console.error(`[teach] ${String(e).slice(0, 160)}`));
+  await cues.forgetKind(person.dir, slug, "check"); // placed by hand: the "Right place?" is answered
   if (old) await gb.removeTag(scope, slug, `project:${old}`).catch(() => {});
   if (projectId) await gb.addTag(scope, slug, `project:${projectId}`).catch(() => {});
   if (projectId) await cues.forgetKind(person.dir, slug, "project"); // a hand placement answers "which project?"
@@ -1223,9 +1257,16 @@ const routed = Bun.serve({
       const member = boards.canSee(p.id, boards.defaultId()); const rules = company.rules();
       const on = (id: string) => { if (id.startsWith("pending:")) { for (const f of ["held", "inbox"]) { try { return !!JSON.parse(readFileSync(join(p.dir, f, `${id.slice(8)}.json`), "utf8")).company; } catch {} } return false; }
         const it = pages.get(id); return !!it && company.isOn(it, rules); };
-      return json({ cues: (await cues.list(p.dir)).map((c) => ({ ...c, open: cueItems(c), ...(c.items ? { itemTitles: c.items.map((i) => titles.get(i) ?? i) } : {}),
-        ...(member && (c.kind === "privacy" || c.kind === "project") ? { company: cueItems(c).every(on) } : {}) })) }, 200); }),
+      const pnames = new Map(projects.projectsOf(await loadCatalog()).map((x) => [x.id, x.name]));
+      return json({ learning: teach.stats(p.dir), cues: (await cues.list(p.dir)).map((c) => ({ ...c, open: cueItems(c), ...(c.project ? { projectName: pnames.get(c.project) ?? c.project } : {}), ...(c.items ? { itemTitles: c.items.map((i) => titles.get(i) ?? i) } : {}),
+        ...(member && (c.kind === "privacy" || c.kind === "project" || c.kind === "check") ? { company: cueItems(c).every(on) } : {}) })) }, 200); }),
     "/api/cues/resolve": { POST: withPerson(async (req, p) => { const b = await req.json(); return resolveCue(p, String(b.id), String(b.option)); }) },
+    // "All right": every "Right place?" card shown, confirmed in one tap.
+    "/api/cues/right": { POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({})) as any; const ids: string[] = Array.isArray(b.ids) ? b.ids.map(String) : [];
+      const checks = new Set((await cues.list(p.dir)).filter((c) => c.kind === "check").map((c) => c.id)); let n = 0;
+      for (const id of ids) if (checks.has(id) && (await resolveCue(p, id, "right")).ok) n++;
+      return json({ ok: true, confirmed: n, learning: teach.stats(p.dir) }, 200); }) },
+    "/api/learning": withPerson(async (_req, p) => json(teach.stats(p.dir), 200)),
     "/api/topic/move": { POST: withPerson(async (req, p) => { const b = await req.json(); return json({ ok: await topics.move(p.dir, String(b.project), String(b.item), String(b.topic)) }, 200); }) },
     "/guide": (req: Request) => guidePage(req),
     // Shown until finished on this kind of device; finishing (Done) is what marks it, not opening it.
