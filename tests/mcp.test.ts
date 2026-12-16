@@ -27,7 +27,11 @@ const inner: import("../app/mcp.ts").Inner = async (path, init = {}) => {
   calls.push({ path, method: init.method ?? "GET", json: init.json, form: init.form });
   if (path.startsWith("/api/search")) return { status: 200, body: { results: [{ id: "meetings/workshop", title: "Workshop", snippet: "three hours", local: false }, { id: "vault:1", title: "private", local: true }] } };
   if (path.startsWith("/api/item")) return { status: 200, body: { title: "Workshop", tags: ["meeting"], markdown: transcript } };
-  if (path.startsWith("/api/meetings/recent")) return { status: 200, body: { meetings: [{ id: "meetings/workshop", title: "Workshop", date: "2026-12-02", with: "Max, Amanda, Adam" }] } };
+  if (path.startsWith("/api/meetings/recent")) return { status: 200, body: { meetings: [{ id: "meetings/workshop", title: "Workshop", date: "2026-12-02", with: "Host, Pat, Lee" }] } };
+  if (path.startsWith("/api/team/search") && path.includes("nobody")) return { status: 403, body: { error: "not on the team board" } };
+  if (path.startsWith("/api/team/search")) return { status: 200, body: { results: [{ id: "pat:projects/sync", title: "Weekly sync", by: "Pat", line: "launch order" }] } };
+  if (path.startsWith("/api/team/item")) return path.includes("sync") ? { status: 200, body: { title: "Weekly sync", by: "Pat", markdown: transcript } } : { status: 404, body: { error: "not in the Company Brain" } };
+  if (path.startsWith("/api/team/meetings")) return { status: 200, body: { meetings: [{ id: "pat:projects/sync", title: "Weekly sync", date: "2026-12-12", recorded_by: "Pat" }] } };
   if (path === "/api/save") return { status: 200, body: { ok: true, id: "2026-12-02-abc" } };
   if (path === "/api/agents" && init.method === "POST") return { status: 200, body: { id: "run1", status: "queued" } };
   if (path === "/api/agents") return { status: 200, body: { runs: [{ id: "run1", title: "Suppliers", status: "needs-you", ask: { question: "Which first?", options: ["A", "B"] } }, { id: "run2", title: "Other", status: "done" }] } };
@@ -46,16 +50,16 @@ test("search hides private (vault) items; read_item comes in parts", async () =>
 });
 
 test("save, start and answer go through the inner API as the person; waiting_on_me shows only open runs", async () => {
-  const saved = out(await mcp.callTool("save_to_recall", { note: "Decision: Amanda reviews the landing page", url: "https://example.com" }, inner));
+  const saved = out(await mcp.callTool("save_to_recall", { note: "Decision: Pat reviews the landing page", url: "https://example.com" }, inner));
   expect(saved).toMatchObject({ saved: true, id: "pending:2026-12-02-abc" });
   const save = calls.find((c) => c.path === "/api/save")!;
-  expect(save.form!.get("notes")).toBe("Decision: Amanda reviews the landing page"); expect(save.form!.get("url")).toBe("https://example.com");
+  expect(save.form!.get("notes")).toBe("Decision: Pat reviews the landing page"); expect(save.form!.get("url")).toBe("https://example.com");
   expect(out(await mcp.callTool("start_agent", { directive: "Research venues" }, inner))).toEqual({ started: true, run_id: "run1", status: "queued" });
   const w = out(await mcp.callTool("waiting_on_me", {}, inner));
   expect(w.waiting.map((x: any) => x.run_id)).toEqual(["run1"]); expect(w.working).toEqual([]);
   expect(out(await mcp.callTool("answer_agent", { run_id: "run1", answer: "A" }, inner))).toEqual({ answered: true, run_id: "run1", status: "queued" });
   expect(calls.find((c) => c.path === "/api/agents/answer")!.json).toEqual({ id: "run1", answer: "A" });
-  expect(out(await mcp.callTool("recent_meetings", {}, inner))[0].with).toBe("Max, Amanda, Adam");
+  expect(out(await mcp.callTool("recent_meetings", {}, inner))[0].with).toBe("Host, Pat, Lee");
 });
 
 test("the MCP handshake: initialize, list tools, call one", async () => {
@@ -63,7 +67,7 @@ test("the MCP handshake: initialize, list tools, call one", async () => {
   const init = await (await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } })).json();
   expect(init.result.serverInfo.name).toBe("recall");
   const list = await (await post({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })).json();
-  expect(list.result.tools.map((t: any) => t.name)).toEqual(["search_recall", "read_item", "recent_meetings", "save_to_recall", "waiting_on_me", "start_agent", "answer_agent"]);
+  expect(list.result.tools.map((t: any) => t.name)).toEqual(["search_recall", "read_item", "recent_meetings", "search_company", "read_company_item", "company_meetings", "save_to_recall", "waiting_on_me", "start_agent", "answer_agent"]);
   const call = await (await post({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "recent_meetings", arguments: { limit: 5 } } })).json();
   expect(JSON.parse(call.result.content[0].text)[0].id).toBe("meetings/workshop");
 });
@@ -83,11 +87,31 @@ test("a Grok routine: https only, called with its key, failures kept for the sta
 });
 
 test("making a new Grok key replaces the old one; the status never shows the key", async () => {
-  const first = await mcp.mintAgentKey("amanda@x.test", "Grok Bot");
-  expect(mcp.agentKeyStatus("amanda@x.test", "Grok Bot").has_key).toBe(true);
-  const second = await mcp.mintAgentKey("amanda@x.test", "Grok Bot");
+  const first = await mcp.mintAgentKey("pat@x.test", "Grok Bot");
+  expect(mcp.agentKeyStatus("pat@x.test", "Grok Bot").has_key).toBe(true);
+  const second = await mcp.mintAgentKey("pat@x.test", "Grok Bot");
   expect(await mcp.emailForAgentKey(first)).toBe(null);
-  expect(await mcp.emailForAgentKey(second)).toBe("amanda@x.test");
-  expect(JSON.stringify(mcp.agentKeyStatus("amanda@x.test", "Grok Bot")).includes(second)).toBe(false);
+  expect(await mcp.emailForAgentKey(second)).toBe("pat@x.test");
+  expect(JSON.stringify(mcp.agentKeyStatus("pat@x.test", "Grok Bot")).includes(second)).toBe(false);
   expect(mcp.agentKeyStatus("nick@x.test", "Grok Bot").has_key).toBe(false);
+});
+
+test("the Company Brain: search, read in parts, meetings; off-board or non-members get a clear no", async () => {
+  expect(out(await mcp.callTool("search_company", { query: "launch" }, inner))[0].by).toBe("Pat");
+  const first = out(await mcp.callTool("read_company_item", { id: "pat:projects/sync" }, inner));
+  expect(first.saved_by).toBe("Pat"); expect(first.text.length).toBe(30_000); expect(first.next_offset).toBe(30_000);
+  expect((await mcp.callTool("read_company_item", { id: "pat:projects/private" }, inner) as any).isError).toBe(true);
+  expect(out(await mcp.callTool("company_meetings", {}, inner))[0].recorded_by).toBe("Pat");
+  const no = await mcp.callTool("search_company", { query: "nobody" }, inner) as any;
+  expect(no.isError).toBe(true); expect(no.content[0].text).toContain("isn't on the company's team board");
+});
+
+test("a pasted meeting is sent as a meeting: title, date and app ride along with the whole transcript", async () => {
+  calls.length = 0;
+  await mcp.callTool("save_to_recall", { note: "Transcript from my phone", title: "Weekly sync", content: "Pat: hello", meeting: { title: "Weekly sync", date: "2026-12-12", app: "Otter" } }, inner);
+  const f = calls.find((c) => c.path === "/api/save")!.form!;
+  expect(f.get("meeting")).toBe("1"); expect(f.get("meeting_title")).toBe("Weekly sync"); expect(f.get("meeting_date")).toBe("2026-12-12"); expect(f.get("meeting_app")).toBe("Otter");
+  calls.length = 0;
+  await mcp.callTool("save_to_recall", { note: "Just a note" }, inner);
+  expect(calls.find((c) => c.path === "/api/save")!.form!.get("meeting")).toBe(null);
 });

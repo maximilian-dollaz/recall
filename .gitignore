@@ -60,3 +60,7 @@ shortcuts/*.shortcut
 # Share links: snapshots of what a person chose to share.
 shares/
 /iPad-QR.svg
+
+# The QA suite's output (qa/README.md): reports, screenshots, results.
+qa/report/
+qa/results/
