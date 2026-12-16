@@ -84,11 +84,15 @@
   /* Record a voice note: one tap starts it, one tap saves it (Max, 15 Dec 2026: "like Granola", no shortcut needed). */
   .voice { margin-bottom:14px } .voice .rec-go { width:100%; min-height:64px; font-size:1.15rem; border-radius:14px; display:flex; align-items:center; justify-content:center; gap:10px; cursor:pointer; border:1px solid var(--line); background:var(--paper); color:var(--fg) }
   .voice .rec-go .dot { width:14px; height:14px; border-radius:50%; background:#e5484d; flex:none }
-  .voice .rec-on { display:grid; gap:12px; padding:18px; border:1px solid #e5484d; border-radius:14px; text-align:center }
-  .voice .rec-on .clock { font-size:2.4rem; font-variant-numeric:tabular-nums; letter-spacing:.02em }
-  .voice .rec-on .dot { display:inline-block; width:12px; height:12px; border-radius:50%; background:#e5484d; margin-right:8px; animation:recblink 1.2s infinite }
-  @keyframes recblink { 50% { opacity:.25 } } @media (prefers-reduced-motion: reduce) { .voice .rec-on .dot { animation:none } }
-  .voice .rec-on .stop { min-height:58px; font-size:1.15rem; border-radius:14px }
+  /* The live page: nothing but the words as they're said, a clock, and one button to end (like Granola). */
+  .rec-live { position:fixed; inset:0; z-index:50; background:var(--paper); display:flex; flex-direction:column; padding:calc(14px + env(safe-area-inset-top, 0px)) 18px calc(14px + env(safe-area-inset-bottom, 0px)) }
+  .rec-live .clock { font-size:.95rem; color:var(--muted); font-variant-numeric:tabular-nums; display:flex; align-items:center; gap:8px }
+  .rec-live .clock .dot { width:10px; height:10px; border-radius:50%; background:#e5484d; animation:recblink 1.2s infinite }
+  @keyframes recblink { 50% { opacity:.25 } } @media (prefers-reduced-motion: reduce) { .rec-live .clock .dot { animation:none } }
+  .rec-live .words { flex:1; overflow-y:auto; font-size:1.35rem; line-height:1.5; padding:18px 2px; white-space:pre-wrap; -webkit-overflow-scrolling:touch }
+  .rec-live .words .now { color:var(--muted) } .rec-live .words .hint { color:var(--muted) }
+  .rec-live .end { min-height:62px; font-size:1.2rem; border-radius:14px; width:100% }
+  .rec-live .small { text-align:center; margin-top:8px }
   .savebar { position:sticky; bottom:0; padding:12px 0 calc(8px + env(safe-area-inset-bottom, 0px)); background:linear-gradient(to top, var(--paper) 70%, transparent); margin-top:14px }
   .primary.big { width:100%; font-size:1.15rem; padding:16px 20px; border-radius:14px }
   .notes-wrap { position:relative } .notes-wrap textarea { padding-right:56px; min-height:150px; max-height:62vh; overflow-y:auto; resize:none }
@@ -485,11 +489,11 @@
   <section id="save" class="card">
     <div class="voice" id="voice">
       <button type="button" class="rec-go" id="rec-go"><span class="dot" aria-hidden="true"></span>Record a voice note</button>
-      <div class="rec-on" id="rec-on" hidden>
-        <div class="clock" id="rec-clock" aria-live="off"><span class="dot" aria-hidden="true"></span>0:00</div>
-        <div class="small muted" id="rec-tip">Talk as long as you like. Keep Recall open: locking the phone or leaving the app stops the recording (what you said so far is kept).</div>
-        <button type="button" class="primary stop" id="rec-stop">Stop and save</button>
-        <button type="button" class="linkbtn" id="rec-cancel">Discard</button>
+      <div class="rec-live" id="rec-on" hidden role="dialog" aria-label="Recording a voice note">
+        <div class="clock"><span class="dot" aria-hidden="true"></span><span id="rec-clock">0:00</span></div>
+        <div class="words" id="rec-words" aria-live="polite"></div>
+        <button type="button" class="primary end" id="rec-stop">End and save</button>
+        <div class="small muted">Keep Recall open while you talk. <button type="button" class="linkbtn" id="rec-cancel">Discard</button></div>
       </div>
       <div class="status" id="rec-status"></div>
     </div>
@@ -812,20 +816,60 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
 
 
 // ── Record a voice note ──────────────────────────────────────────────────────
-// One tap records, one tap saves. Recall writes out every word (Deepgram), keeps the recording with the note and
-// files it like any other save. The recording is kept on this device (IndexedDB) until Recall has it, so a dropped
-// connection or a closed app never loses a thought: it is sent again the next time Recall opens.
+// Like Granola: one tap and it's recording; the page shows only the words as they're said (Deepgram live, or the
+// phone's own speech when that's off); one tap ends it and it files itself. Say the project or what to do in the
+// note ("this is for Upside", "remind me to call Adam"): Recall reads that from the words. The recording itself
+// goes to Recall too, which writes out a cleaner full transcript and keeps the audio with the note. It stays on this
+// device (IndexedDB) until Recall has it, so a dropped connection or a closed app never loses a thought.
 (() => {
-  const go = $('#rec-go'), on = $('#rec-on'), clock = $('#rec-clock'), st = $('#rec-status');
+  const go = $('#rec-go'), on = $('#rec-on'), clock = $('#rec-clock'), words = $('#rec-words'), st = $('#rec-status');
   if (!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder) || !window.isSecureContext) { $('#voice').hidden = true; return; }
+  const log = (ev, extra) => { try { fetch('/api/log', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ev: 'rec-' + ev, extra, ua: navigator.userAgent.slice(0, 80), standalone: !!navigator.standalone }) }); } catch {} };
   const db = () => new Promise((res, rej) => { const q = indexedDB.open('recall-voice', 1); q.onupgradeneeded = () => q.result.createObjectStore('notes'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
   const keep = async (id, v) => { try { const d = await db(); await new Promise((res) => { const t = d.transaction('notes', 'readwrite'); v ? t.objectStore('notes').put(v, id) : t.objectStore('notes').delete(id); t.oncomplete = res; t.onerror = res; }); } catch {} };
   const waiting = async () => { try { const d = await db(); return await new Promise((res) => { const out = []; const c = d.transaction('notes').objectStore('notes').openCursor(); c.onsuccess = () => { const k = c.result; if (!k) return res(out); out.push([k.key, k.value]); k.continue(); }; c.onerror = () => res(out); }); } catch { return []; } };
-  let rec = null, stream = null, chunks = [], t0 = 0, tick = null, lock = null, id = '', type = '', done = null;
+  let rec = null, stream = null, chunks = [], t0 = 0, tick = null, lock = null, id = '', type = '';
+  let ctx = null, node = null, ws = null, sr = null, heard = '', interim = '', ending = false;
   const ext = (t) => /mp4|m4a|aac/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /webm/.test(t) ? 'weba' : 'm4a';
   const fmt = (ms) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
   const wake = async () => { try { lock = await navigator.wakeLock?.request('screen'); } catch {} };
-  const ui = (recording) => { go.hidden = recording; on.hidden = !recording; };
+  const show = () => {
+    const near = words.scrollHeight - words.scrollTop - words.clientHeight < 80;
+    words.innerHTML = heard || interim ? esc(heard) + (interim ? `<span class="now">${heard ? ' ' : ''}${esc(interim)}</span>` : '') : '<span class="hint">Listening…</span>';
+    if (near) words.scrollTop = words.scrollHeight;
+  };
+  // Live words, way 1: Deepgram through Recall (the page streams 16-bit sound; Recall passes it on with the key).
+  async function liveDeepgram(passP) {
+    const pass = await passP; if (pass.off || !pass.path) return false;
+    ctx = new (window.AudioContext || window.webkitAudioContext)(); ctx.resume().catch(() => {});
+    const sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${pass.path}?rate=${ctx.sampleRate}`);
+    const held = []; let peak = 0;
+    const src = ctx.createMediaStreamSource(stream); node = ctx.createScriptProcessor(2048, 1, 1);
+    node.onaudioprocess = (e) => {
+      const f = e.inputBuffer.getChannelData(0), pcm = new Int16Array(f.length);
+      for (let i = 0; i < f.length; i++) { const v = Math.max(-1, Math.min(1, f[i])); if (Math.abs(v) > peak) peak = Math.abs(v); pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff; }
+      if (sock.readyState === 1) { while (held.length) sock.send(held.shift()); sock.send(pcm.buffer); } else if (held.length < 400) held.push(pcm.buffer);
+    };
+    src.connect(node); node.connect(ctx.destination);
+    const open = await new Promise((res) => { sock.onopen = () => res(true); sock.onerror = () => res(false); setTimeout(() => res(false), 4000); });
+    if (!open) { try { node.disconnect(); sock.close(); ctx.close(); } catch {} node = ctx = null; log('dg-noopen'); return false; }
+    sock.onmessage = (m) => { try { const d = JSON.parse(m.data); if (d.type !== 'Results') return; const t = d.channel?.alternatives?.[0]?.transcript || ''; if (d.is_final) { if (t) heard += (heard ? ' ' : '') + t; interim = ''; } else interim = t; show(); } catch {} };
+    sock.onclose = () => { if (ws === sock && rec && !ending) { log('dg-closed'); ws = null; if (SR) liveApple(); } };
+    ws = sock;
+    // Some iPhones give sound processing a silent feed: then the phone's own speech shows the words instead.
+    setTimeout(() => { if (ws === sock && rec && peak === 0 && SR) { log('dg-silent'); try { node.disconnect(); sock.close(); } catch {} ws = null; liveApple(); } }, 1500);
+    return true;
+  }
+  // Live words, way 2: the phone's own speech recognizer (Apple's on an iPhone).
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  function liveApple() {
+    if (!SR || sr) return; let base = heard;
+    sr = new SR(); sr.continuous = true; sr.interimResults = true; sr.lang = navigator.language || 'en-US';
+    sr.onresult = (e) => { let fin = '', mid = ''; for (const r of e.results) (r.isFinal ? (fin += r[0].transcript) : (mid += r[0].transcript)); heard = (base ? base + ' ' : '') + fin.trim(); interim = mid.trim(); show(); };
+    sr.onerror = (e) => log('sr-error', e.error);
+    sr.onend = () => { if (rec && !ending) { base = heard; try { sr.start(); return; } catch {} } sr = null; }; // keep listening through pauses
+    try { sr.start(); log('sr-start'); } catch (e) { sr = null; log('sr-fail', String(e)); }
+  }
   async function send(key, v) {
     const fd = new FormData();
     fd.append('files', new File([v.blob], v.name, { type: v.type || 'audio/mp4' }));
@@ -834,23 +878,30 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
     await keep(key, null); return d;
   }
   async function stop(save) {
-    if (!rec) return; const r = rec; rec = null;
+    if (!rec || ending) return; ending = true; const r = rec;
     clearInterval(tick); try { lock?.release(); } catch {} lock = null;
     await new Promise((res) => { if (r.state === 'inactive') return res(); r.onstop = res; try { r.stop(); } catch { res(); } });
-    stream?.getTracks().forEach((t) => t.stop()); stream = null; ui(false);
+    try { node?.disconnect(); } catch {}
+    if (ws) { try { ws.send(JSON.stringify({ type: 'CloseStream' })); } catch {} const w = ws; ws = null; setTimeout(() => { try { w.close(); } catch {} }, 1500); }
+    try { sr?.stop(); } catch {} sr = null;
+    try { ctx?.close(); } catch {} ctx = node = null;
+    stream?.getTracks().forEach((t) => t.stop()); stream = null; rec = null; ending = false;
+    on.hidden = true; document.body.style.overflow = '';
     if (!save) { await keep(id, null); st.textContent = 'Discarded.'; setTimeout(() => { st.textContent = ''; }, 3000); return; }
     const blob = new Blob(chunks, { type }); chunks = [];
     if (!blob.size) { st.innerHTML = '<span class="err">Nothing was recorded. ' + (/iPhone|iPad/.test(navigator.userAgent) ? 'Allow the microphone: tap aA in the address bar, then Website Settings, then Microphone, Allow.' : 'Allow the microphone for this site, then try again.') + '</span>'; return; }
     const v = { blob, type, dur: Date.now() - t0, name: `Voice note ${new Date(t0).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/[/:]/g, '.').replace(/,/g, '')}.${ext(type)}`, at: t0 };
     await keep(id, v);
-    st.textContent = `Sending your ${fmt(v.dur)} voice note…`;
-    try { const d = await send(id, v); $('#status').innerHTML = '<span class="ok">✓ Voice note saved. Recall is writing out every word.</span>'; st.textContent = ''; followSave(d.id); }
+    log('end', { ms: v.dur, bytes: blob.size, chars: heard.length });
+    st.textContent = 'Saving your voice note…';
+    try { const d = await send(id, v); st.textContent = ''; $('#status').innerHTML = '<span class="ok">✓ Voice note saved. Recall is sorting it.</span>'; followSave(d.id); }
     catch (e) { st.innerHTML = `<span class="err">Not sent yet (${esc(e.message)}). It is kept on this phone and goes the next time Recall opens.</span>`; }
   }
   go.onclick = async () => {
-    st.textContent = '';
+    if (rec) return; st.textContent = ''; heard = interim = '';
+    const passP = fetch('/api/listen', { method: 'POST' }).then((r) => r.json()).catch(() => ({ off: true })); // asked while the mic starts
     try {
-      try { if (navigator.audioSession) navigator.audioSession.type = 'record'; } catch {}
+      try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch {} // Safari: let sound processing hear the mic
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
       rec = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 64000 } : undefined);
@@ -860,20 +911,21 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
       // The phone took the microphone away (locked, a call, another app): save what was said.
       stream.getAudioTracks()[0].onended = () => { if (rec) stop(true); };
       rec.onerror = () => { if (rec) stop(true); };
-      rec.start(5000); ui(true); wake();
-      clock.innerHTML = '<span class="dot" aria-hidden="true"></span>0:00';
-      tick = setInterval(() => { clock.innerHTML = '<span class="dot" aria-hidden="true"></span>' + fmt(Date.now() - t0); }, 500);
-    } catch (e) { rec = null; stream?.getTracks().forEach((t) => t.stop()); ui(false); st.innerHTML = `<span class="err">Microphone not available: ${esc(e.message || String(e))}</span>`; }
+      rec.start(5000);
+      on.hidden = false; document.body.style.overflow = 'hidden'; show(); clock.textContent = '0:00'; wake();
+      tick = setInterval(() => { clock.textContent = fmt(Date.now() - t0); }, 500);
+      if (!(await liveDeepgram(passP)) && rec) liveApple();
+      log('start', { type, live: ws ? 'deepgram' : sr ? 'phone' : 'none' });
+    } catch (e) { rec = null; stream?.getTracks().forEach((t) => t.stop()); on.hidden = true; document.body.style.overflow = ''; st.innerHTML = `<span class="err">Microphone not available: ${esc(e.message || String(e))}</span>`; }
   };
   $('#rec-stop').onclick = () => stop(true);
   $('#rec-cancel').onclick = () => stop(false);
   // Back from the background with the wake lock gone: ask for it again. Recordings left on this device: send them.
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && rec && !lock) wake(); });
-  addEventListener('pagehide', () => { if (rec) { try { rec.requestData(); } catch {} } });
   setTimeout(async () => {
     for (const [k, v] of await waiting()) {
       if (k === id && rec) continue;
-      try { const d = await send(k, v); $('#status').innerHTML = '<span class="ok">✓ An earlier voice note was sent. Recall is writing it out.</span>'; followSave(d.id); } catch {}
+      try { const d = await send(k, v); $('#status').innerHTML = '<span class="ok">✓ An earlier voice note was sent. Recall is sorting it.</span>'; followSave(d.id); } catch {}
     }
   }, 1500);
 })();

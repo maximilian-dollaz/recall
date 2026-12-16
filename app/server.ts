@@ -294,7 +294,9 @@ async function process(job: Job, person: Person) {
   body = whole.slice(0, 200_000);
 
   // A voice note with no typed sentence: what was said is the sentence (what it's for, when to bring it back).
-  const notes = job.notes || (kind === "audio" ? body.replace(/^### .*\n\n/, "").replace(/^Voice note transcript:\n\n/, "").slice(0, 1500) : "");
+  // A long note often says where it goes at the end ("…save this to Upside"), so the start and the end both count.
+  const said0 = kind === "audio" ? body.replace(/^### .*\n\n/, "").replace(/^Voice note transcript:\n\n/, "") : "";
+  const notes = job.notes || (said0.length > 2100 ? `${said0.slice(0, 1500)} … ${said0.slice(-600)}` : said0);
   const care = cues.showsDistress(`${notes}\n${body.slice(0, 20000)}`);
   if (care) { job.keepLocal = true; job.privacyDecided = true; job.remind = "never"; job.remindWhen = ""; }
   if (cues.saidPrivate(notes)) { job.keepLocal = true; job.privacyDecided = true; }
