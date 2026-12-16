@@ -34,6 +34,7 @@ import * as files from "./connector-store.ts";
 import * as meetings from "./meetings.ts";
 import * as social from "./social.ts";
 import * as canva from "./canva.ts";
+import { hasKey as hasDeepgram } from "./deepgram.ts";
 import type { Person } from "./identity.ts";
 
 export type State = "on" | "ready" | "needs-you" | "shortcut";
@@ -270,7 +271,11 @@ export function all(person: { id: string }, opts: { keyBoxes?: string[] } = {}):
       : { state: d.saved ? "on" : "ready", pick: true, ...(d.last_sync ? { last: d.last_sync } : {}) }) });
   out.push({ id: "share", name: "PDFs, notes and Notion pages", what: "From any app, tap Share, then Save to Recall. Recall sorts it into the right project.", direction: "in", state: "shortcut", action: { label: "Open the guide", href: "/guide" } });
   out.push({ id: "photos", name: "Photos album \"Recall\"", what: "Uses the Save to Recall shortcut today.", direction: "in", state: "shortcut", action: { label: "Open the guide", href: "/guide" } });
-  out.push({ id: "voice", name: "Voice notes", what: "Uses the Save to Recall shortcut today.", direction: "in", state: "shortcut", action: { label: "Open the guide", href: "/guide" } });
+  // Recall Voice: one tap (Action Button, Control Center or Lock Screen) starts recording; Recall writes out every
+  // word with Deepgram and files it. Long notes are fine. A Voice Memo shared to Save to Recall goes the same way.
+  out.push({ id: "voice", name: "Voice notes", what: "Tap once and talk, as long as you like. Recall writes out every word, keeps the recording and files it in the right project. Put Recall Voice on your Action Button.", direction: "in",
+    ...(safe(hasDeepgram, false) ? { state: "shortcut", action: { label: "Add Recall Voice", href: "/my-shortcut?camera=voice" } }
+      : { state: "needs-you", needs: "Recall needs a Deepgram key to write out voice notes.", ...box("deepgram", "Add the Deepgram key") }) });
   out.push({ id: "metricool", name: "Metricool", what: "Sends a picture or video to Metricool as a draft for Instagram, LinkedIn, Facebook or TikTok. It is never published from here, and you write the caption.", direction: "out",
     ...(safe(social.ready, false) ? { state: "on", last: files.keySavedAt("metricool") } : { state: "needs-you", needs: social.NEEDS, ...box("metricool", "Add the Metricool key") }) });
   const cv = safe(() => canva.status(person.id), { connected: false } as ReturnType<typeof canva.status>);

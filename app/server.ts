@@ -938,12 +938,13 @@ async function shareShortcut(req: Request, person: Person) {
   // /my-shortcut?camera=recall: "Recall" for Control Center (opens the Save page).
   // /my-shortcut?camera=photo: "Recall Photo" for Control Center (take a photo, then say what it is).
   // /my-shortcut?camera=screenshot: "Recall Screenshot" for Back Tap (a screenshot, then say what it is).
-  const camera = mac ? "" : ["open", "save", "recall", "photo", "screenshot"].includes(q.get("camera") ?? "") ? q.get("camera")! : "";
-  const name = camera === "open" ? "Recall Camera" : camera === "save" ? "Recall Camera Save" : camera === "recall" ? "Recall" : camera === "photo" ? "Recall Photo" : camera === "screenshot" ? "Recall Screenshot" : "Save to Recall";
+  // /my-shortcut?camera=voice: "Recall Voice" for the Action Button (records at once; Recall writes out every word).
+  const camera = mac ? "" : ["open", "save", "recall", "photo", "screenshot", "voice"].includes(q.get("camera") ?? "") ? q.get("camera")! : "";
+  const name = camera === "open" ? "Recall Camera" : camera === "save" ? "Recall Camera Save" : camera === "recall" ? "Recall" : camera === "photo" ? "Recall Photo" : camera === "screenshot" ? "Recall Screenshot" : camera === "voice" ? "Recall Voice" : "Save to Recall";
   const file = (bytes: ArrayBuffer) => new Response(bytes, { headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${name}.shortcut"`, "cache-control": "no-store" } });
   if (!MAC) {
     // A server can't sign shortcuts: hand out one a Mac signed ahead of time (shortcut-pool.ts).
-    const bytes = await shortcutPool.take(camera ? `camera-${camera}` as shortcutPool.Kind : mac ? "mac" : "iphone", person.email);
+    const bytes = await shortcutPool.take(camera === "voice" ? "voice" : camera ? `camera-${camera}` as shortcutPool.Kind : mac ? "mac" : "iphone", person.email);
     if (bytes) { console.log(`[shortcut] gave ${name} (${mac ? "Mac" : "iPhone"}) from the pool to ${person.id}`); return file(bytes); }
     return json({ error: "The shortcut couldn't be made just now. Try again in a minute." }, 503);
   }
@@ -956,6 +957,7 @@ async function shareShortcut(req: Request, person: Person) {
     const args = camera === "open" ? ["build_camera.py", "open", raw] : camera === "recall" ? ["build_camera.py", "recall", raw, `${PUBLIC_URL}/`]
       : camera === "save" ? ["build_camera.py", "save", raw, `${PUBLIC_URL}/k/${await mintKey(person.email, "phone")}/api/save`, ...voice]
       : camera === "photo" || camera === "screenshot" ? ["build_camera.py", camera, raw, `${PUBLIC_URL}/k/${await mintKey(person.email, "phone")}/api/save`]
+      : camera === "voice" ? ["build_voice.py", `${PUBLIC_URL}/k/${await mintKey(person.email, "phone")}/api/save`, raw]
       : ["build_share.py", `${PUBLIC_URL}/k/${await mintKey(person.email, mac ? "computer" : "phone")}/api/save`, raw, mac ? "mac" : "iphone", ...voice];
     const b = Bun.spawn(["python3", join(CODE, "shortcuts", args[0]), ...args.slice(1)], { stdout: "pipe", stderr: "pipe" });
     if ((await b.exited) !== 0) throw new Error(await new Response(b.stderr).text());
@@ -1300,7 +1302,7 @@ const routed = Bun.serve({
       canCanva: (p) => canva.ready() && !!canva.status(p.id).connected,
       toCanva: (p, file, name) => canva.uploadAsset(p, file, name) }),
     "/connectors": withPerson(async (req) => page(req, "connectors.html")),
-    ...connectorRoutes(withPerson, { save: autoSaver, keyBoxes: ["metricool", "canva", "google", "googlepicker"] }),
+    ...connectorRoutes(withPerson, { save: autoSaver, keyBoxes: ["metricool", "canva", "google", "googlepicker", "deepgram"] }),
     "/api/intake": withPerson(async (_req, p) => { intake.resuggest(p); return json({ items: intake.waiting(p), limit: intake.LIMIT, projects: projects.projectsOf(await loadCatalog()).map((x) => x.name) }, 200); }),
     "/api/intake/keep": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); try { return json(await intake.keep(p, String(b.id ?? ""), { project: b.project ? String(b.project).slice(0, 60) : undefined, private: b.private !== false, remind: !!b.remind, tabs: Array.isArray(b.tabs) ? b.tabs.map((t: any) => ({ keep: !!t?.keep, private: t?.private !== false, remind: !!t?.remind })) : undefined }), 200); } catch (e) { return json({ error: String((e as Error).message) }, 400); } }) },
     "/api/intake/skip": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); await intake.skip(p, String(b.id ?? "")); return json({ ok: true }, 200); }) },
