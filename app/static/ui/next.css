@@ -109,7 +109,8 @@ label.rm-sparks { display:flex; margin:var(--s4) 0 0 }
 .ag-kind, .ag-st { grid-column:1 } .ag-st i { display:block; font-size:var(--fs-1) }
 .rm-quiet { min-height:44px; padding:0 var(--s3) } .ag-foot, .rm-btns { gap:var(--s4) }
 .ag-src summary { min-height:44px; display:flex; align-items:center } .ag-src li { padding:var(--s3) 0 } .ag-src span { opacity:1 }
-.connect a { color:var(--ink-900) } .connect a.all { color:var(--fg) }
+/* Connect buttons on the Save screen: a lit pill with readable text in light and dark (they had dark text on a dark fill). */
+.connect a { background:var(--lit-fill); color:var(--fg); border:1px solid var(--rim-strong) } .connect a.all { background:transparent; color:var(--fg); border-color:var(--line) }
 .pt-sheet .inv-act { position:sticky; bottom:calc(-1 * var(--s5)); padding:var(--s3) 0; background:var(--glass-dense); z-index:1 }
 .pt-job a.rm-second { color:var(--fg) }
 .td-work { grid-template-columns:repeat(3, minmax(0, 144px)) }
