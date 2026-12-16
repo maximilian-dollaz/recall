@@ -7,7 +7,7 @@ import type { Page } from "@playwright/test";
 const SCREENS: Record<string, (page: Page) => Promise<void>> = {
   save: async (p) => { await p.goto("/"); await openTab(p, "save"); },
   find: async (p) => { await p.goto("/"); await openTab(p, "find"); },
-  project: async (p) => { await p.goto("/"); await openTab(p, "find"); await p.getByRole("button", { name: "Northwind Studio", exact: true }).click(); await p.waitForLoadState("networkidle"); },
+  project: async (p) => { await p.goto("/"); await openTab(p, "find"); await p.getByRole("button", { name: "Northwind Studio", exact: true }).click(); await p.locator(".pboard.open").waitFor(); await p.waitForLoadState("networkidle"); await p.waitForTimeout(700); /* the board grows out of its tile */ },
   clarify: async (p) => { await p.goto("/"); await openTab(p, "cues"); },
   improve: async (p) => { await p.goto("/"); await openTab(p, "improve"); },
   connectors: async (p) => { await p.goto("/connectors"); await p.waitForLoadState("networkidle"); },
@@ -24,7 +24,8 @@ for (const [name, open] of Object.entries(SCREENS)) {
       // Only what a finger can reach now: on screen-sized layers, not covered by an open panel.
       const vis = (e: Element) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); if (!(r.width > 0 && r.height > 0 && s.visibility !== "hidden" && !(e as HTMLElement).closest("[hidden]"))) return false;
         e.scrollIntoView({ block: "center" }); const q = e.getBoundingClientRect(); const top = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !!top && (e === top || e.contains(top)); };
-      const list = [...document.querySelectorAll("button, [role=button], a[href]")].filter(vis).filter((e) => !(e as HTMLButtonElement).disabled);
+      const cover = (() => { for (let x = document.elementFromPoint(innerWidth / 2, innerHeight / 2); x && x !== document.body; x = x.parentElement) { const r = x.getBoundingClientRect(); if (getComputedStyle(x).position === "fixed" && r.width * r.height >= 0.9 * innerWidth * innerHeight) return x; } return undefined; })();
+      const list = [...(cover ?? document).querySelectorAll("button, [role=button], a[href]")].filter(vis).filter((e) => !(e as HTMLButtonElement).disabled);
       return list.map((e, i) => { e.setAttribute("data-qa-hit", String(i)); return { i, label: ((e as HTMLElement).innerText || e.getAttribute("aria-label") || e.getAttribute("title") || "").trim().replace(/\s+/g, " ").slice(0, 50), href: e.getAttribute("href") ?? "", type: e.getAttribute("type") ?? "" }; });
     });
     expect(targets.length, `${name} has something to press`).toBeGreaterThan(0);
@@ -34,7 +35,8 @@ for (const [name, open] of Object.entries(SCREENS)) {
       await open(page);
       await page.evaluate(() => { const vis = (e: Element) => { const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0 && !(e as HTMLElement).closest("[hidden]"))) return false;
         e.scrollIntoView({ block: "center" }); const q = e.getBoundingClientRect(); const top = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !!top && (e === top || e.contains(top)); };
-        [...document.querySelectorAll("button, [role=button], a[href]")].filter(vis).filter((e) => !(e as HTMLButtonElement).disabled).forEach((e, i) => e.setAttribute("data-qa-hit", String(i))); });
+        const cover = (() => { for (let x = document.elementFromPoint(innerWidth / 2, innerHeight / 2); x && x !== document.body; x = x.parentElement) { const r = x.getBoundingClientRect(); if (getComputedStyle(x).position === "fixed" && r.width * r.height >= 0.9 * innerWidth * innerHeight) return x; } return undefined; })();
+        [...(cover ?? document).querySelectorAll("button, [role=button], a[href]")].filter(vis).filter((e) => !(e as HTMLButtonElement).disabled).forEach((e, i) => e.setAttribute("data-qa-hit", String(i))); });
       const el = page.locator(`[data-qa-hit="${t.i}"]`);
       if (!(await el.count()) || !(await el.isVisible())) continue;
       await el.click({ timeout: 3000, trial: false }).catch((e) => { throw new Error(`could not press "${t.label}" on ${name}: ${String(e).split("\n")[0]}`); });

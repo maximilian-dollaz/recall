@@ -18,7 +18,8 @@ test("Find home shows the projects and a + tile", async ({ page, problems }, inf
 
 test("A project and an item in it", async ({ page, problems }, info) => {
   const note = `Morning run plan for Fitness ${stamp()}`;
-  await seed(page, note);
+  // Enough notes to fill a phone screen, so the bottom of the board (under the gear) is tested too.
+  await seed(page, note, ...Array.from({ length: 5 }, (_, i) => `Fitness log ${i + 1}: a walk, some stretching, notes on how it felt ${stamp()}`));
   await page.goto("/"); await openTab(page, "find");
   await page.getByRole("button", { name: "Fitness", exact: true }).click();
   await expect(page.getByRole("button", { name: new RegExp(note) }).first()).toBeVisible();
