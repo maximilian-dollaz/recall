@@ -324,7 +324,7 @@ test("Company Brain: on puts one save on the team board, off takes it off a shar
   const page = (lib: string, slug: string, fm: string, body = "") => write(`${lib}/projects/${slug}.md`, `---\ntitle: "${slug}"\nkind: note\nsaved: 2026-12-10\ntags: []\n${fm}---\n\n> ${slug}\n${body}`);
   page("libraries/pat", "pat-idea", "company: true\ncompany_why: hand\n");
   page("libraries/pat", "pat-off", "project: frequency\ncompany: false\ncompany_why: hand\n");
-  page("libraries/pat", "pat-standup", "", "\n## Why I saved this\n\nMeeting from Granola: Standup (2026-12-01).\n");
+  page("libraries/pat", "pat-standup", "", "\n## Why I saved this\n\nMeeting from Granola: Lounge planning (2026-12-01).\n");
   page("libraries/pat", "pat-dull", "");
   page("libraries/lee", "lee-plan", "project: lees-zero\ncompany: true\ncompany_why: text\n");
   const projects = await import("../app/projects.ts");
@@ -362,4 +362,35 @@ test("personal: never on a board, even in a shared project or as a meeting, unle
   expect(freq).toContain("pat:projects/pat-voice-shared");     // the person's own switch does
   const loose = (await boards.teamProject(c, boards.LOOSE))!.items.map((i) => i.id);
   expect(loose).not.toContain("pat:projects/pat-voice-meeting"); // nor does looking like a meeting
+});
+
+// ── Agents reading the Company Brain (search_company, read_company_item, company_meetings) ──
+test("Company Brain for agents: one copy of a shared call, search across full text, read only what's on the board", async () => {
+  const page = (lib: string, slug: string, fm: string, body = "") => write(`${lib}/projects/${slug}.md`, `---\ntitle: "${slug}"\nkind: note\nsaved: 2026-12-10\ntags: []\n${fm}---\n\n> ${slug}\n${body}`);
+  // Lee recorded the same standup Pat did, with a transcript: the fuller copy is the one the board keeps.
+  page("libraries/lee", "lee-standup", "", "\n## Why I saved this\n\nMeeting from Fathom: Lounge planning (2026-12-01).\n\n## Transcript\n\nWe agreed the lounge opens with amber lighting and a soft launch in March.\n");
+  page("libraries/pat", "pat-secret-plan", "company: false\n", "\nThe quarterly secret pricing.\n");
+  const projects = await import("../app/projects.ts");
+  for (const lib of ["libraries/pat", "libraries/lee"]) projects.invalidate(join(D, lib));
+  boards.invalidate();
+  const c = await catalog();
+  const meetings = await boards.teamMeetings(c);
+  expect(meetings.filter((m) => m.date === "2026-12-01").map((m) => m.id)).toEqual(["lee:projects/lee-standup"]);
+  expect(boards.meetingKey({ title: "x", notes: "Meeting from Otter: Design review (2026-12-01)." })).toBe("design review|2026-12-01");
+  expect(boards.meetingKey({ title: "x", notes: "a note" })).toBe(null);
+  const hits = await boards.teamSearch(c, "amber lighting");
+  expect(hits.map((h) => h.id)).toContain("lee:projects/lee-standup"); // found in the transcript, not the title
+  expect(await boards.teamSearch(c, "secret pricing")).toEqual([]);   // switched off: invisible to agents
+  const r = await boards.teamItemText(c, "lee:projects/lee-standup");
+  expect(r!.markdown).toContain("soft launch in March");
+  expect(r!.by).toBe("Lee");
+  expect(await boards.teamItemText(c, "pat:projects/pat-secret-plan")).toBe(null);
+  expect((await boards.teamSearch(c, "lounge planning")).map((h) => h.id)).not.toContain("pat:projects/pat-standup"); // one copy for agents
+  expect((await boards.teamProject(c, boards.LOOSE))!.items.map((i) => i.id)).toContain("pat:projects/pat-standup"); // people still see theirs
+  expect(boards.meetingKey({ title: "x", notes: "Meeting from Zoom: Impromptu Zoom Meeting (2026-12-01)." })).toBe(null); // default names never merge
+  expect(await boards.teamItemText(c, "lee:../../library/people")).toBe(null);
+  expect(await boards.teamItemText(c, "lee:projects/lee-bar")).toBe(null);              // lee's own, not shared
+  expect((await call("/api/team/search?q=amber", "pat")).status).toBe(200);
+  expect((await call("/api/team/search?q=amber", "eve")).status).toBe(403);             // eve left the board
+  expect((await call("/api/team/item?id=lee:projects/lee-standup", "eve")).status).toBe(403);
 });
