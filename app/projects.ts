@@ -107,7 +107,7 @@ function parsePage(path: string, slug: string): ProjectItem | null {
   const files = Array.isArray(fm.files) ? fm.files.map(String) : [];
   const notes = body.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim();
   return {
-    id: slug, title: String(fm.title ?? slug).replace(/^(["'])(.*)\1$/, "$2"), kind: kindOf(fm, files, fm.url), thumb: files.find((f) => IMG.test(f)),
+    id: slug, title: String(fm.title ?? slug).replace(/^(["'])(.*)\1$/, "$2").replace(/''/g, "'"), kind: kindOf(fm, files, fm.url), thumb: files.find((f) => IMG.test(f)),
     summary: body.match(/^> (.+)$/m)?.[1] ?? "", saved: dateStr(fm.saved) || dateStr(fm.created) || slug.match(/\d{4}-\d{2}-\d{2}/)?.[0] || "",
     project: fm.project ? String(fm.project) : undefined, url: fm.url ? String(fm.url) : undefined, files, notes, key: fm.key ? String(fm.key) : passageOf(body), by: fm.saved_by ? String(fm.saved_by) : undefined,
     tags: Array.isArray(fm.tags) ? fm.tags.map((t: unknown) => String(t).toLowerCase()) : [],
@@ -159,7 +159,7 @@ export function scanPages(dir: string): ProjectItem[] {
   const byId = new Map(items.map((it) => [it.id, it]));
   for (const it of items) { if (!it.of) continue;
     const src = byId.get(it.of) ?? items.find((x) => !x.of && (x.id.endsWith("/" + it.of) || it.of!.endsWith("/" + x.id.split("/").pop())));
-    if (src) { it.kind = src.kind; if (src.tags.includes("meeting") && !it.tags.includes("meeting")) it.tags.push("meeting"); } }
+    if (src) { it.of = src.id; it.kind = src.kind; if (src.tags.includes("meeting") && !it.tags.includes("meeting")) it.tags.push("meeting"); } }
   items.sort((a, b) => b.saved.localeCompare(a.saved) || b.id.localeCompare(a.id));
   scanCache.set(dir, { at: Date.now(), items });
   return items;

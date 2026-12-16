@@ -1391,7 +1391,9 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
   // Kinds of thought (thoughts.ts): read a project one kind at a time ("only the realizations").
   const L = projLens.get(id) || '';
   const kindsHere = THOUGHTS.map(([k, n]) => ({ k, n, c: base.filter(it => it.thought === k).length })).filter(x => x.c);
-  const pool = L ? base.filter(it => it.thought === L) : base;
+  // A long item's pieces fold into it (one link, not 43 cards); reading one kind of thought shows the pieces that hold it.
+  const here = new Set(base.map(it => it.id));
+  const pool = L ? base.filter(it => it.thought === L) : base.filter(it => !(it.of && here.has(it.of)));
   const lensRow = kindsHere.length ? `<div class="bd-topics lens" role="group" aria-label="Kind of thought"><button data-l="" aria-pressed="${!L}">All kinds</button>${kindsHere.map(x => `<button data-l="${x.k}" aria-pressed="${L === x.k}">${esc(x.n)} <span>${x.c}</span></button>`).join('')}</div>` : '';
   const peopleRow = people.length > 1 ? `<div class="bd-people"><button data-w="" aria-pressed="${!W}">Everyone <span>${d.items.length}</span></button>${people.map(p => `<button data-w="${esc(p.id)}" aria-pressed="${W === p}">${face(p)}${esc(p.name)} <span>${p.count}</span></button>`).join('')}</div>` : '';
   const chip = (g, on) => `<button data-t="${esc(g.id)}" aria-pressed="${on}">${esc(g.name)} <span>${g.items.length}</span></button>`;
@@ -1931,7 +1933,8 @@ async function loadCues() {
     box.textContent = 'Loading…';
     const d = await fetch('/api/item?id=' + encodeURIComponent(x.dataset.read)).then(r => r.ok ? r.json() : null).catch(() => null);
     if (!d) { box.textContent = "Couldn't load this one. Try again in a moment."; return; }
-    const flat = (d.markdown || '').replace(/^---\n[\s\S]*?\n---\n*/, '').replace(/(^|\n)---\n(?:[a-z_]+:[^\n]*\n)+---\n*/gi, '$1').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n');
+    const passage = (d.markdown || '').match(/## The passage\n\n([\s\S]*?)(?=\n\n## From|\s*$)/)?.[1];
+    const flat = passage ? passage.trim() : (d.markdown || '').replace(/^---\n[\s\S]*?\n---\n*/, '').replace(/(^|\n)---\n(?:[a-z_]+:[^\n]*\n)+---\n*/gi, '$1').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n');
     const quote = d.from?.quote ? `<p><i>From ${esc(d.from.title || '')}:</i></p>` : '';
     box.innerHTML = quote + md(splitAt(flat, 1600)[0]) + `<button class="copenfull" type="button">Open the whole ${d.from ? 'note' : 'page'} ›</button>`;
     box.dataset.done = '1';

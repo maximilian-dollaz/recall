@@ -806,13 +806,16 @@ async function item(person: Person, id: string): Promise<any> {
   const p = await gb.getPage(gb.scopeFor(person.source), id).catch(() => null); if (!p) return null;
   const content: string = p.content ?? p.markdown ?? "";
   const fm = content.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
-  const get = (k: string) => fm.match(new RegExp(`^${k}: *(.*)$`, "m"))?.[1]?.replace(/^(["'])(.*)\1$/, "$2") ?? "";
+  // Read the frontmatter as YAML ("title: >-" and 'Max''s' are YAML, not text); a line match only if it won't parse.
+  let parsed: any = null; try { parsed = Bun.YAML.parse(fm); } catch {}
+  const get = (k: string) => parsed && parsed[k] != null && typeof parsed[k] !== "object" ? String(parsed[k] instanceof Date ? (parsed[k] as Date).toISOString().slice(0, 10) : parsed[k]).trim()
+    : fm.match(new RegExp(`^${k}: *(.*)$`, "m"))?.[1]?.replace(/^(["'])(.*)\1$/, "$2") ?? "";
   const files = fmList(fm, "files");
   const tags = fmList(fm, "tags");
   // A piece of a long item: say which item, and the passage, so the page can open the whole at that spot.
   const from = pieces.origin(fm);
-  const fromTitle = from ? await gb.getPage(gb.scopeFor(person.source), from.of).then((s: any) => (s?.content ?? "").match(/^title: *(.*)$/m)?.[1]?.replace(/^(["'])(.*)\1$/, "$2") || s?.title).catch(() => undefined) : undefined;
-  return { id, title: get("title") || p.title || id, shelf: get("shelf") || id.split("/")[0], tags, summary: "", local: false, state: get("state") || "idea",
+  const fromTitle = from ? await gb.getPage(gb.scopeFor(person.source), from.of).then((s: any) => (() => { const f = (s?.content ?? "").match(/^---\n([\s\S]*?)\n---/)?.[1] ?? ""; try { const t = Bun.YAML.parse(f)?.title; if (t) return String(t); } catch {} return s?.title; })()).catch(() => undefined) : undefined;
+  return { id, title: (get("title") || p.title || id).replace(/''/g, "'"), shelf: get("shelf") || id.split("/")[0], tags, summary: "", local: false, state: get("state") || "idea",
     from: from && fromTitle ? { id: from.of, title: fromTitle, quote: content.match(/## The passage\n\n([\s\S]*?)\n\n## From/)?.[1]?.trim() } : undefined,
     bring_back: describeReminder({ due: get("bring_back") || undefined, when: get("bring_back_when") || undefined }),
     markdown: content.replace(/^---[\s\S]*?\n---\n?/, ""), files, url: get("url"), project: get("project") || undefined,
