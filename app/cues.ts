@@ -3,6 +3,7 @@
 //   privacy  The librarian thinks a save looks personal and the person didn't say. It waits, unsorted,
 //            in held/ until they choose Private (the local vault) or Shareable (the library Claude can read).
 //   project  Which project a save belongs to, when nobody named one (or named two), or a new one the librarian made.
+//   check    "Right place?": Recall placed a save in a project nobody named. Right, or where it goes (teach.ts).
 //   company  A rule for the Company Brain the team's corrections point to (company.ts); only the board owner gets it.
 // Every card about a save also carries the Company Brain switch for people on the team board.
 // "when" (reminders) and "duplicate" cards are no longer asked; old ones are hidden.
@@ -13,9 +14,9 @@ import { join } from "node:path";
 import { mkdirSync, existsSync, renameSync } from "node:fs";
 import * as store from "./store.ts";
 
-export type CueKind = "privacy" | "when" | "project" | "duplicate" | "company";
+export type CueKind = "privacy" | "when" | "project" | "check" | "duplicate" | "company";
 // A cue about many items at once (`items`) answers for all of them: "7 meetings look like one project".
-export type Cue = { id: string; kind: CueKind; item: string; title: string; snippet: string; thumb?: string; question: string; options: { id: string; label: string }[]; created: string; items?: string[] };
+export type Cue = { id: string; kind: CueKind; item: string; title: string; snippet: string; thumb?: string; question: string; options: { id: string; label: string }[]; created: string; items?: string[]; project?: string };
 
 const file = (dir: string) => join(dir, "cues.json");
 // An unreadable cues.json is left as it is and said out loud: no questions show and answering one fails,
@@ -29,8 +30,8 @@ async function change(dir: string, fn: (cues: Cue[]) => Cue[] | void) {
   await store.update<Cue[]>(file(dir), [], fn).catch((e) => { say(dir, e); throw e; });
 }
 
-const ORDER: Record<string, number> = { privacy: 0, project: 1, company: 2, duplicate: 3, when: 4 };
-const ASKED = new Set<string>(["privacy", "project", "company"]); // company: a rule for the Company Brain, asked of the board owner (company.ts)
+const ORDER: Record<string, number> = { privacy: 0, project: 1, check: 2, company: 3, duplicate: 4, when: 5 };
+const ASKED = new Set<string>(["privacy", "project", "check", "company"]); // company: a rule for the Company Brain, asked of the board owner (company.ts)
 export async function list(dir: string): Promise<Cue[]> { return [...load(dir)].filter((c) => ASKED.has(c.kind)).sort((a, b) => (ORDER[a.kind] ?? 9) - (ORDER[b.kind] ?? 9)); }
 
 export async function add(dir: string, cue: Omit<Cue, "id" | "created">) {
