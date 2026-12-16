@@ -22,19 +22,20 @@ const IDS = new Set<string>(THOUGHTS.map((t) => t[0]));
 export const isThought = (x: unknown): x is Thought => typeof x === "string" && IDS.has(x);
 export const RULE = `"thought": the main kind of thought in the owner's own words, one of: ${THOUGHTS.map(([id, , d]) => `${id} (${d})`).join("; ")}. Omit for a photo, a link, a document someone else wrote, or a recorded conversation between several people.`;
 
-/** Many notes at once (for notes saved before kinds existed): id → kind, or nothing when none fits. */
-export async function classify(notes: { id: string; title: string; text: string }[]): Promise<Record<string, Thought>> {
-  if (!notes.length) return {};
+/** Many notes at once (for notes saved before kinds existed): index → kind or null. Returns the kinds, and which notes
+ *  the model actually answered for (a reply that didn't parse answers none, so those are tried again later). */
+export async function classify(notes: { id: string; title: string; text: string }[]): Promise<{ kinds: Record<string, Thought>; answered: string[] }> {
+  if (!notes.length) return { kinds: {}, answered: [] };
   const raw = await chat([{ role: "user", content: `For each note from one person's library, name its main kind of thought.
 
 ${RULE.replace(/^"thought": /, "Kinds: ")}
 
 Notes:
-${notes.map((n) => `### ${n.id}\n${n.title}\n${n.text.slice(0, 700)}`).join("\n\n")}
+${notes.map((n, i) => `### ${i + 1}\n${n.title}\n${n.text.slice(0, 700)}`).join("\n\n")}
 
-Reply with JSON only: {"<note id>": "<kind id or null>", ...}` }], { json: true, max_tokens: 4000 });
-  let d: any = {}; try { d = JSON.parse(raw); } catch {}
-  const out: Record<string, Thought> = {};
-  for (const n of notes) if (isThought(d[n.id])) out[n.id] = d[n.id];
-  return out;
+Reply with JSON only, one entry per note number: {"1": "<kind id or null>", "2": ..., ...}` }], { json: true, max_tokens: 4000 });
+  let d: any = {}; try { d = JSON.parse(raw); } catch { return { kinds: {}, answered: [] }; }
+  const kinds: Record<string, Thought> = {}, answered: string[] = [];
+  notes.forEach((n, i) => { const v = d[String(i + 1)]; if (v === undefined) return; answered.push(n.id); if (isThought(v)) kinds[n.id] = v; });
+  return { kinds, answered };
 }

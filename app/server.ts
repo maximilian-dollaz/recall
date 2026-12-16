@@ -565,13 +565,13 @@ async function thoughtsTick() {
     const notes = todo.map((it) => { let text = ""; try { text = readFileSync(join(p.dir, `${it.id}.md`), "utf8").replace(/^---[\s\S]*?\n---\n?/, ""); } catch {} return { id: it.id, title: it.title, text: text || it.summary }; });
     const kinds = await usage.withPerson(p.id, () => withEngine({ kind: "claude" }, () => thoughts.classify(notes))).catch((e) => { console.error(`[thoughts] ${p.id}: ${String(e).slice(0, 160)}`); return null; });
     if (!kinds) continue;
-    for (const [id, k] of Object.entries(kinds)) {
+    for (const [id, k] of Object.entries(kinds.kinds)) {
       const page = await gb.getPage(scope, id).catch(() => null); const content: string = page?.content ?? page?.markdown ?? ""; if (!content.startsWith("---")) continue;
       await gb.putPage(scope, id, content.replace(/^(---\n[\s\S]*?)\n---/, `$1\nthought: ${k}\n---`)).catch(() => {});
     }
-    await store.update<string[]>(thoughtsTried(p.dir), [], (l) => [...new Set([...l, ...todo.map((t) => t.id)])]);
+    await store.update<string[]>(thoughtsTried(p.dir), [], (l) => [...new Set([...l, ...kinds.answered])]);
     projects.invalidate(p.dir);
-    console.log(`[thoughts] ${p.id}: ${Object.keys(kinds).length} of ${todo.length} notes got a kind`);
+    console.log(`[thoughts] ${p.id}: ${Object.keys(kinds.kinds).length} of ${todo.length} notes got a kind (${kinds.answered.length} answered)`);
   }
 }
 setInterval(() => thoughtsTick().catch((e) => console.error(`[thoughts] ${String(e).slice(0, 160)}`)), 5 * 60_000);
@@ -1393,7 +1393,9 @@ const routed = Bun.serve({
         for (const person of await allPeople()) for (const it of projects.scanPages(person.dir).filter((i) => i.project === x.id)) {
           await setItemProject(person, it.id, null, false); await organize.note(person.dir, { id: it.id, title: it.title, summary: it.summary, tags: it.tags }); freed++;
         }
-        await updateCatalog((c) => { (c as any).projects = projects.projectsOf(c).filter((q) => q.id !== x.id).map((q) => (q.parent === x.id ? { ...q, parent: undefined } : q)); });
+        await updateCatalog((c) => { (c as any).projects = projects.projectsOf(c).filter((q) => q.id !== x.id).map((q) => (q.parent === x.id ? { ...q, parent: undefined } : q));
+          (c as any).retired = [...new Set([...((c as any).retired ?? []), x.name])]; }); // never proposed again (organize.ts)
+        for (const person of await allPeople()) await cues.dropProject(person.dir, x.id).catch(() => {});
         for (const person of await allPeople()) await store.update<string[]>(join(person.dir, "my-projects.json"), [], (l) => l.filter((i) => i !== x.id)).catch(() => {});
         gone.push(x.name);
       }

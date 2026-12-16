@@ -77,6 +77,11 @@ export async function forgetQuestion(dir: string, items: string[], question: str
   if (!peek(dir).some(hit)) return;
   await change(dir, (cues) => cues.filter((c) => !hit(c)));
 }
+/** A project was removed: its "move here" and "Right place?" cards go, and no card offers it any more. */
+export async function dropProject(dir: string, id: string) {
+  await change(dir, (cues) => cues.filter((c) => c.item !== `move:${id}` && !(c.kind === "check" && c.project === id))
+    .map((c) => ({ ...c, options: c.options.filter((o) => o.id !== `to:${id}`) })));
+}
 /** Drop any cue about an item (it was deleted, moved or answered elsewhere). */
 export async function forget(dir: string, item: string) {
   if (!peek(dir).some((c) => c.item === item)) return;

@@ -324,7 +324,10 @@ export async function setAreas(names: string[], place: Record<string, string> = 
     const out: Project[] = [];
     for (const raw of names) {
       const name = cleanName(raw); if (name.length < 2) continue;
-      let p = list.find((x) => same(x, name));
+      // An area matches a project by its own name only: "True Nature" is the area even when it's an alias of
+      // "True Nature Media", which keeps its place and gives the alias up.
+      let p = list.find((x) => norm(x.name) === norm(name) || x.id === slugify(name));
+      for (const x of list) if (x !== p && (x.aliases ?? []).some((a) => norm(a) === norm(name))) x.aliases = x.aliases!.filter((a) => norm(a) !== norm(name));
       if (!p) { let id = slugify(name); for (let n = 2; list.some((x) => x.id === id); n++) id = `${slugify(name).slice(0, 36)}-${n}`; p = { id, name, aliases: [] }; list.push(p); }
       p.area = true; delete p.parent; out.push(p);
     }
