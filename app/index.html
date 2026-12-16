@@ -839,7 +839,8 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
   if (!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder) || !window.isSecureContext) { $('#voice').hidden = true; return; }
   const log = (ev, extra) => { try { fetch('/api/log', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ev: 'rec-' + ev, extra, ua: navigator.userAgent.slice(0, 80), standalone: !!navigator.standalone }) }); } catch {} };
   const db = () => new Promise((res, rej) => { const q = indexedDB.open('recall-voice', 1); q.onupgradeneeded = () => q.result.createObjectStore('notes'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
-  const keep = async (id, v) => { try { const d = await db(); await new Promise((res) => { const t = d.transaction('notes', 'readwrite'); v ? t.objectStore('notes').put(v, id) : t.objectStore('notes').delete(id); t.oncomplete = res; t.onerror = res; }); } catch {} };
+  // Safari's IndexedDB won't hold a Blob, so the sound is kept as bytes. true when it was kept.
+  const keep = async (id, v) => { try { const d = await db(); return await new Promise((res) => { const t = d.transaction('notes', 'readwrite'); v ? t.objectStore('notes').put(v, id) : t.objectStore('notes').delete(id); t.oncomplete = () => res(true); t.onerror = () => res(false); t.onabort = () => res(false); }); } catch { return false; } };
   const waiting = async () => { try { const d = await db(); return await new Promise((res) => { const out = []; const c = d.transaction('notes').objectStore('notes').openCursor(); c.onsuccess = () => { const k = c.result; if (!k) return res(out); out.push([k.key, k.value]); k.continue(); }; c.onerror = () => res(out); }); } catch { return []; } };
   let rec = null, stream = null, chunks = [], t0 = 0, tick = null, lock = null, id = '', type = '';
   let ctx = null, node = null, ws = null, sr = null, heard = '', interim = '', ending = false;
@@ -859,7 +860,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
     ctx = new (window.AudioContext || window.webkitAudioContext)(); ctx.resume().catch(() => {});
     const sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${pass.path}?rate=${ctx.sampleRate}`);
     const held = []; let peak = 0;
-    const src = ctx.createMediaStreamSource(stream); node = ctx.createScriptProcessor(2048, 1, 1);
+    const src = ctx.createMediaStreamSource(stream); node = ctx.createScriptProcessor(1024, 1, 1);
     node.onaudioprocess = (e) => {
       const f = e.inputBuffer.getChannelData(0), pcm = new Int16Array(f.length);
       for (let i = 0; i < f.length; i++) { const v = Math.max(-1, Math.min(1, f[i])); if (Math.abs(v) > peak) peak = Math.abs(v); pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff; }
@@ -888,7 +889,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
   }
   async function send(key, v) {
     const fd = new FormData();
-    fd.append('files', new File([v.blob], v.name, { type: v.type || 'audio/mp4' }));
+    fd.append('files', new File([v.bytes ?? v.blob], v.name, { type: v.type || 'audio/mp4' }));
     const r = await fetch('/api/save', { method: 'POST', body: fd }); const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || 'not saved (' + r.status + ')');
     await keep(key, null); return d;
@@ -906,15 +907,22 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
     if (!save) { await keep(id, null); st.textContent = 'Discarded.'; setTimeout(() => { st.textContent = ''; }, 3000); return; }
     const blob = new Blob(chunks, { type }); chunks = [];
     if (!blob.size) { st.innerHTML = '<span class="err">Nothing was recorded. ' + (/iPhone|iPad/.test(navigator.userAgent) ? 'Allow the microphone: tap aA in the address bar, then Website Settings, then Microphone, Allow.' : 'Allow the microphone for this site, then try again.') + '</span>'; return; }
-    const v = { blob, type, dur: Date.now() - t0, name: `Voice note ${new Date(t0).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/[/:]/g, '.').replace(/,/g, '')}.${ext(type)}`, at: t0 };
-    await keep(id, v);
+    const v = { bytes: await blob.arrayBuffer(), type, dur: Date.now() - t0, name: `Voice note ${new Date(t0).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/[/:]/g, '.').replace(/,/g, '')}.${ext(type)}`, at: t0 };
+    const kept = await keep(id, v);
     log('end', { ms: v.dur, bytes: blob.size, chars: heard.length });
     st.textContent = 'Saving your voice note…';
     try { const d = await send(id, v); st.textContent = ''; $('#status').innerHTML = '<span class="ok">✓ Voice note saved. Recall is sorting it.</span>'; followSave(d.id); }
-    catch (e) { st.innerHTML = `<span class="err">Not sent yet (${esc(e.message)}). It is kept on this phone and goes the next time Recall opens.</span>`; }
+    catch (e) {
+      if (kept) { st.innerHTML = `<span class="err">Not sent yet (${esc(e.message)}). It is kept on this phone and goes the next time Recall opens.</span>`; return; }
+      // Not kept on the phone either: hold it here and offer to try again.
+      const key = id;
+      const offer = (why) => { st.innerHTML = `<span class="err">Not sent yet (${esc(why)}). Check the connection.</span> <button type="button" class="linkbtn" id="rec-retry">Try again</button>`;
+        $('#rec-retry').onclick = async () => { st.textContent = 'Saving your voice note…'; try { const d = await send(key, v); st.textContent = ''; $('#status').innerHTML = '<span class="ok">✓ Voice note saved. Recall is sorting it.</span>'; followSave(d.id); } catch (e2) { offer(e2.message); } }; };
+      offer(e.message);
+    }
   }
   go.onclick = async () => {
-    if (rec) return stop(true); // the button that started it ends it
+    if (rec) { if (Date.now() - t0 > 1200) stop(true); return; } // the button that started it ends it (not a double tap)
     if (go.dataset.starting) return; go.dataset.starting = '1'; // a second tap while the microphone starts does nothing
     st.textContent = ''; heard = interim = '';
     const passP = fetch('/api/listen', { method: 'POST' }).then((r) => r.json()).catch(() => ({ off: true })); // asked while the mic starts
@@ -929,7 +937,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
       // The phone took the microphone away (locked, a call, another app): save what was said.
       stream.getAudioTracks()[0].onended = () => { if (rec) stop(true); };
       rec.onerror = () => { if (rec) stop(true); };
-      rec.start(5000);
+      rec.start(1000); // a piece every second: a call or a locked screen in the first seconds still leaves the words
       ui(true); show(); clock.textContent = '0:00'; wake();
       tick = setInterval(() => { clock.textContent = fmt(Date.now() - t0); }, 500);
       if (!(await liveDeepgram(passP)) && rec) liveApple();
