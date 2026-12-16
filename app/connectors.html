@@ -139,12 +139,14 @@ function card(c) {
     + (c.link ? '<details class="more"><summary>Get my link</summary><ol class="steps">' + c.link.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>'
         + '<div class="field"><div class="copyrow"><code data-link="' + esc(c.link.get) + '">Loading.</code><button class="copy" data-from-link>Copy</button></div></div>'
         + '<button class="act" data-new-link="' + esc(c.link.get) + '">Make a new link (the old one stops)</button></details>' : '')
+    + (c.mac ? '<details class="more" data-mac-get="' + esc(c.mac.get) + '"' + (c.state === 'on' ? '' : ' open') + '><summary>Connect from a Mac</summary><ol class="steps">' + c.mac.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>'
+        + '<div class="field"><div class="copyrow"><code data-mac-line>Loading.</code><button class="copy" data-copy-mac>Copy</button></div></div></details>' : '')
     + (c.paste ? '<details class="more"><summary>Paste a transcript</summary><ol class="steps"><li>On Granola\'s free plan, Recall gets only the summary. For the whole conversation: in the Granola app, open the meeting, open its transcript, select all and copy.</li><li>Paste it here and tap Save. It\'s filed like any meeting.</li></ol>'
         + '<div data-paste-form hidden><div class="field"><input class="inp" data-paste-title placeholder="Meeting name (optional)" autocomplete="off"></div>'
         + '<div class="field"><input class="inp" data-paste-date type="date" aria-label="Meeting date"></div>'
         + '<div class="field"><textarea class="inp" data-paste-text rows="6" placeholder="Paste the transcript"></textarea></div>'
         + '<button class="act go" data-paste-save>Save the meeting</button><p class="last" data-paste-said></p></div></details>' : '')
-    + (c.steps ? '<ol class="steps">' + c.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>' : '')
+    + (c.steps ? (c.steps.length === 1 ? '<p class="what">' + esc(c.steps[0]) + '</p>' : '<ol class="steps">' + c.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>') : '')
     + (c.pick ? '<button class="act go" data-drive-pick>Add from Google Drive</button><p class="last" data-drive-said></p>' : '')
     + act + '</div>';
 }
@@ -200,6 +202,15 @@ async function drivePick(b) {
   finally { b.disabled = false; }
 }
 document.addEventListener('click', (e) => { const b = e.target.closest('button[data-drive-pick]'); if (b) drivePick(b); });
+// Apple Notes from a Mac: the one line to paste into Terminal, fetched when its section is shown (it carries a save key).
+async function macLine(d) { const code = d.querySelector('[data-mac-line]'); if (code.dataset.done) return; code.dataset.done = '1';
+  const r = await fetch(d.dataset.macGet).catch(() => null); const j = r && r.ok ? await r.json().catch(() => ({})) : {};
+  code.textContent = j.line || 'The line did not load. Close and open this section to try again.'; if (!j.line) delete code.dataset.done; }
+document.addEventListener('toggle', (e) => { if (e.target.dataset && e.target.dataset.macGet && e.target.open) macLine(e.target); }, true);
+document.addEventListener('click', async (e) => { const b = e.target.closest('button[data-copy-mac]'); if (!b) return;
+  const t = b.closest('.copyrow').querySelector('code').textContent;
+  try { await navigator.clipboard.writeText(t); b.textContent = 'Copied'; } catch { b.textContent = 'Select it'; }
+  setTimeout(() => { b.textContent = 'Copy'; }, 2000); });
 // The paste boxes exist only while their section is open (a closed date box can still take up room in some browsers).
 document.addEventListener('toggle', (e) => { const f = e.target.querySelector && e.target.querySelector(':scope > [data-paste-form]'); if (f) f.hidden = !e.target.open; }, true);
 // A pasted transcript: saved as a meeting; the boxes empty once it's in.
@@ -261,6 +272,7 @@ async function load() {
   if (!r || !r.ok) { $('#in').innerHTML = '<p class="empty">The list did not load. Pull down to try again.</p>'; return; }
   const all = await r.json();
   $('#in').innerHTML = all.filter((c) => c.direction === 'in').map(card).join('');
+  document.querySelectorAll('details[data-mac-get][open]').forEach(macLine);
   $('#out').innerHTML = all.filter((c) => c.direction === 'out').map(card).join('');
 }
 

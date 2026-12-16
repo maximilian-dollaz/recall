@@ -254,7 +254,18 @@ async function save(req: Request, person: Person) {
     const tmp = join(person.dir, "intake", `tmp-${Date.now()}`); mkdirSync(tmp, { recursive: true });
     const f = join(tmp, `${title}.md`); writeFileSync(f, notes.split("\n").slice(1).join("\n").trim() + "\n");
     const source = String(form.get("source") ?? "apple-notes").slice(0, 200);
+    if (/^apple-notes/.test(source)) connectors.notesSeen(person.id);
     const before = /^apple-notes:/.test(source) ? livingOf(person)[source] : undefined;
+    // Edited again before its first version was filed: the waiting save takes the newer words (no second page).
+    if (!before && /^apple-notes:/.test(source)) {
+      const inbox = join(person.dir, "inbox");
+      for (const name of existsSync(inbox) ? readdirSync(inbox).filter((x) => x.endsWith(".json")) : []) {
+        const path = join(inbox, name); let job: Job; try { job = JSON.parse(readFileSync(path, "utf8")); } catch { continue; }
+        if (job.source !== source || !job.files[0] || !existsSync(job.files[0])) continue;
+        copyFileSync(f, job.files[0]); job.notes = notes.split("\n")[0]; await Bun.write(path, JSON.stringify(job));
+        rmSync(tmp, { recursive: true, force: true }); return json({ ok: true, updated: true }, 200);
+      }
+    }
     try { await autoSaver(person, { notes: notes.split("\n")[0], files: [f], source, ...(before ? { replaces: before.slug, project: before.project } : {}) }); return json({ ok: true, updated: !!before }, 200); }
     catch (e) { return json({ error: String((e as Error).message) }, 500); }
     finally { rmSync(tmp, { recursive: true, force: true }); }
@@ -1148,6 +1159,35 @@ async function fathomDoor(req: Request, token: string): Promise<Response> {
   } catch (e) { console.error(`[meetings] fathom push: ${String(e).slice(0, 200)}`); return Response.json({ error: "not saved" }, { status: 500 }); }
 }
 
+/** The Mac setup for Apple Notes: writes the sync script and its 15-minute schedule (launchd), then runs it once.
+ *  Nothing to install: macOS's own osascript runs it. Running it again just replaces the same two files. */
+function notesSetup(saveUrl: string): string {
+  const js = readFileSync(join(CODE, "shortcuts", "notes-sync.js"), "utf8");
+  return `#!/bin/bash
+set -e
+D="$HOME/Library/Application Support/Recall Notes"; P="$HOME/Library/LaunchAgents/com.recall.notes.plist"
+mkdir -p "$D" "$HOME/Library/LaunchAgents"
+cat > "$D/notes-sync.js" <<'RECALL_JS'
+${js}
+RECALL_JS
+printf '%s' '${JSON.stringify({ save: saveUrl })}' > "$D/config.json"; chmod 600 "$D/config.json"
+cat > "$P" <<RECALL_PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.recall.notes</string>
+  <key>ProgramArguments</key><array><string>/usr/bin/osascript</string><string>-l</string><string>JavaScript</string><string>$D/notes-sync.js</string><string>$D</string></array>
+  <key>StartInterval</key><integer>900</integer><key>RunAtLoad</key><false/>
+  <key>StandardOutPath</key><string>$D/sync.log</string><key>StandardErrorPath</key><string>$D/sync.log</string>
+</dict></plist>
+RECALL_PLIST
+launchctl unload "$P" 2>/dev/null || true; launchctl load "$P"
+echo "Connecting Apple Notes to Recall. If your Mac asks to let Terminal use Notes, click OK."
+/usr/bin/osascript -l JavaScript "$D/notes-sync.js" "$D"
+echo "Done. Your notes keep arriving every 15 minutes, on their own. You can close Terminal."
+`;
+}
+
 /** Calls the inner API as one person, for the connector (mcp.ts): the same calls the page makes, as them. */
 const innerAs = (email: string): mcp.Inner => async (path, init = {}) => {
   const headers = new Headers({ "x-client-ip": "127.0.0.1", "x-tailscale-login": email });
@@ -1190,6 +1230,11 @@ const door = Bun.serve({
     if (u.pathname === "/sw.js") return fetch(new Request(`http://127.0.0.1:${PORTS.inner}/sw.js`)); // the service worker: no personal data
     if (u.pathname === "/guide") return guidePage(req); // public: a teammate reads it before signing in
     if (/^\/static\/(icon-(32|180|192|512)\.png|manifest\.webmanifest|find-landscape\.svg|(?:delta|river)-[0-9]+\.(?:jpg|webp)|ui\/[a-z0-9-]+\.(?:js|css)|onboard\/[a-z0-9-]+\.jpg)$/.test(u.pathname)) return fetch(new Request(`http://127.0.0.1:${PORTS.inner}${u.pathname}`));
+    // Apple Notes from a Mac: the setup script, with this key's own save address built in (the key can only save).
+    { const n = u.pathname.match(/^\/k\/([A-Za-z0-9_-]{20,64})\/notes-sync\.sh$/); if (n && req.method === "GET") {
+      if (!(await emailForKey(n[1]))) return new Response("echo 'This link is old. Copy the line again from Recall, Connectors, Apple Notes.'; exit 1\n", { status: 401, headers: { "content-type": "text/plain" } });
+      return new Response(notesSetup(`${PUBLIC_URL}/k/${n[1]}/api/save`), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+    } }
     // A person's own shortcut: its key can save, nothing else.
     const k = u.pathname.match(/^\/k\/([A-Za-z0-9_-]{20,64})\/api\/save$/);
     if (k) {
@@ -1419,7 +1464,8 @@ const routed = Bun.serve({
       canCanva: (p) => canva.ready() && !!canva.status(p.id).connected,
       toCanva: (p, file, name) => canva.uploadAsset(p, file, name) }),
     "/connectors": withPerson(async (req) => page(req, "connectors.html")),
-    ...connectorRoutes(withPerson, { save: autoSaver, keyBoxes: ["metricool", "canva", "google", "googlepicker", "googlepicker-secret"] }),
+    ...connectorRoutes(withPerson, { save: autoSaver, keyBoxes: ["metricool", "canva", "google", "googlepicker", "googlepicker-secret"],
+      notesUrl: async (p) => `${PUBLIC_URL}/k/${await mintKey(p.email, "computer")}/api/save` }),
     "/api/intake": withPerson(async (_req, p) => { intake.resuggest(p); return json({ items: intake.waiting(p), limit: intake.LIMIT, projects: projects.projectsOf(await loadCatalog()).map((x) => x.name) }, 200); }),
     "/api/intake/keep": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); try { return json(await intake.keep(p, String(b.id ?? ""), { project: b.project ? String(b.project).slice(0, 60) : undefined, private: b.private !== false, remind: !!b.remind, tabs: Array.isArray(b.tabs) ? b.tabs.map((t: any) => ({ keep: !!t?.keep, private: t?.private !== false, remind: !!t?.remind })) : undefined }), 200); } catch (e) { return json({ error: String((e as Error).message) }, 400); } }) },
     "/api/intake/skip": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); await intake.skip(p, String(b.id ?? "")); return json({ ok: true }, 200); }) },
