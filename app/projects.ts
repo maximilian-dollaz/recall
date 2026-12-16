@@ -82,10 +82,13 @@ export async function resolveProject(catalog: Catalog, name: string | undefined)
 const SKIP = new Set(["files", "vault", "inbox", "inbox-failed", ".thumbs", ".trash", "node_modules", ".git", "tests"]);
 const IMG = /\.(png|jpe?g|gif|webp|heic|bmp)$/i, AUD = /\.(caf|m4a|mp3|wav|aac|ogg|opus|aiff)$/i, VID = /\.(mp4|mov|m4v|webm|mkv)$/i;
 
+export const VOICE_APPS = /^(memoket|granola|otter|plaud|limitless|bee|voice ?notes?|recall voice)\b/i;
 function kindOf(fm: any, files: string[], url?: string): string {
   const k = String(fm.kind ?? "");
   // A picture saved from a web page (web-1.jpg…) is a picture; its page link stays with it. A page preview isn't.
   if (files.some((f) => /\/web-\d+\.\w+$/.test(f))) return "image";
+  // A note from a voice recorder (Memoket, Granola…) is a voice note, even when it arrived as a text file (Max, 16 Dec).
+  if (VOICE_APPS.test(String(fm.saved_by ?? "")) && !files.some((f) => IMG.test(f) || VID.test(f))) return "voice";
   if (k && k !== "other") return k === "audio" ? "voice" : k;
   if (files.some((f) => IMG.test(f))) return "image";
   if (files.some((f) => AUD.test(f))) return "voice";

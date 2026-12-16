@@ -310,6 +310,7 @@ async function process(job: Job, person: Person) {
   if (job.url && !SIGNED_IN.test(job.url) && await publicUrl(job.url)) { const e = await extractUrl(job.url).catch(() => null); if (e) { kind = "link"; title = e.title ?? title; body += (body ? "\n\n" : "") + e.text; } }
   // A sign-in wall's title ("Instagram: Log in") or none: the title the person's browser showed.
   if (job.title && (!title || /\b(sign[ -]?in|log ?in)\b/i.test(title))) title = job.title;
+  if (projects.VOICE_APPS.test(job.who ?? "") && (kind === "document" || kind === "other" || kind === "note")) kind = "voice";
   const whole = stripSecrets(body); // the page keeps 200k characters; the pieces read up to 1M
   body = whole.slice(0, 200_000);
 
