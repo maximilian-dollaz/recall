@@ -726,6 +726,7 @@ async function item(person: Person, id: string): Promise<any> {
     from: from && fromTitle ? { id: from.of, title: fromTitle, quote: content.match(/## The passage\n\n([\s\S]*?)\n\n## From/)?.[1]?.trim() } : undefined,
     bring_back: describeReminder({ due: get("bring_back") || undefined, when: get("bring_back_when") || undefined }),
     markdown: content.replace(/^---[\s\S]*?\n---\n?/, ""), files, url: get("url"), project: get("project") || undefined,
+    projectName: get("project") ? projects.projectsOf(await loadCatalog()).find((x) => x.id === get("project"))?.name : undefined,
     company: companyOf(person, { ...company.read(content), title: get("title") || id, tags, notes: content.match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\n*$)/)?.[1]?.trim() }) };
 }
 

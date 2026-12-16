@@ -1716,7 +1716,7 @@ async function openItem(id, quiet, passage) {
   if (d.pending || d.failed) return showFiling(d, my);
   const imgs = (d.files || []).filter(f => VISUAL.test(f));
   const said = (d.markdown || '').match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\s*$)/)?.[1]?.trim() || d.from?.quote || '';
-  const projName = d.project ? (projectRows.find(p => p.id === d.project)?.name || d.project) : '';
+  const projName = d.project ? (d.projectName || projectRows.find(p => p.id === d.project)?.name || d.project) : '';
   const sounds = (d.files || []).filter(f => AUDIO.test(f));
   const others = (d.files || []).filter(f => !imgs.includes(f));
   const cap = caption(d.summary || (d.markdown || '').match(/^> (.+)$/m)?.[1] || '');
@@ -1747,7 +1747,7 @@ async function openItem(id, quiet, passage) {
   $('#back').onclick = () => { if (backTo) return backTo(); b.innerHTML = ''; loadShelves(); if (qbox.value.trim()) { instant(); doSearch(); } };
   wireMove(b, [id], () => openItem(id, true));
   wireBrain(b, [id]);
-  $('#reader').innerHTML = md((d.markdown || '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, ''));
+  $('#reader').innerHTML = md((d.markdown || '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, '').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n'));
   if (!$('#reader').textContent.trim()) $('#reader-head').hidden = true; // a photo with nothing written: no empty heading
   const text = (d.title + (cap ? '\n' + cap : '') + (d.url ? '\n' + d.url : '')).trim();
   // Send: the phone's own share sheet (iMessage, WhatsApp, Mail…) with the picture attached when there is one.
