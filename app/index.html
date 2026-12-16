@@ -387,6 +387,9 @@
   @media (max-width:720px) { .dock.homegrid .pshare { display:none } .dock.homegrid .ptext .pname { -webkit-line-clamp:3; overflow-wrap:normal; word-break:normal; hyphens:auto } .dock.homegrid .panel.empty .ptext .pname { font-size:.9rem } } /* a tile is too small for it on a phone; Share is inside the project */
   @media (prefers-color-scheme: light) { .dock.homegrid .mosaic .kic { background:rgba(60,50,40,.07); border-color:rgba(60,50,40,.14); color:#5f564a } .dock.homegrid .mosaic .more { color:#5f564a; background:rgba(60,50,40,.05) } }
   .actions a, .actions button, .sh-links a, .sh-links button { max-width:100% !important; overflow-wrap:anywhere; word-break:break-word; white-space:normal !important; min-width:0; height:auto !important; text-align:left } .sh-links { flex-wrap:wrap; min-width:0 }
+  .cgroup { border-top:1px solid var(--line); padding:6px 0 } .cgroup > summary { cursor:pointer; display:flex; align-items:center; gap:8px; padding:8px 0; list-style:none } .cgroup > summary::-webkit-details-marker { display:none }
+  .cgroup > summary::before { content:'›'; display:inline-block; transition:transform .2s; color:var(--muted) } .cgroup[open] > summary::before { transform:rotate(90deg) }
+  .cgroup .grp-right { margin-left:auto; font:inherit; font-size:.85rem; padding:6px 12px; border-radius:999px; border:1px solid var(--accent); background:transparent; color:var(--accent); cursor:pointer; white-space:nowrap }
   .stage-label.sl-gap { margin-top:21px } .stage-label.sl-gap:empty { display:none }
   .dock.homegrid .ptext .pname { white-space:normal !important; text-overflow:clip; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow-wrap:anywhere }
   @media (max-width:520px) { .cue { grid-template-columns:56px minmax(0,1fr); gap:10px; padding:10px } .cue .cthumb { width:56px; height:56px } .cue .copts button { padding:8px 10px } }
@@ -1911,18 +1914,24 @@ async function refreshCueCount() {
   try { const d = await (await fetch('/api/cues')).json(); cueRows = d.cues || []; learning = d.learning || null; } catch { return; }
   const c = $('#cue-count'); c.textContent = cueRows.length; c.hidden = !cueRows.length;
 }
+// Right place? rows grouped by the project Recall chose, each group foldable with its own "All N are right" (Max, 16 Dec).
+function checkGroups(checks, row) {
+  const by = new Map(); for (const c of checks) { const k = c.projectName || c.project || ''; by.set(k, [...(by.get(k) || []), c]); }
+  const groups = [...by].sort((x, y) => y[1].length - x[1].length);
+  return groups.map(([name, cs], i) => `<details class="cgroup"${groups.length === 1 || (i === 0 && cs.length <= 12) ? ' open' : ''}><summary><b>${esc(name || 'No project')}</b> <span class="muted">${cs.length}</span>${cs.length > 1 ? `<button type="button" class="grp-right">All ${cs.length} are right</button>` : ''}</summary>${cs.map(row).join('')}</details>`).join('');
+}
 async function loadCues() {
   await Promise.all([refreshCueCount(), projectRows.length ? null : fetch('/api/projects').then(r => r.json()).then(d => { projectRows = d.projects || projectRows; }).catch(() => {})]);
   const list = $('#cue-list');
   if (!cueRows.length) { list.innerHTML = '<div class="status">Nothing waiting on you. New questions show up here as things are saved.</div>' + learnLine(); return; }
   // Recall's own guesses come first, as a list to check many at once; every other question as a card below.
   const checks = cueRows.filter(c => c.kind === 'check'), rest = cueRows.filter(c => c.kind !== 'check');
-  const checkHtml = checks.length ? `<div class="checks"><div class="chead"><b>Right place?</b>${checks.length > 1 ? `<button id="all-right">All ${checks.length} are right</button>` : ''}</div><p class="small muted clearn">Recall sorted these itself. Each answer teaches it, and it asks less as it gets them right.${learnLine(true)}</p>${checks.map(c => {
+  const checkHtml = checks.length ? `<div class="checks"><div class="chead"><b>Right place?</b>${checks.length > 1 ? `<button id="all-right">All ${checks.length} are right</button>` : ''}</div><p class="small muted clearn">Recall sorted these itself. Each answer teaches it, and it asks less as it gets them right.${learnLine(true)}</p>${checkGroups(checks, (c) => {
     const pic = c.thumb ? `<img class="cthumb" src="${myThumb(c.thumb)}" alt="">` : `<div class="cthumb">◈</div>`;
     // Move to any area or any project inside one, not just the three the server offered.
     const every = projectRows.flatMap(p => [{ id: `to:${p.id}`, label: p.name }, ...(p.kids || []).map(k => ({ id: `to:${k.id}`, label: `${p.name} › ${k.name}` }))]).filter(o => o.id !== `to:${c.project}`);
     const moves = every.length ? [...every, { id: 'none', label: 'No project' }] : c.options.filter(o => o.id !== 'right');
-    return `<div class="crow" data-cue="${esc(c.id)}">${pic}<div class="ct"><button data-open="${esc(c.open[0])}" title="${esc(c.snippet || '')}">${esc(c.title)}</button><div class="cin">in <b>${esc(c.projectName || '')}</b></div></div><div class="cacts"><button class="cbtn ok" data-opt="right">✓ Right</button><button class="cbtn" data-move>Move</button><button class="cbtn cdel" data-del title="Delete: it leaves your Recall (Undo brings it back)">Delete</button></div><div class="cmove" hidden>${moves.map(o => `<button data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}<form><input name="p" placeholder="Or type a project" autocomplete="off" aria-label="Project name"><button type="submit">Use</button></form></div></div>`; }).join('')}</div>` : '';
+    return `<div class="crow" data-cue="${esc(c.id)}">${pic}<div class="ct"><button data-open="${esc(c.open[0])}" title="${esc(c.snippet || '')}">${esc(c.title)}</button><div class="cin">in <b>${esc(c.projectName || '')}</b></div></div><div class="cacts"><button class="cbtn ok" data-opt="right">✓ Right</button><button class="cbtn" data-move>Move</button><button class="cbtn cdel" data-del title="Delete: it leaves your Recall (Undo brings it back)">Delete</button></div><div class="cmove" hidden>${moves.map(o => `<button data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}<form><input name="p" placeholder="Or type a project" autocomplete="off" aria-label="Project name"><button type="submit">Use</button></form></div></div>`; })}</div>` : '';
   // One item: the picture and the title open it. A group: the title shows its items, each of which opens.
   list.innerHTML = checkHtml + rest.map(c => { const one = (c.open || []).length === 1 ? c.open[0] : '', many = (c.itemTitles || []).length > 1 ? c.itemTitles : [];
     const pic = c.thumb ? `<img class="cthumb" src="${myThumb(c.thumb)}" alt="">` : `<div class="cthumb blank">${CUE_ICON[c.kind] || '•'}</div>`;
@@ -1932,6 +1941,14 @@ async function loadCues() {
   list.querySelectorAll('.crow [data-open]').forEach(x => x.onclick = () => openFromClarify(x.dataset.open));
   list.querySelectorAll('.crow [data-del]').forEach(btn => btn.onclick = () => deleteCue(btn.closest('.crow')));
   list.querySelectorAll('.crow form').forEach(f => f.onsubmit = (e) => { e.preventDefault(); const v = f.p.value.trim(); if (v) answerCue(f.closest('.crow'), 'name:' + v); });
+  list.querySelectorAll('.cgroup .grp-right').forEach(btn => btn.onclick = async (e) => {
+    e.preventDefault(); e.stopPropagation(); const g = btn.closest('.cgroup');
+    const rows = [...g.querySelectorAll('.crow:not(.gone)')]; if (!rows.length) return; btn.disabled = true;
+    const r = await fetch('/api/cues/right', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: rows.map(x => x.dataset.cue) }) }).then(r => r.json()).catch(() => ({}));
+    if (!r.ok) { btn.disabled = false; toast("Couldn't save that. Try again."); return; }
+    rows.forEach(x => x.classList.add('gone')); toast(`${r.confirmed} confirmed. Recall is learning.`);
+    setTimeout(() => { boardDirty = true; indexRows = null; loadCues(); }, 382);
+  });
   const all = $('#all-right');
   // The count follows the rows still waiting, as each is answered.
   if (all) new MutationObserver(() => { const n = list.querySelectorAll('.crow:not(.gone)').length; const t = `All ${n} are right`; if (all.hidden !== n < 2) all.hidden = n < 2; if (all.textContent !== t) all.textContent = t; }).observe(list, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });

@@ -568,7 +568,7 @@ async function organizeAll() {
         await cues.add(p.dir, { kind: "check", item: it.id, title: it.title, snippet: it.summary, thumb: it.thumb, project: pr.id, question: `Recall put this in ${projects.fullName(cat, pr)}. Right place?`, options: [{ id: "right", label: "Right" }, { id: "none", label: "No project" }] }); }
       // What fits nowhere waits in the pool for a trend, with a fresh set of looks.
       for (const it of loose.filter((q) => !back.has(q.id))) await organize.note(p.dir, { id: it.id, title: it.title, summary: it.summary, tags: it.tags });
-      if (placed.length) console.log(`[place] ${p.id}: ${placed.length} of ${Math.min(40, loose.length)} loose notes placed`); }
+      if (placed.length) console.log(`[place] ${p.id}: ${placed.length} loose notes placed (${loose.length - placed.length} still loose)`); }
     if (organize.waiting(p.dir) < 3) continue;
     const catalog = await loadCatalog();
     await usage.withPerson(p.id, () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.organize(p.dir, catalog))).catch((e) => console.error(`[organize] ${p.id}: ${String(e).slice(0, 200)}`));

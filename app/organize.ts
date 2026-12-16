@@ -75,7 +75,7 @@ Rules:
 - Otherwise name the new project 1 to 4 words, in the person's own terms.
 - A new project needs at least 3 saves, or 2 that both name it outright. A known project can take 1.
 - Prefer a few strong groups over many thin ones. A save goes in one group at most.
-- People (when it is an area) is for specific people: who someone is, notes about them. Inner work (healing, love and approval, emotions, therapy, faith, practice) belongs to Spiritual evolution, even when relationships come up in it.
+- People (when it is an area) is for specific people: who someone is, notes about them. Never suggest a theme project inside People (dating, relationships, social life are themes: Spiritual evolution, or the area they serve). Inner work (healing, love and approval, emotions, therapy, faith, practice) belongs to Spiritual evolution, even when relationships come up in it.
 - One group per project: never two names for the same thing ("Phone Booth Voice Agent" and "Phone Booth Startup" are one project). Close themes of the same area of life ("Faith", "Spiritual growth", "Consciousness and spirit") are one project too; finer distinctions form inside it later.
 
 Reply with JSON only: {"groups": [{"name": "<project name>", "existing": "<known project id or null>", "area": "<area id for a new project, or null>", "items": ["<save id>", ...], "why": "<one short line: what these saves share>"}]}` }], { json: true, model: DEEP_MODEL, max_tokens: 8000 });
@@ -149,7 +149,8 @@ const placeTried = (dir: string) => join(dir, "place-tried.json");
 export type Placement = { id: string; project: string; sure: number };
 export async function place(dir: string, catalog: Catalog, loose: { id: string; title: string; summary: string; tags: string[] }[]): Promise<Placement[]> {
   const tried = new Set(store.read<string[]>(placeTried(dir), []));
-  const batch = loose.filter((x) => !tried.has(x.id)).slice(0, 60);
+  const batch = loose.filter((x) => !tried.has(x.id) && !isAside(dir, x.id)).slice(0, 60);
+  const retired: string[] = (catalog as any).retired ?? [];
   if (!batch.length) return [];
   const all = projects.projectsOf(catalog);
   const filed = projects.scanPages(dir).filter((it) => it.project);
@@ -163,16 +164,19 @@ ${known}
 Rules:
 - Pick the most specific project that clearly fits; an area when only the area fits.
 - People (when it is an area) is for notes about specific people. Inner work (healing, love and approval, emotions, therapy, faith, practice, dreams, meditation) belongs to Spiritual evolution.
-- A reminder or to-do about someone is not a note about them: place it by what it is for.
+- A reminder or to-do about someone, or time spent with someone, is not a note about them: place it by what it is for.
+- Work on these removed projects is out of scope; answer "aside" for it: ${retired.join(", ") || "(none)"}.
 - Most notes belong somewhere in a life this well mapped: choose the area when no project fits. "none" only when no area of life fits at all.
 - sure: how sure you are, 0 to 1.
 
 Notes:
 ${batch.map((x) => `- ${x.id} | ${x.title} | ${x.summary.slice(0, 220)} | ${x.tags.slice(0, 6).join(", ")}`).join("\n")}
 
-Reply with JSON only: {"places": [{"id": "<note id>", "project": "<project id or none>", "sure": 0.0}]}` }], { json: true, max_tokens: 6000, model: DEEP_MODEL });
+Reply with JSON only: {"places": [{"id": "<note id>", "project": "<project id, none, or aside>", "sure": 0.0}]}` }], { json: true, max_tokens: 6000, model: DEEP_MODEL });
   let d: any = {}; try { d = JSON.parse(raw); } catch { try { d = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? ""); } catch { console.error(`[place] unreadable answer`); return []; } }
   const ids = new Set(all.map((p) => p.id)), mine = new Set(batch.map((x) => x.id));
+  const aside = (Array.isArray(d.places) ? d.places : []).filter((p: any) => mine.has(String(p.id)) && String(p.project) === "aside").map((p: any) => String(p.id));
+  if (aside.length) await setAside(dir, aside); // removed work (Upside…) stays findable, never sorted
   const out: Placement[] = (Array.isArray(d.places) ? d.places : []).filter((p: any) => mine.has(String(p.id)) && ids.has(String(p.project)) && Number(p.sure) >= 0.5)
     .map((p: any) => ({ id: String(p.id), project: String(p.project), sure: Number(p.sure) }));
   await store.update<string[]>(placeTried(dir), [], (l) => [...new Set([...l, ...batch.map((x) => x.id)])]);
