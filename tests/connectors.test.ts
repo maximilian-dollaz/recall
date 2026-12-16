@@ -320,10 +320,13 @@ test("Drive picker: settings only with the owner's setup; picked Docs, PDFs and 
     { id: "pdfid1234567", name: "Menu.pdf", mimeType: "application/pdf" },
     { id: "sheet1234567", name: "Budget", mimeType: "application/vnd.google-apps.spreadsheet" },
     { id: "gone12345678", name: "Lost", mimeType: "image/png" },
+    { id: "form12345678", name: "Survey", mimeType: "application/vnd.google-apps.form" },
     { id: "../../etc", name: "bad", mimeType: "application/pdf" },
   ] as any, save);
-  expect(r.saved).toEqual(["Bar plan", "Menu.pdf"]); expect(r.skipped).toEqual(["Budget", "Lost"]);
-  expect(saved).toEqual([{ notes: "From Google Drive: Bar plan", source: "drive:docid1234567", name: "Bar plan.txt" }, { notes: "From Google Drive: Menu.pdf", source: "drive:pdfid1234567", name: "Menu.pdf" }]);
+  // A Sheet comes in as CSV; a Form (nothing to read) is skipped.
+  expect(r.saved).toEqual(["Bar plan", "Menu.pdf", "Budget"]); expect(r.skipped).toEqual(["Lost", "Survey"]);
+  expect(saved).toEqual([{ notes: "From Google Drive: Bar plan", source: "drive:docid1234567", name: "Bar plan.txt" }, { notes: "From Google Drive: Menu.pdf", source: "drive:pdfid1234567", name: "Menu.pdf" }, { notes: "From Google Drive: Budget", source: "drive:sheet1234567", name: "Budget.csv" }]);
+  expect(calls.find((c) => c.url.pathname.includes("sheet1234567"))!.url.searchParams.get("mimeType")).toBe("text/csv");
   expect(calls.every((c) => c.headers.get("authorization") === "Bearer ya29.token")).toBe(true);
   expect(calls.some((c) => c.url.toString().includes("etc"))).toBe(false);
   // Access that ran out says so.

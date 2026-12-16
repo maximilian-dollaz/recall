@@ -25,6 +25,7 @@ PROMPT = "What is this? What's it for, and why do you love it?"
 U = lambda: str(uuid.uuid4()).upper()
 IF_G, IF_END, SAID, SAID_G, ASK, DATE, DEV, REP_G, LINK, LINK_G, LINK_END, OK, OK_G = (U() for _ in range(13))
 KIND, TXT_G, TXT_END = (U() for _ in range(3))
+IN_KIND, IN_G = U(), U()
 FRONT, FRONT_G, PICKED, PICKED_G = (U() for _ in range(4))
 
 def out(name, uid): return {"OutputName": name, "OutputUUID": uid, "Type": "ActionOutput"}
@@ -39,9 +40,9 @@ REPEAT_ITEM = {"Type": "Variable", "VariableName": "Repeat Item"}
 WORDS = {"Type": "Variable", "VariableName": "Words"}
 
 def field(key, value): return {"WFItemType": 0, "WFKey": text(key), "WFValue": value}
-def post(first):
+def post(first, ask=True):
     words = {"WFItemType": 5, "WFKey": text("voice"), "WFValue": {"Value": attach(out("Recorded Audio", SAID)), "WFSerializationType": "WFTokenAttachmentParameterState"}} if DEEPGRAM else field("notes", token(WORDS))
-    common = [words, field("batch", token(out("Date", DATE))), field("who", token(out("Device Name", DEV))), field("remind", text("never"))]
+    common = [*([words] if ask else []), field("batch", token(out("Date", DATE))), field("who", token(out("Device Name", DEV))), field("remind", text("never"))]
     return act("downloadurl", UUID=U(), WFURL=URL, WFHTTPMethod="POST", WFHTTPBodyType="Form", WFFormValues={
         "Value": {"WFDictionaryFieldValueItems": [first, *common]}, "WFSerializationType": "WFDictionaryFieldValue"})
 
@@ -73,6 +74,11 @@ actions = [
     act("conditional", GroupingIdentifier=IF_G, WFControlFlowMode=1),
     *finder_or_clipboard,
     act("conditional", UUID=IF_END, GroupingIdentifier=IF_G, WFControlFlowMode=2),
+    # Words shared on their own (a note from Apple Notes, text from any app) already say what they are: no question,
+    # so a note is Share, Save to Recall, done. Anything else (a photo, a link, a file) asks what it is and why.
+    act("getitemtype", UUID=IN_KIND, WFInput=attach(out("If Result", IF_END))),
+    act("conditional", GroupingIdentifier=IN_G, WFControlFlowMode=0, WFCondition=99, WFConditionalActionString=text("text"), WFInput=var(out("Type", IN_KIND))),
+    act("conditional", GroupingIdentifier=IN_G, WFControlFlowMode=1),
     # Voice first: the prompt shows, and listening starts at once.
     act("notification", UUID=U(), WFNotificationActionBody=text(PROMPT), WFNotificationActionSound=False),
     *([act("recordaudio", UUID=SAID, WFRecordingStart="Immediately", WFRecordingEnd="On Tap", WFRecordingCompression="Normal")] if DEEPGRAM else [
@@ -85,6 +91,7 @@ actions = [
     act("conditional", GroupingIdentifier=SAID_G, WFControlFlowMode=1),
     act("setvariable", WFVariableName="Words", WFInput=attach(out("Text" if TEST else "Dictated Text", SAID))),
     act("conditional", GroupingIdentifier=SAID_G, WFControlFlowMode=2)]),
+    act("conditional", GroupingIdentifier=IN_G, WFControlFlowMode=2),
     act("date", UUID=DATE),
     act("getdevicedetails", UUID=DEV),
     act("repeat.each", GroupingIdentifier=REP_G, WFControlFlowMode=0, WFInput=attach(out("If Result", IF_END))),
@@ -92,7 +99,7 @@ actions = [
     # links inside. Otherwise a link is saved as a link (Recall fetches its picture), and anything else as a file.
     act("getitemtype", UUID=KIND, WFInput=attach(REPEAT_ITEM)),
     act("conditional", GroupingIdentifier=TXT_G, WFControlFlowMode=0, WFCondition=99, WFConditionalActionString=text("text"), WFInput=var(out("Type", KIND))),
-    post(field("text", token(REPEAT_ITEM))),
+    post(field("text", token(REPEAT_ITEM)), ask=False),
     act("conditional", GroupingIdentifier=TXT_G, WFControlFlowMode=1),
     act("detect.link", UUID=LINK, WFInput=attach(REPEAT_ITEM)),
     act("conditional", GroupingIdentifier=LINK_G, WFControlFlowMode=0, WFInput=var(out("URLs", LINK)), **is_link),
@@ -117,7 +124,7 @@ shortcut = {
     "WFWorkflowHasOutputFallback": False, "WFWorkflowHasShortcutInputVariables": True,
     "WFWorkflowIcon": {"WFWorkflowIconGlyphNumber": 59511, "WFWorkflowIconStartColor": 4282601983},
     "WFWorkflowImportQuestions": [],
-    "WFWorkflowInputContentItemClasses": ["WFImageContentItem", "WFPhotoMediaContentItem", "WFAVAssetContentItem", "WFGenericFileContentItem", "WFPDFContentItem", "WFURLContentItem", "WFSafariWebPageContentItem", "WFStringContentItem", "WFRichTextContentItem"],
+    "WFWorkflowInputContentItemClasses": ["WFAppStoreAppContentItem", "WFArticleContentItem", "WFContactContentItem", "WFDateContentItem", "WFEmailAddressContentItem", "WFFolderContentItem", "WFiTunesProductContentItem", "WFLocationContentItem", "WFDCMapsLinkContentItem", "WFPhoneNumberContentItem", "WFImageContentItem", "WFPhotoMediaContentItem", "WFAVAssetContentItem", "WFGenericFileContentItem", "WFPDFContentItem", "WFURLContentItem", "WFSafariWebPageContentItem", "WFStringContentItem", "WFRichTextContentItem"],
     "WFWorkflowMinimumClientVersion": 900, "WFWorkflowMinimumClientVersionString": "900",
     "WFWorkflowOutputContentItemClasses": [],
     "WFWorkflowTypes": ["ActionExtension", "WFWorkflowTypeShowInSearch"] + (["QuickActions", "MenuBar"] if MAC else []),
