@@ -274,3 +274,38 @@ export function move(dir: string, projectId: string, itemId: string, topicId: st
     return true;
   });
 }
+
+// ── Fast reads ───────────────────────────────────────────────────────────────
+// Opening a project never waits on the model (Max, 16 Dec 2026: projects must "pop up as soon as I click").
+// The topics as last worked out paint straight away, new items sit in Loose ends, and the update runs behind,
+// one per project at a time. The next open shows its result. Like a leaf: it shows the light it has, and grows.
+
+/** The topics as last saved, fitted to today's items, without the model and without waiting on the lock. */
+export function lastKnown(dir: string, project: Project, items: ProjectItem[]): TopicView[] | null {
+  let state: State; try { state = store.read<State>(stateFile(dir), EMPTY); } catch { return null; }
+  const st = state.projects?.[project.id]; if (!st) return null;
+  const ids = new Set(items.map((i) => i.id));
+  const fit: ProjState = { topics: st.topics.map((t) => ({ ...t, members: t.members.filter((m) => ids.has(m)) })), loose: st.loose.filter((m) => ids.has(m)), pinned: st.pinned };
+  const placed = new Set([...fit.topics.flatMap((t) => t.members), ...fit.loose]);
+  fit.loose.push(...items.filter((i) => !placed.has(i.id)).map((i) => i.id));
+  return view(fit);
+}
+
+const running = new Map<string, Promise<unknown>>();
+/** Bring a project's topics up to date in the background; a second call while one runs joins it. */
+export function refresh(dir: string, project: Project, items: ProjectItem[]): Promise<unknown> {
+  const k = `${dir}\0${project.id}`;
+  let job = running.get(k);
+  if (!job) {
+    job = reconcile(dir, project, items).catch((e) => console.error(`[topics] ${project.id}: ${(e as Error).message}`)).finally(() => running.delete(k));
+    running.set(k, job);
+  }
+  return job;
+}
+
+/** Topics for a project view: a fresh update if it finishes within a blink, otherwise the last known ones. */
+export async function quickTopics(dir: string, project: Project, items: ProjectItem[], fallback: () => TopicView[]): Promise<TopicView[]> {
+  const job = refresh(dir, project, items);
+  const fresh = await Promise.race([job.then((g) => (Array.isArray(g) ? g as TopicView[] : null)), Bun.sleep(300).then(() => null)]);
+  return fresh ?? lastKnown(dir, project, items) ?? fallback();
+}
