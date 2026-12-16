@@ -67,6 +67,7 @@ Rules:
 - Otherwise name the new project 1 to 4 words, in the person's own terms.
 - A new project needs at least 3 saves, or 2 that both name it outright. A known project can take 1.
 - Prefer a few strong groups over many thin ones. A save goes in one group at most.
+- People (when it is an area) is for specific people: who someone is, notes about them. Inner work (healing, love and approval, emotions, therapy, faith, practice) belongs to Spiritual evolution, even when relationships come up in it.
 - One group per project: never two names for the same thing ("Phone Booth Voice Agent" and "Phone Booth Startup" are one project). Close themes of the same area of life ("Faith", "Spiritual growth", "Consciousness and spirit") are one project too; finer distinctions form inside it later.
 
 Reply with JSON only: {"groups": [{"name": "<project name>", "existing": "<known project id or null>", "area": "<area id for a new project, or null>", "items": ["<save id>", ...], "why": "<one short line: what these saves share>"}]}` }], { json: true, model: DEEP_MODEL, max_tokens: 8000 });

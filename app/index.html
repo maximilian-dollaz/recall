@@ -386,6 +386,7 @@
   @media (min-width:721px) { .dock.homegrid { grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)) } .dock.homegrid .panel.empty .ptext .pname { font-size:1.1rem; -webkit-line-clamp:3 } }
   @media (max-width:720px) { .dock.homegrid .pshare { display:none } .dock.homegrid .ptext .pname { -webkit-line-clamp:3; overflow-wrap:normal; word-break:normal; hyphens:auto } .dock.homegrid .panel.empty .ptext .pname { font-size:.9rem } } /* a tile is too small for it on a phone; Share is inside the project */
   @media (prefers-color-scheme: light) { .dock.homegrid .mosaic .kic { background:rgba(60,50,40,.07); border-color:rgba(60,50,40,.14); color:#5f564a } .dock.homegrid .mosaic .more { color:#5f564a; background:rgba(60,50,40,.05) } }
+  .actions a, .actions button { max-width:100%; overflow-wrap:anywhere; white-space:normal }
   .stage-label.sl-gap { margin-top:21px } .stage-label.sl-gap:empty { display:none }
   .dock.homegrid .ptext .pname { white-space:normal !important; text-overflow:clip; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow-wrap:anywhere }
   @media (max-width:520px) { .cue { grid-template-columns:56px minmax(0,1fr); gap:10px; padding:10px } .cue .cthumb { width:56px; height:56px } .cue .copts button { padding:8px 10px } }
@@ -1680,6 +1681,7 @@ function boardItem(it, team, full_, thumb) {
     // The note above and the full text start the same way: show the words once.
     const flat = (x) => x.replace(/[^a-z0-9]+/gi, ' ').trim().toLowerCase();
     if (full && flat(text).slice(0, 600).includes(flat(full).slice(0, 60))) sh.querySelector('.said')?.remove();
+    const kl = sh.querySelector('.sh-key'); if (kl && flat(text).slice(0, 600).includes(flat(kl.textContent).slice(0, 60))) kl.remove();
     const cut = splitAt(text, 1600);
     body.innerHTML = `<div class="sh-doc">${md(cut[0])}</div>${cut[1] ? `<div class="sh-doc" hidden>${md(cut[1])}</div><button class="sh-seemore" type="button">See more</button>` : ''}`;
     const more = body.querySelector('.sh-seemore'); if (more) more.onclick = () => { body.querySelectorAll('.sh-doc')[1].hidden = false; more.remove(); };
@@ -1788,7 +1790,7 @@ async function openItem(id, quiet, passage) {
   wireMove(b, [id], () => openItem(id, true));
   wireBrain(b, [id]);
   // The summary already shows above (cap): the reader starts at the words themselves.
-  $('#reader').innerHTML = md((d.markdown || '').replace(/^---\n[\s\S]*?\n---\n*/, '').replace(cap ? /^\s*> [^\n]*\n+/ : /$^/, '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, '').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n'));
+  $('#reader').innerHTML = md((d.markdown || '').replace(/^---\n[\s\S]*?\n---\n*/, '').replace(/(## Content\n\n)---\n[\s\S]*?\n---\n*/, '$1').replace(cap ? /^\s*> [^\n]*\n+/ : /$^/, '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, '').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n'));
   if (!$('#reader').textContent.trim()) $('#reader-head').hidden = true; // a photo with nothing written: no empty heading
   const text = (d.title + (cap ? '\n' + cap : '') + (d.url ? '\n' + d.url : '')).trim();
   // Send: the phone's own share sheet (iMessage, WhatsApp, Mail…) with the picture attached when there is one.
