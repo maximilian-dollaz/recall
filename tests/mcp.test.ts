@@ -105,3 +105,13 @@ test("the Company Brain: search, read in parts, meetings; off-board or non-membe
   const no = await mcp.callTool("search_company", { query: "nobody" }, inner) as any;
   expect(no.isError).toBe(true); expect(no.content[0].text).toContain("isn't on the company's team board");
 });
+
+test("a pasted meeting is sent as a meeting: title, date and app ride along with the whole transcript", async () => {
+  calls.length = 0;
+  await mcp.callTool("save_to_recall", { note: "Transcript from my phone", title: "Weekly sync", content: "Pat: hello", meeting: { title: "Weekly sync", date: "2026-12-12", app: "Otter" } }, inner);
+  const f = calls.find((c) => c.path === "/api/save")!.form!;
+  expect(f.get("meeting")).toBe("1"); expect(f.get("meeting_title")).toBe("Weekly sync"); expect(f.get("meeting_date")).toBe("2026-12-12"); expect(f.get("meeting_app")).toBe("Otter");
+  calls.length = 0;
+  await mcp.callTool("save_to_recall", { note: "Just a note" }, inner);
+  expect(calls.find((c) => c.path === "/api/save")!.form!.get("meeting")).toBe(null);
+});

@@ -241,6 +241,13 @@ async function save(req: Request, person: Person) {
   // A recorded note is sent with every item, so its words can differ slightly per item; the run's time alone groups them.
   const batch = rawBatch ? `${person.id}-${new Bun.CryptoHasher("sha1").update(rawBatch + "|" + (voice instanceof File ? "voice" : notes)).digest("hex").slice(0, 12)}` : undefined;
   if (!notes && !url && !uploads.length && !imageUrls.length) return json({ error: "Attach something or write a note." });
+  // A meeting pasted into Claude (or any agent) and sent here: filed as a meeting like a notetaker's, so it reaches the
+  // Company Brain and joins the same call recorded by someone else. "Meeting from <app>: <title> (<date>)." leads the note.
+  const mTitle = String(form.get("meeting_title") ?? "").replace(/\s+/g, " ").replace(/[()]/g, "").trim().slice(0, 160);
+  const mDate = String(form.get("meeting_date") ?? "").trim().match(/^\d{4}-\d{2}-\d{2}$/)?.[0] ?? "";
+  const mApp = String(form.get("meeting_app") ?? "").replace(/[^\w .'-]/g, "").trim().slice(0, 40) || "a pasted transcript";
+  const pastedMeeting = form.get("meeting") === "1" && !!mTitle && !keepLocal;
+  if (pastedMeeting) notes = [`Meeting from ${mApp}: ${mTitle}${mDate ? ` (${mDate})` : ""}.`, notes].filter(Boolean).join("\n\n");
   // A connector's save (Apple Notes sends intake=1): filed and sorted like any other save (the New tab is gone).
   if (form.get("intake") === "1" && notes) {
     const title = (notes.split("\n")[0] ?? "Note").replace(/^From Apple Notes:\s*/i, "").replace(/[/\\:*?"<>|]+/g, "-").slice(0, 80) || "Note";
@@ -275,6 +282,7 @@ async function save(req: Request, person: Person) {
   // key says so when it was made for a Mac; else the device name the shortcut sends ("Max's iPhone"); else the browser.
   const device: Job["device"] = (req.headers.get("x-recall-device") as Job["device"]) || (/iPhone|iPad|iPod/i.test(rawWho) ? "phone" : /\b(Mac|MacBook|iMac)\b/i.test(rawWho) ? "computer" : deviceKind(req.headers.get("user-agent") ?? "") as Job["device"]);
   const job: Job = { id, person: person.id, device, notes, url, keepLocal, remind, remindWhen, who, files: saved, created: new Date().toISOString(), project: project ?? (named.length === 1 ? named[0].id : undefined), title: pageTitle || undefined, batch: batch ?? (links.length > 1 ? `${person.id}-${id}` : undefined) };
+  if (pastedMeeting) { job.source = "meeting:pasted"; job.privacyDecided = true; } // like a connected notetaker's meetings
   await Bun.write(join(inboxDir(person), `${id}.json`), JSON.stringify(job));
   // Every further link becomes its own save with the same words, shown together on the board.
   for (const extra of links.slice(1)) {
