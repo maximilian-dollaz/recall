@@ -10,13 +10,18 @@
 // Against a Recall on a server, give it a personal save key (the same kind the Save to Recall shortcut carries;
 // it can only save): RECALL_KEY, or the file ~/.gbrain/serve/apple-notes.key. The key is never printed.
 // What it remembers: ~/.gbrain/serve/apple-notes-sync.json (last sync time, and the notes already sent).
-// Locked notes are skipped: their words can't be read, and they are locked for a reason.
+// Locked notes are skipped: their words can't be read, and they are locked for a reason. So is a folder named "Private".
+// A note is sent once it has rested 30 minutes unchanged (APPLE_NOTES_SETTLE_MIN), so drafts aren't re-sorted on every save.
 
 import { readFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import * as store from "../app/store.ts";
 
 export const CAP = 25;
+/** A note is sent once it has stayed unchanged this long (minutes), so a draft being written isn't sent and re-sorted on every save. */
+/** Notes in a folder with this name are never sent. */
+export const PRIVATE_FOLDER = (process.env.APPLE_NOTES_PRIVATE_FOLDER ?? "Private").replace(/[^\w ]/g, "");
+export const SETTLE_MIN = Number(process.env.APPLE_NOTES_SETTLE_MIN ?? 30);
 const FIRST_DAYS = Number(process.env.APPLE_NOTES_FIRST_DAYS ?? 90); // Max, 16 Dec 2026: the past 90 days, then every new or edited note
 export type Note = { id: string; title: string; modified: string; locked: boolean; html: string };
 export type State = { last_sync?: string; sent: Record<string, string> };
@@ -41,10 +46,10 @@ export function htmlToText(html: string): string {
 
 /** Which notes this run sends: changed since the last sync, not locked, not sent before, oldest first, at most `cap`.
  *  `more` says the cap cut the list short, so the next run carries on from the last one sent. */
-export function pick(listed: Listed[], state: State, opts: { cap?: number; now?: Date; since?: string; edited?: boolean } = {}): { send: Listed[]; skippedLocked: number; more: boolean } {
-  const now = opts.now ?? new Date(), cap = opts.cap ?? CAP;
+export function pick(listed: Listed[], state: State, opts: { cap?: number; now?: Date; since?: string; edited?: boolean; settle?: number } = {}): { send: Listed[]; skippedLocked: number; more: boolean } {
+  const now = opts.now ?? new Date(), cap = opts.cap ?? CAP, settled = now.getTime() - (opts.settle ?? 0) * 60_000;
   const from = Date.parse(state.last_sync ?? opts.since ?? new Date(now.getTime() - FIRST_DAYS * 864e5).toISOString());
-  const due = listed.filter((n) => Date.parse(n.modified) >= from).sort((a, b) => a.modified.localeCompare(b.modified));
+  const due = listed.filter((n) => Date.parse(n.modified) >= from && Date.parse(n.modified) <= settled).sort((a, b) => a.modified.localeCompare(b.modified));
   const open = due.filter((n) => !n.locked);
   const fresh = open.filter((n) => !(n.id in state.sent) || (!!opts.edited && state.sent[n.id] < n.modified));
   return { send: fresh.slice(0, cap), skippedLocked: due.length - open.length, more: fresh.length > cap };
@@ -63,7 +68,7 @@ export type Reader = { list: () => Promise<Listed[]>; body: (id: string) => Prom
 export type Send = (note: { id: string; title: string; text: string }) => Promise<void>;
 
 /** One run. The reader and the sender are passed in, so tests never touch the Notes app or the network. */
-export async function run(reader: Reader, send: Send, state: State, opts: { dry?: boolean; cap?: number; now?: Date; since?: string; edited?: boolean; log?: (s: string) => void } = {}): Promise<{ state: State; sent: number; would: number; skippedLocked: number; more: boolean; error?: string }> {
+export async function run(reader: Reader, send: Send, state: State, opts: { dry?: boolean; cap?: number; now?: Date; since?: string; edited?: boolean; settle?: number; log?: (s: string) => void } = {}): Promise<{ state: State; sent: number; would: number; skippedLocked: number; more: boolean; error?: string }> {
   const log = opts.log ?? (() => {}), started = opts.now ?? new Date();
   const { send: todo, skippedLocked, more } = pick(await reader.list(), state, { ...opts, now: started });
   const done: Listed[] = []; let error: string | undefined;
@@ -77,7 +82,9 @@ export async function run(reader: Reader, send: Send, state: State, opts: { dry?
     } catch (e) { error = String((e as Error).message ?? e).slice(0, 240); break; } // what was sent stays recorded; the rest waits for the next run
   }
   const cut = more || !!error;
-  return { state: opts.dry ? state : advance(state, done, cut, started), sent: done.length, would: opts.dry ? todo.length : 0, skippedLocked, more: cut, error };
+  // The clock moves only to the settle line: a note still being written is picked up by a later run once it rests.
+  const line = new Date(started.getTime() - (opts.settle ?? 0) * 60_000);
+  return { state: opts.dry ? state : advance(state, done, cut, line), sent: done.length, would: opts.dry ? todo.length : 0, skippedLocked, more: cut, error };
 }
 
 // ── The real reader and sender (only when run as a script) ──
@@ -89,8 +96,11 @@ async function jxa(script: string, ...args: string[]): Promise<any> {
 }
 const notesApp: Reader = {
   // One question per column (fast even with thousands of notes); the words are fetched only for the notes sent.
-  list: () => jxa(`function run() { const n = Application("Notes").notes; const id = n.id(), name = n.name(), mod = n.modificationDate(), lock = n.passwordProtected();
-    return JSON.stringify(id.map((x, i) => ({ id: x, title: name[i] || "", modified: mod[i].toISOString(), locked: !!lock[i] }))); }`),
+  // A folder named "Private" (Max, 16 Dec 2026: everything syncs except that folder) is never read: its notes aren't
+  // listed. Nor is Recently Deleted (Notes still counts those among its notes).
+  list: () => jxa(`function run() { const N = Application("Notes"), n = N.notes; const id = n.id(), name = n.name(), mod = n.modificationDate(), lock = n.passwordProtected();
+    const priv = new Set(); for (const nm of ["${PRIVATE_FOLDER}", "Recently Deleted"]) for (const f of N.folders.whose({ name: nm })()) for (const x of f.notes.id()) priv.add(x);
+    return JSON.stringify(id.map((x, i) => ({ id: x, title: name[i] || "", modified: mod[i].toISOString(), locked: !!lock[i] })).filter((x) => !priv.has(x.id))); }`),
   body: (id) => jxa(`function run(argv) { return JSON.stringify(Application("Notes").notes.byId(argv[0]).body()); }`, id),
 };
 
@@ -113,7 +123,7 @@ if (import.meta.main) {
   };
   try {
     const state = store.read<State>(FILE, { sent: {} }); state.sent ??= {};
-    const r = await run(notesApp, send, state, { dry, edited, since, log: console.log });
+    const r = await run(notesApp, send, state, { dry, edited, since, settle: SETTLE_MIN, log: console.log });
     if (!dry) { store.writeNow(FILE, r.state); chmodSync(FILE, 0o600); }
     if (r.error) console.error(r.error);
     console.log(dry ? `Dry run: ${r.would} would be sent, nothing was. ${r.skippedLocked} locked skipped.` : `${r.sent} note${r.sent === 1 ? "" : "s"} saved to Recall. ${r.skippedLocked} locked skipped.${r.more ? " More are waiting: run it again." : ""}`);
