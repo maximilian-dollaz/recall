@@ -16,7 +16,7 @@ import * as cues from "./cues.ts";
 import * as projects from "./projects.ts";
 import { chat, DEEP_MODEL, type Catalog } from "./librarian.ts";
 
-export type Loose = { id: string; title: string; summary: string; tags: string[]; tries?: number; meeting?: boolean };
+export type Loose = { id: string; title: string; summary: string; tags: string[]; tries?: number; meeting?: boolean; hint?: string };
 const file = (dir: string) => join(dir, "unsorted-meetings.json");
 const read = (dir: string): Loose[] => { try { return store.read<Loose[]>(file(dir), []); } catch { return []; } };
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
@@ -43,18 +43,18 @@ export async function organize(dir: string, catalog: Catalog): Promise<number> {
   const filed = projects.scanPages(dir).filter((it) => it.project);
   const known = projects.projectsOf(catalog).map((p) => { const t = filed.filter((it) => it.project === p.id).slice(0, 5).map((it) => it.title);
     return `- ${p.id}: ${[p.name, ...(p.aliases ?? [])].join(" / ")}${t.length ? ` (holds e.g.: ${t.join("; ")})` : ""}`; }).join("\n");
-  const lines = batch.map((x) => `- ${x.id} | ${x.title} | ${x.summary.slice(0, 160)} | ${x.tags.slice(0, 6).join(", ")}`).join("\n");
+  const lines = batch.map((x) => `- ${x.id} | ${x.title} | ${x.summary.slice(0, 160)} | ${x.tags.slice(0, 6).join(", ")}${x.hint ? ` | maybe: ${x.hint}` : ""}`).join("\n");
   const raw = await chat([{ role: "user", content: `These are saves from one person's library (voice notes, notes, meetings, documents) that are not in a project yet. Find what keeps coming up, and group the ones that belong together.
 
 A project is one of two things:
 1. Something the person is working on or building: a business, a physical space, a client, an event, an initiative.
 2. A theme of their life they keep returning to: a calling or purpose, a relationship, a practice (health, spiritual, creative), a recurring struggle or realization, a season of life. Name it the way they would, warmly and specifically ("Purpose and calling", "Healing with Dad", "Morning practice"), never clinically.
-Not a project: a person's name alone, a kind of save ("voice notes", "weekly sync", "ideas", "thoughts"), a vague topic ("life", "personal", "misc", "reflections").
+Not a project: a person's name alone, a kind of save ("voice notes", "weekly sync", "ideas", "thoughts"), a broad topic ("life", "personal", "personal growth", "business ideas", "misc", "reflections", "AI").
 
 Known projects (id: names):
 ${known || "(none)"}
 
-Saves (id | title | summary | tags):
+Saves (id | title | summary | tags | sometimes a project name the person or the librarian floated for it):
 ${lines}
 
 Rules:

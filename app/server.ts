@@ -359,7 +359,11 @@ async function process(job: Job, person: Person) {
   const inferred = guess && !spokenProject && guessed && !mentioned && (filing.project_confidence ?? 0.5) >= 0.4 ? guessed : undefined;
   const candidate = spokenProject ?? (mentioned ? filing.project : inferred?.name);
   const isNew = !chosen && !!candidate && !projects.matchProject(catalog, candidate) && !projects.projectsOf(catalog).some((x) => x.id === slugify(candidate));
-  const project = chosen ?? await projects.resolveProject(catalog, candidate);
+  // Projects come from trends (Max, 16 Dec 2026): a new project the librarian thought of for one save isn't made here.
+  // The save joins the pool with that name as a hint, and organize.ts proposes the project once several point to it.
+  // Meetings keep their own flow below; a project the person named is always made.
+  const heldNew = isNew && !spokenProject && !job.source?.startsWith("meeting:") ? candidate : undefined;
+  const project = chosen ?? (heldNew ? undefined : await projects.resolveProject(catalog, candidate));
   // A copy of something already filed (the same picture or link): say so on the page, and ask once.
   const dup = job.keepLocal ? undefined : dupes.duplicateOf(person.dir, ROOT, job.files, job.url || undefined);
 
@@ -415,7 +419,7 @@ async function process(job: Job, person: Person) {
       await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: filing.summary, thumb, question: `You named ${inNotes.map((x) => x.name).join(" and ")}. Which one is this for?`,
         options: [{ id: "keep", label: inNotes[0].name }, ...inNotes.slice(1, 4).map((o) => ({ id: `to:${o.id}`, label: o.name }))] });
     // Nowhere to put it yet: it joins the pool, where buckets form from what keeps coming up (organize.ts).
-    else if (!project && !dup) await organize.note(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, tags: filing.tags });
+    else if (!project && !dup) await organize.note(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, tags: filing.tags, hint: heldNew ?? (free && !projects.generic(free) ? free : undefined) });
 
   }
   // "Right place?": Recall placed it in a project it already knew, nobody named one. Asked every time at first, then
