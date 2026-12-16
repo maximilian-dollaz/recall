@@ -546,7 +546,7 @@ async function organizeAll() {
   for (const email of Object.keys(people.people)) {
     const p = await whoIs("127.0.0.1", email); if (!p) continue;
     // The first time: what was filed before buckets formed by themselves joins the pool.
-    const pages = projects.scanPages(p.dir).filter((it) => projects.ITEM_SHELVES.test(it.id));
+    const pages = projects.scanPages(p.dir).filter((it) => projects.isSavedItem(it.id));
     await organize.backfill(p.dir, pages.filter((it) => !it.project)).catch((e) => console.error(`[organize] backfill ${p.id}: ${String(e).slice(0, 200)}`));
     await organize.prune(p.dir, new Set(pages.map((it) => it.id))).catch(() => {});
     await cues.wholeItems(p.dir, projects.pieceMap(p.dir)).catch(() => {}); // cards about pieces now ask about the whole item
@@ -559,7 +559,7 @@ async function organizeAll() {
       for (const x of all.filter((q) => q.parent || q.area)) await cues.settleProject(p.dir, x.id, x.name).catch(() => {}); }
     await askAreas(p).catch((e) => console.error(`[areas] ${p.id}: ${String(e).slice(0, 200)}`));
     // Each loose note on its own first (zero gaps): placed where it clearly fits, with a "Right place?" to confirm.
-    { const cat = await loadCatalog(); const loose = projects.scanPages(p.dir).filter((it) => projects.ITEM_SHELVES.test(it.id) && !it.project && !organize.isAside(p.dir, it.id));
+    { const cat = await loadCatalog(); const loose = projects.scanPages(p.dir).filter((it) => projects.isSavedItem(it.id) && !it.project && !organize.isAside(p.dir, it.id));
       const placed = loose.length ? await usage.withPerson(p.id, () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.place(p.dir, cat, loose))).catch((e) => { console.error(`[place] ${p.id}: ${String(e).slice(0, 200)}`); return []; }) : [];
       const back = new Set<string>();
       for (const x of placed) { const it = loose.find((q) => q.id === x.id); const pr = projects.projectsOf(cat).find((q) => q.id === x.project); if (!it || !pr) continue;
@@ -598,7 +598,7 @@ const thoughtsTried = (dir: string) => join(dir, "thoughts-tried.json");
 async function thoughtsTick() {
   for (const p of await allPeople()) {
     const tried = new Set(store.read<string[]>(thoughtsTried(p.dir), []));
-    const todo = projects.scanPages(p.dir).filter((it) => projects.ITEM_SHELVES.test(it.id) && !it.thought && !tried.has(it.id) && !["image", "video", "link"].includes(it.kind)).slice(0, 40);
+    const todo = projects.scanPages(p.dir).filter((it) => projects.isSavedItem(it.id) && !it.thought && !tried.has(it.id) && !["image", "video", "link"].includes(it.kind)).slice(0, 40);
     if (!todo.length) continue;
     const scope = gb.scopeFor(p.source);
     const notes = todo.map((it) => { let text = ""; try { text = readFileSync(join(p.dir, `${it.id}.md`), "utf8").replace(/^---[\s\S]*?\n---\n?/, "");

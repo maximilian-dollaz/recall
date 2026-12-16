@@ -130,6 +130,8 @@ const scanCache = new Map<string, { at: number; items: ProjectItem[] }>();
 
 /** Items whose page mentions the words ("buddha artwork"), for moving many at once. Every word if any page has them
  *  all, otherwise the most specific word alone. Pictures count by what the librarian saw in them, too. */
+/** A saved item on any shelf the librarian made (notes, ideas, journal…), not Recall's own pages. */
+export const isSavedItem = (id: string) => id.includes("/") && !/^(soul|gdocs|docs|skills|tests|agents|remind|sparks)\//.test(id);
 export const ITEM_SHELVES = /^(projects|inspiration|reference|links|people)\//; // saved items; never soul/, gdocs/, docs/, skills/, tests/
 export function matchItems(dir: string, words: string[], kind?: string): ProjectItem[] {
   const pool = scanPages(dir).filter((it) => ITEM_SHELVES.test(it.id) && (!kind || it.kind === kind));
