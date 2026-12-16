@@ -392,8 +392,10 @@ export async function placeIn(projectId: string, areaId: string | null): Promise
 }
 /** "Spiritual evolution › Faith and surrender": how the sorter and Clarify name a project inside an area. */
 export function fullName(catalog: Catalog, p: Project): string {
-  const a = p.parent ? projectsOf(catalog).find((x) => x.id === p.parent) : undefined;
-  return a ? `${a.name} › ${p.name}` : p.name;
+  // Every level up to the area: "True Nature › True Nature Media › Art Direction".
+  const all = projectsOf(catalog); const names = [p.name]; let at = p; const seen = new Set([p.id]);
+  while (at.parent && !seen.has(at.parent)) { const a = all.find((x) => x.id === at.parent); if (!a) break; names.unshift(a.name); seen.add(a.id); at = a; }
+  return names.join(" › ");
 }
 /** Make a project inside an area (a suggestion from the pool), or reuse it. */
 export async function createIn(catalog: Catalog, name: string, areaId?: string): Promise<Project | undefined> {

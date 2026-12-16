@@ -118,9 +118,10 @@ test.describe("Voice note", () => {
 });
 
 test.describe("Clarify", () => {
-  // Each test answers cards it made itself (unique words, no project named), so order and leftovers don't matter.
+  // Each test answers cards it made itself (unique words), so order and leftovers don't matter. A save that names
+  // two projects asks which one (a save that names none waits for a trend instead, organize.ts: no card at once).
   let mine: string[] = [];
-  test.beforeEach(async ({ page }) => { mine = [`An unsorted thought ${stamp()}`, `Another loose idea ${stamp()}`]; await seed(page, ...mine); });
+  test.beforeEach(async ({ page }) => { mine = [`An unsorted thought ${stamp()}`, `Another loose idea ${stamp()}`]; await seed(page, ...mine.map((m) => `${m} for Fitness or Home`)); });
   const cardFor = (page: Page, words: string) => page.locator("#cue-list .cue").filter({ has: page.locator("b", { hasText: words }) });
 
   test("answering a card files the item and the count goes down", async ({ page, problems }) => {
