@@ -69,6 +69,12 @@ export async function forgetKind(dir: string, item: string, kind: CueKind) {
   if (!peek(dir).some((c) => c.item === item && c.kind === kind)) return;
   await change(dir, (cues) => cues.filter((c) => !(c.item === item && c.kind === kind)));
 }
+/** Drop one single-item question about an item, by its wording. */
+export async function forgetQuestion(dir: string, items: string[], question: string) {
+  const set = new Set(items), hit = (c: Cue) => set.has(c.item) && !c.items && c.question === question;
+  if (!peek(dir).some(hit)) return;
+  await change(dir, (cues) => cues.filter((c) => !hit(c)));
+}
 /** Drop any cue about an item (it was deleted, moved or answered elsewhere). */
 export async function forget(dir: string, item: string) {
   if (!peek(dir).some((c) => c.item === item)) return;

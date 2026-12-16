@@ -403,7 +403,7 @@ async function process(job: Job, person: Person) {
       question: `Recall made a new project, "${project.name}", from ${n} meeting${n === 1 ? "" : "s"}. Keep it?`,
       options: [{ id: "keep", label: `Keep "${project.name}"` }, ...others.map((o) => ({ id: `to:${o.id}`, label: `Move to ${o.name}` })), { id: "none", label: "Not a project" }] }));
   } else if (meeting && !project && !job.keepLocal && !care) {
-    await organize.note(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, tags: filing.tags });
+    await organize.note(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, tags: filing.tags, meeting: true });
   }
   if (!meeting && project && isNew && !spokenProject && !job.keepLocal && !care) {
     const others = projects.projectsFor(person.dir, catalog).filter((x) => x.id !== project.id).slice(0, 3);
@@ -411,16 +411,12 @@ async function process(job: Job, person: Person) {
       options: [{ id: "keep", label: `Keep "${project.name}"` }, ...others.map((o) => ({ id: `to:${o.id}`, label: `Move to ${o.name}` })), { id: "none", label: "No project" }] });
   }
   if (!meeting && !job.keepLocal && !care && !chosen) {
-    const mine = projects.projectsFor(person.dir, catalog);
-    const offer = (ids: string[]) => [...new Set(ids)].map((pid) => projects.projectsOf(catalog).find((x) => x.id === pid)).filter(Boolean).slice(0, 4) as projects.Project[];
     if (inNotes.length > 1)
       await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: filing.summary, thumb, question: `You named ${inNotes.map((x) => x.name).join(" and ")}. Which one is this for?`,
         options: [{ id: "keep", label: inNotes[0].name }, ...inNotes.slice(1, 4).map((o) => ({ id: `to:${o.id}`, label: o.name }))] });
-    else if (!project && !dup) {
-      const choices = offer([...projects.projectsOf(catalog).filter((x) => x.team).map((x) => x.id), ...mine.map((x) => x.id)]);
-      await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: job.notes.slice(0, 160) || filing.summary, thumb, question: "Which project is this for?",
-        options: [...choices.map((o) => ({ id: `to:${o.id}`, label: o.name })), ...(free && !projects.generic(free) ? [{ id: `new:${free}`, label: `New: ${free.replace(/\b\w/g, (c) => c.toUpperCase())}` }] : []), { id: "none", label: "No project" }] });
-    }
+    // Nowhere to put it yet: it joins the pool, where buckets form from what keeps coming up (organize.ts).
+    else if (!project && !dup) await organize.note(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, tags: filing.tags });
+
   }
   // "Right place?": Recall placed it in a project it already knew, nobody named one. Asked every time at first, then
   // less as that project earns trust; every guess is remembered so a move in Find teaches as well.
@@ -513,7 +509,12 @@ async function syncMeetings() {
 async function organizeAll() {
   const people = await listPeople();
   for (const email of Object.keys(people.people)) {
-    const p = await whoIs("127.0.0.1", email); if (!p || organize.waiting(p.dir) < 3) continue;
+    const p = await whoIs("127.0.0.1", email); if (!p) continue;
+    // The first time: what was filed before buckets formed by themselves joins the pool.
+    const pages = projects.scanPages(p.dir).filter((it) => projects.ITEM_SHELVES.test(it.id));
+    await organize.backfill(p.dir, pages.filter((it) => !it.project)).catch((e) => console.error(`[organize] backfill ${p.id}: ${String(e).slice(0, 200)}`));
+    await organize.prune(p.dir, new Set(pages.map((it) => it.id))).catch(() => {});
+    if (organize.waiting(p.dir) < 3) continue;
     const catalog = await loadCatalog();
     await usage.withPerson(p.id, () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.organize(p.dir, catalog))).catch((e) => console.error(`[organize] ${p.id}: ${String(e).slice(0, 200)}`));
   }
