@@ -135,6 +135,13 @@ test.describe("Clarify", () => {
     if (before - 1 > 0) await expect(badge).toHaveText(String(before - 1)); else await expect(badge).toBeHidden();
   });
 
+  test("each card says where its save sits now", async ({ page, problems }) => {
+    await page.goto("/"); await openTab(page, "cues");
+    const card = cardFor(page, mine[0]);
+    await expect(card).toBeVisible();
+    await expect(card.locator(".cwhere")).toContainText(/Now in (Not in any project|.+) · (Voice notes|Meetings|Notes|Documents|Pictures|Links)/);
+  });
+
   test("typing a new project name makes it and files there", async ({ page, problems }) => {
     await page.goto("/"); await openTab(page, "cues");
     const card = cardFor(page, mine[0]);

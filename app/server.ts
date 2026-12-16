@@ -1411,7 +1411,12 @@ const routed = Bun.serve({
         const it = pages.get(id); if (!it) return false;
         return company.isOn(it, rules, () => { let t = ""; try { t = readFileSync(join(p.dir, `${it.id}.md`), "utf8"); } catch {} return company.judge({ person: p.id, kind: it.kind, title: it.title, tags: it.tags, notes: it.notes, text: t, project: it.project, shelf: it.id.split("/")[0] }, rules, facts); }); };
       const cat0 = await loadCatalog();
-      return json({ learning: teach.stats(p.dir), cues: (await cues.list(p.dir)).map((c) => ({ ...c, open: cueItems(c), ...(c.project ? { projectName: (() => { const all = projects.projectsOf(cat0); const x = all.find((q) => q.id === c.project); return x ? projects.fullName(cat0, x) : c.project; })() } : {}), ...(c.items ? { itemTitles: c.items.map((i) => titles.get(i) ?? i), itemSnips: c.items.map((i) => (pages.get(i)?.summary ?? "").slice(0, 160)) } : {}),
+      // Where each save sits right now (Max, 16 Dec): its area › project, and what kind of save it is, so a move can be judged.
+      const projOf = (id?: string) => { if (!id) return null; const x = projects.projectsOf(cat0).find((q) => q.id === id); return x ? projects.fullName(cat0, x) : null; };
+      const whereNow = (id: string) => { if (id.startsWith("pending:")) return { pending: true };
+        const it = pages.get(id); if (!it) return null;
+        return { p: projOf(it.project), kind: it.kind, meeting: it.kind === "meeting" || (it.tags ?? []).includes("meeting") }; };
+      return json({ learning: teach.stats(p.dir), cues: (await cues.list(p.dir)).map((c) => ({ ...c, open: cueItems(c), ...(c.project ? { projectName: (() => { const all = projects.projectsOf(cat0); const x = all.find((q) => q.id === c.project); return x ? projects.fullName(cat0, x) : c.project; })() } : {}), ...(c.items ? { itemTitles: c.items.map((i) => titles.get(i) ?? i), itemSnips: c.items.map((i) => (pages.get(i)?.summary ?? "").slice(0, 160)) } : {}), where: cueItems(c).map(whereNow),
         ...(member && (c.kind === "privacy" || c.kind === "project" || c.kind === "check") ? { company: cueItems(c).every(on) } : {}) })) }, 200); }),
     "/api/cues/resolve": { POST: withPerson(async (req, p) => { const b = await req.json(); return resolveCue(p, String(b.id), String(b.option)); }) },
     // "All right": every "Right place?" card shown, confirmed in one tap.
