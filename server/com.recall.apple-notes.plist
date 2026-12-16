@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Apple Notes into Recall, from the owner's Mac (Notes has no web API; iCloud brings the iPhone's notes here).
+     Every 15 minutes: notes new or edited since the last run (the first run: the past 90 days). A run missed while
+     the Mac sleeps happens once when it wakes. Install: cp to ~/Library/LaunchAgents/, set __HOME__ and __CODE__,
+     put a save key in ~/.gbrain/serve/apple-notes.key (600), then launchctl load it. -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.recall.apple-notes</string>
+  <key>ProgramArguments</key><array>
+    <string>/opt/homebrew/bin/bun</string><string>__CODE__/tools/sync-apple-notes.ts</string><string>--edited</string>
+  </array>
+  <key>EnvironmentVariables</key><dict>
+    <key>RECALL_URL</key><string>https://recall.nextmissionsi.com</string>
+    <key>RECALL_WHO</key><string>Max</string>
+  </dict>
+  <key>WorkingDirectory</key><string>__CODE__</string>
+  <key>StartInterval</key><integer>900</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>__HOME__/.gbrain/serve/apple-notes.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/.gbrain/serve/apple-notes.log</string>
+</dict></plist>

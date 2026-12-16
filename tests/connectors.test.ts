@@ -196,7 +196,7 @@ test("Apple Notes: caps at 25, oldest first, skips locked, remembers what was se
   const now = new Date("2026-11-22T00:00:00Z");
   const one = await notes.run(reader(list), async (n) => { sent.push(n); }, { sent: {} }, { now });
   expect(one.sent).toBe(25); expect(one.more).toBe(true); expect(one.skippedLocked).toBe(1);
-  expect(sent[0]).toEqual({ title: "Note 1", text: "Body of n1" });
+  expect(sent[0]).toEqual({ id: "n1", title: "Note 1", text: "Body of n1" });
   expect(sent.some((s) => s.title === "Note 3")).toBe(false); // locked
   expect(Object.keys(one.state.sent).length).toBe(25);
   expect(one.state.last_sync).toBe(list[25].modified); // the 25th sent (n26): the clock stops there, not at "now"
@@ -333,4 +333,16 @@ test("Drive picker: settings only with the owner's setup; picked Docs, PDFs and 
   mockFetch(() => new Response("expired", { status: 401 }));
   await expect(connectors.addPicked(me, "old", [{ id: "pdfid1234567", name: "Menu.pdf", mimeType: "application/pdf" }], save)).rejects.toThrow(/ran out/);
   setKey("googlepicker", null); rmSync(join(ROOT, "library/google.json"));
+});
+
+test("Apple Notes: a note still being written waits until it has rested 30 minutes, then is sent once", async () => {
+  const now = new Date("2026-12-16T12:00:00Z");
+  const list = [{ id: "d1", title: "Draft", modified: "2026-12-16T11:50:00Z", locked: false }, { id: "o1", title: "Old", modified: "2026-12-16T10:00:00Z", locked: false }];
+  const sent: string[] = [];
+  const one = await notes.run(reader(list), async (n) => { sent.push(n.title); }, { sent: {}, last_sync: "2026-12-16T09:00:00Z" }, { now, settle: 30, edited: true });
+  expect(sent).toEqual(["Old"]);
+  expect(one.state.last_sync).toBe("2026-12-16T11:30:00.000Z"); // the clock stops at the settle line, behind the draft
+  const later = new Date("2026-12-16T12:30:00Z");
+  await notes.run(reader(list), async (n) => { sent.push(n.title); }, one.state, { now: later, settle: 30, edited: true });
+  expect(sent).toEqual(["Old", "Draft"]);
 });
