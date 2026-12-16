@@ -14,7 +14,7 @@ import { existsSync, readdirSync } from "node:fs";
 import * as store from "./store.ts";
 import * as cues from "./cues.ts";
 import * as projects from "./projects.ts";
-import { chat, type Catalog } from "./librarian.ts";
+import { chat, DEEP_MODEL, type Catalog } from "./librarian.ts";
 
 export type Loose = { id: string; title: string; summary: string; tags: string[]; tries?: number; meeting?: boolean };
 const file = (dir: string) => join(dir, "unsorted-meetings.json");
@@ -37,9 +37,12 @@ const busy = (dir: string) => existsSync(join(dir, "inbox")) && readdirSync(join
 /** Group this person's waiting meetings into Clarify questions. Returns how many questions it asked. */
 export async function organize(dir: string, catalog: Catalog): Promise<number> {
   if (busy(dir)) return 0; // still filing: wait until the whole batch is in, so groups are as full as they can be
-  const batch = read(dir).filter((x) => (x.tries ?? 0) < LOOKS).sort((a, b) => (a.tries ?? 0) - (b.tries ?? 0)).slice(0, 120);
+  const batch = read(dir).filter((x) => (x.tries ?? 0) < LOOKS).sort((a, b) => (a.tries ?? 0) - (b.tries ?? 0)).slice(0, 150);
   if (batch.length < 3) return 0;
-  const known = projects.projectsOf(catalog).map((p) => `- ${p.id}: ${[p.name, ...(p.aliases ?? [])].join(" / ")}`).join("\n");
+  // Each known project with a few of its items' titles: a name alone ("Upside") doesn't say a voice-agent note belongs there.
+  const filed = projects.scanPages(dir).filter((it) => it.project);
+  const known = projects.projectsOf(catalog).map((p) => { const t = filed.filter((it) => it.project === p.id).slice(0, 5).map((it) => it.title);
+    return `- ${p.id}: ${[p.name, ...(p.aliases ?? [])].join(" / ")}${t.length ? ` (holds e.g.: ${t.join("; ")})` : ""}`; }).join("\n");
   const lines = batch.map((x) => `- ${x.id} | ${x.title} | ${x.summary.slice(0, 160)} | ${x.tags.slice(0, 6).join(", ")}`).join("\n");
   const raw = await chat([{ role: "user", content: `These are saves from one person's library (voice notes, notes, meetings, documents) that are not in a project yet. Find what keeps coming up, and group the ones that belong together.
 
@@ -58,10 +61,10 @@ Rules:
 - Put a save in a group only when its title or summary clearly points to that project or theme. Leave everything else out; it waits for later.
 - Use a known project when the saves are about it: set "existing" to its id.
 - Otherwise name the new project 1 to 4 words, in the person's own terms.
-- A new project needs at least 3 saves. A known project can take 1.
+- A new project needs at least 3 saves, or 2 that both name it outright. A known project can take 1.
 - Prefer a few strong groups over many thin ones. A save goes in one group at most.
 
-Reply with JSON only: {"groups": [{"name": "<project name>", "existing": "<known project id or null>", "items": ["<save id>", ...], "why": "<one short line: what these saves share>"}]}` }], { json: true });
+Reply with JSON only: {"groups": [{"name": "<project name>", "existing": "<known project id or null>", "items": ["<save id>", ...], "why": "<one short line: what these saves share>"}]}` }], { json: true, model: DEEP_MODEL, max_tokens: 8000 });
   let groups: { name?: string; existing?: string | null; items?: string[]; why?: string }[] = [];
   try { groups = JSON.parse(raw).groups ?? []; } catch { groups = []; }
   const ids = new Set(batch.map((x) => x.id)), placed = new Set<string>();
@@ -72,7 +75,8 @@ Reply with JSON only: {"groups": [{"name": "<project name>", "existing": "<known
     const existing = (g.existing && projects.projectsOf(catalog).find((p) => p.id === g.existing)) || (g.name ? projects.matchProject(catalog, g.name) : undefined);
     const name = (g.name ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
     const members = items.map((i) => batch.find((x) => x.id === i)!);
-    const need = members.every((x) => x.meeting) ? 2 : 3;
+    const named = (x: Loose) => name.length >= 4 && `${x.title} ${x.summary}`.toLowerCase().includes(name.toLowerCase());
+    const need = members.every((x) => x.meeting) || members.every(named) ? 2 : 3;
     if (!items.length || (!existing && (items.length < need || !name || projects.generic(name)))) continue;
     const titles = members.map((x) => x.title);
     const [one, many] = word(members);
