@@ -87,3 +87,21 @@ test("a localhost Recall never asks Fathom to push (Fathom can't reach it)", asy
   await quiet(() => meetings.setKey("fathom", "sam", "fk-3"));
   expect(calls.some((c) => c.url.pathname.endsWith("/webhooks"))).toBe(false);
 });
+
+test("Granola: a transcript blocked by the rate limit waits for the next sync; the free plan's 'paid only' is just no transcript", async () => {
+  const src = readFileSync(join(import.meta.dir, "../app/meetings.ts"), "utf8");
+  const rule = /\.catch\(\(e\) => \{ if \((.*?)\) return null; throw e; \}\)/.exec(src)![1];
+  const keep = new Function("e", `return ${rule};`) as (e: unknown) => boolean;
+  expect(keep(new Error("get_meeting_transcript: Transcripts are only available to paid Granola tiers."))).toBe(true);
+  expect(keep(new Error("get_meeting_transcript: Rate limit reached for this account. Paid Granola plans have higher rate limits"))).toBe(false);
+  expect(keep(new Error("network down"))).toBe(false);
+});
+
+test("a transcript pasted from Granola's app is saved as a meeting; an empty paste is refused", async () => {
+  const saved: string[] = [];
+  const r = await meetings.pasted(me, saver(saved), { title: "Venue call", date: "2026-12-10", text: "Me: The barn works for the opening.\nThem: Agreed, the barn it is, and we book it today." });
+  expect(r.title).toBe("Venue call");
+  expect(saved[0]).toContain("# Venue call"); expect(saved[0]).toContain("Date: 2026-12-10"); expect(saved[0]).toContain("From Granola (pasted)");
+  expect(saved[0]).toContain("## Transcript"); expect(saved[0]).toContain("Them: Agreed, the barn it is");
+  await expect(meetings.pasted(me, saver(saved), { text: "   " })).rejects.toThrow(/Paste/);
+});
