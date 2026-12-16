@@ -45,7 +45,9 @@ export type Connector = { id: string; name: string; what: string; direction: "in
   // Opens Google's file picker (Drive): the page asks /api/drive/picker for its settings and posts picks to /api/drive/add.
   pick?: boolean;
   // How to use it, in a few numbered steps (shown above the button).
-  steps?: string[] };
+  steps?: string[];
+  // A box to paste a meeting's transcript into (Granola's free plan gives Recall only summaries).
+  paste?: boolean };
 type With = (fn: (req: Request, p: Person) => Promise<Response>) => (req: Request) => Promise<Response>;
 export type Saver = (person: Person, input: { notes: string; files: string[]; source: string; sections?: { title: string; text: string }[] }) => Promise<unknown>;
 const json = (d: unknown, status = 200) => Response.json(d, { status });
@@ -324,7 +326,7 @@ export function all(person: { id: string }, opts: { keyBoxes?: string[] } = {}):
         ...(st.error ? { state: "ready", needs: st.error } : st.connected ? { state: "on", last: st.last_sync, action: older } : { state: "ready" }) });
       continue;
     }
-    out.push({ id: v, name, what: `Your ${name} meetings are saved with their notes and transcript.`, direction: "in",
+    out.push({ id: v, name, what: `Your ${name} meetings are saved with their notes and transcript.`, direction: "in", ...(v === "granola" ? { paste: true } : {}),
       ...(st.error ? { state: "ready", needs: st.error, action: connect } : st.connected ? { state: "on", last: st.last_sync, action: older } : { state: "ready", action: connect }) });
   }
   const ln = safe(() => meetings.inboundStatus(person.id), { made: false, saved: 0 } as ReturnType<typeof meetings.inboundStatus>);

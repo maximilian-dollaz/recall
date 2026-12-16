@@ -96,3 +96,12 @@ test("Granola: a transcript blocked by the rate limit waits for the next sync; t
   expect(keep(new Error("get_meeting_transcript: Rate limit reached for this account. Paid Granola plans have higher rate limits"))).toBe(false);
   expect(keep(new Error("network down"))).toBe(false);
 });
+
+test("a transcript pasted from Granola's app is saved as a meeting; an empty paste is refused", async () => {
+  const saved: string[] = [];
+  const r = await meetings.pasted(me, saver(saved), { title: "Venue call", date: "2026-12-10", text: "Me: The barn works for the opening.\nThem: Agreed, the barn it is, and we book it today." });
+  expect(r.title).toBe("Venue call");
+  expect(saved[0]).toContain("# Venue call"); expect(saved[0]).toContain("Date: 2026-12-10"); expect(saved[0]).toContain("From Granola (pasted)");
+  expect(saved[0]).toContain("## Transcript"); expect(saved[0]).toContain("Them: Agreed, the barn it is");
+  await expect(meetings.pasted(me, saver(saved), { text: "   " })).rejects.toThrow(/Paste/);
+});
