@@ -932,6 +932,7 @@ const guidePage = (req: Request) => page(req, "guide.html");
 
 /** GET /my-shortcut: this person's own "Share to Recall", with a fresh phone key built in, signed so an iPhone can add it. */
 const PUBLIC_URL = TWIN && !Bun.env.RECALL_PUBLIC_URL ? `http://127.0.0.1:${PORTS.door}` : CONFIG_URL;
+let signing: Promise<void> = Promise.resolve(); // one `shortcuts sign` at a time
 async function shareShortcut(req: Request, person: Person) {
   const q = new URL(req.url).searchParams, mac = q.get("for") === "mac";
   // /my-shortcut?camera=open|save: the two halves of Recall Camera (see shortcuts/build_camera.py).
@@ -948,7 +949,7 @@ async function shareShortcut(req: Request, person: Person) {
     if (bytes) { console.log(`[shortcut] gave ${name} (${mac ? "Mac" : "iPhone"}) from the pool to ${person.id}`); return file(bytes); }
     return json({ error: "The shortcut couldn't be made just now. Try again in a minute." }, 503);
   }
-  const work = join(ROOT, ".board-cache", `shortcut-${person.id}-${Date.now()}`); mkdirSync(work, { recursive: true });
+  const work = join(ROOT, ".board-cache", `shortcut-${person.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`); mkdirSync(work, { recursive: true });
   const raw = join(work, "unsigned.shortcut"), signed = join(work, `${name}.shortcut`);
   try {
     // The phone shortcuts use Apple's dictation, which shows the words as they're said (Max, 3 Nov 2026).
@@ -961,9 +962,17 @@ async function shareShortcut(req: Request, person: Person) {
       : ["build_share.py", `${PUBLIC_URL}/k/${await mintKey(person.email, mac ? "computer" : "phone")}/api/save`, raw, mac ? "mac" : "iphone", ...voice];
     const b = Bun.spawn(["python3", join(CODE, "shortcuts", args[0]), ...args.slice(1)], { stdout: "pipe", stderr: "pipe" });
     if ((await b.exited) !== 0) throw new Error(await new Response(b.stderr).text());
-    const sg = Bun.spawn(["shortcuts", "sign", "--mode", "anyone", "-i", raw, "-o", signed], { stdout: "pipe", stderr: "pipe" });
-    await sg.exited;
-    if (!existsSync(signed)) throw new Error("signing failed: " + (await new Response(sg.stderr).text()).split("\n").filter((l) => !/Unrecognized attribute/.test(l)).join(" ").slice(0, 200));
+    // Apple's `shortcuts sign` fails now and then on its own, and most of the time when two run at once
+    // (a phone often asks twice): sign one at a time, and try again a few times before giving up.
+    let err = "";
+    await (signing = signing.catch(() => {}).then(async () => {
+      for (let n = 0; n < 4 && !existsSync(signed); n++) {
+        const sg = Bun.spawn(["shortcuts", "sign", "--mode", "anyone", "-i", raw, "-o", signed], { stdout: "pipe", stderr: "pipe" });
+        await sg.exited;
+        if (!existsSync(signed)) { err = await new Response(sg.stderr).text(); await Bun.sleep(300); }
+      }
+    }));
+    if (!existsSync(signed)) throw new Error("signing failed: " + err.split("\n").filter((l) => !/Unrecognized attribute/.test(l)).join(" ").slice(0, 200));
     const bytes = await Bun.file(signed).arrayBuffer();
     console.log(`[shortcut] made ${name} (${mac ? "Mac" : "iPhone"}${voice.length ? ", Deepgram" : ""}) for ${person.id}`);
     return new Response(bytes, { headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${name}.shortcut"`, "cache-control": "no-store" } });
@@ -995,6 +1004,7 @@ const denied = (msg: string) => new Response(msg, { status: 401, headers: { "con
 const server = Bun.serve({
   port: PORTS.gate,
   maxRequestBodySize: 1024 ** 3, // videos from the Quick Capture shortcut; the same limit on every listener
+  idleTimeout: 120, // Bun's default (10 s) cut off a shortcut while Apple was still signing it
   websocket: deepgram.relay as any, // live words on the Save page
   async fetch(req, srv) {
     const u = new URL(req.url);
@@ -1187,6 +1197,7 @@ function page(req: Request, name: string): Response {
 const routed = Bun.serve({
   port: PORTS.inner, hostname: "127.0.0.1",
   maxRequestBodySize: 1024 ** 3,
+  idleTimeout: 120,
   routes: {
     // Served as a plain file with no-cache so the home-screen app on the phone always picks up the latest page.
     "/": (req: Request) => page(req, "index.html"),
