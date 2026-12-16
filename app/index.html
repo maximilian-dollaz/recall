@@ -370,6 +370,21 @@
   .teamlink { display:block; padding:13px 16px; border-radius:13px; border:1px solid var(--line); background:var(--bg); color:var(--fg); text-decoration:none; font-weight:600 }
   .teamlink:hover { border-color:var(--accent) } .teamlink span { display:block; font-weight:400; color:var(--muted); font-size:.88rem }
   @media (max-width:520px) { header { flex-wrap:wrap } nav { width:100% } nav button { flex:1 1 0; padding:8px 4px; min-width:0 } }
+  /* Right place? (teach.ts): Recall's own guesses, checked in a list, many at once. */
+  .checks { border:1px solid var(--line); border-radius:13px; background:var(--paper); padding:13px; margin-bottom:21px }
+  .checks .chead { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:5px } .checks .chead b { font-size:1.05rem; margin-right:auto }
+  .checks .chead button, .crow .cbtn { font:inherit; padding:5px 13px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer }
+  .checks .chead button { background:var(--accent); color:var(--on-accent); border-color:var(--accent); font-weight:600 }
+  .checks .clearn { margin:0 0 8px }
+  .crow { display:grid; grid-template-columns:44px minmax(0,1fr); gap:8px 13px; align-items:start; padding:8px 0; border-top:1px solid var(--line); transition:opacity .382s, transform .382s }
+  .crow.gone { opacity:0; transform:translateX(21px) }
+  .crow .cthumb { width:44px; height:44px; border-radius:8px; object-fit:cover; background:var(--accent-soft); display:grid; place-items:center; color:var(--accent) }
+  .crow .ct { min-width:0 } .crow .ct button { all:unset; cursor:pointer; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; width:100%; font-weight:600; line-height:1.3; overflow-wrap:anywhere }
+  .crow .ct .cin { color:var(--muted); font-size:.88rem } .crow .ct .cin b { color:var(--fg) }
+  .crow .cacts { grid-column:2; display:flex; gap:5px } .crow .cmove { grid-column:2 } .crow .cbtn.ok { border-color:var(--accent); color:var(--accent); font-weight:600 }
+  .crow .cmove { display:flex; gap:5px; flex-wrap:wrap } .crow .cmove[hidden] { display:none }
+  .crow .cmove button { font:inherit; font-size:.88rem; padding:5px 13px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer }
+  .crow .cmove form { display:flex; gap:5px; flex:1; min-width:180px } .crow .cmove input { flex:1; min-width:0; font:inherit; font-size:.88rem; padding:5px 10px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg) }
   /* Clarify: one decision per card (φ proportions: thumb 89, gaps 8/13/21) */
   .badge { display:inline-block; min-width:1.2em; margin-left:5px; padding:0 5px; border-radius:99px; background:var(--lock); color:#fff; font-size:.72rem; line-height:1.5; text-align:center }
   .cue { display:grid; grid-template-columns:89px minmax(0,1fr); gap:13px; padding:13px; border:1px solid var(--line); border-radius:13px; background:var(--paper); margin-bottom:13px; transition:opacity .382s, transform .382s }
@@ -559,7 +574,8 @@
 <script>
 // A signed-out browser gets the door's HTML page instead of JSON. Say so plainly instead of failing with a parse error.
 const _fetch = window.fetch.bind(window);
-window.fetch = async (...a) => { const r = await _fetch(...a); if (r.status === 401) { const bar = document.getElementById('signedout'); if (bar) bar.hidden = false; } return r; };
+const projCache = new Map(); // project id -> its last view, so opening it again is instant
+window.fetch = async (...a) => { if (a[1]?.method && a[1].method !== 'GET' ) projCache.clear(); /* any change: no stale project paints */ const r = await _fetch(...a); if (r.status === 401) { const bar = document.getElementById('signedout'); if (bar) bar.hidden = false; } return r; };
 const $ = (s) => document.querySelector(s);
 // Pictures fade in when they arrive instead of popping in; the tile already holds their space. One already in the
 // browser's cache shows at once (no fade on every redraw).
@@ -1459,11 +1475,23 @@ function folderHtml(p) {
 }
 async function openProject(id, team = false, fromEl = null, topic = null, who = null) {
   const my = ++openSeq; clearTimeout(pendingPoll);
-  const req = fetch((team ? `/api/boards/${encodeURIComponent(teamBoard)}/project?id=` : '/api/project?id=') + encodeURIComponent(id)).then(r => r.json()).catch(() => ({ error: true }));
+  const key = (team ? 't:' : 'm:') + id, hit = projCache.get(key);
+  const req = fetch((team ? `/api/boards/${encodeURIComponent(teamBoard)}/project?id=` : '/api/project?id=') + encodeURIComponent(id)).then(r => r.ok || r.status === 404 ? r.json() : { error: true, retry: true }).catch(() => ({ error: true, retry: true }));
   const el = boardEl || growBoard(fromEl, id);
   backTo = () => openProject(id, team, null, topic, who);
+  // Instant (Max, 16 Dec 2026: "it needs to pop up as soon as I click it"): the last view of this project paints at once,
+  // then the fresh one replaces it only if something changed.
+  if (hit) paint(hit.d);
   const d = await req; if (my !== openSeq || el !== boardEl) return;
-  if (d.error) { el.querySelector('.bd-body').innerHTML = '<div class="status">This project isn\'t available any more.</div>'; return; }
+  if (d.error) {
+    if (hit) return; // keep showing what we have
+    el.querySelector('.bd-body').innerHTML = d.retry ? '<div class="status">This project didn\'t load. <button class="linkbtn" id="bd-retry">Try again</button></div>' : '<div class="status">This project isn\'t available any more.</div>';
+    const rb = el.querySelector('#bd-retry'); if (rb) rb.onclick = () => openProject(id, team, null, topic, who);
+    return;
+  }
+  const s = JSON.stringify(d); if (hit && hit.s === s) return;
+  projCache.set(key, { d, s }); paint(d);
+  function paint(d) {
   const thumb = team ? teamThumb : myThumb, full = team ? teamFull : (f) => '/files/' + encodeURIComponent(f);
   const again = (t, w = who) => openProject(id, team, null, t, w);
   const groups = d.groups || [];
@@ -1531,6 +1559,7 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
     if (selecting) startSelect(ctx, selMode);
   }
   const pc = el.querySelector('#pcopy'); if (pc) pc.onclick = async () => { try { await navigator.clipboard.writeText(text); pc.textContent = 'Copied. Paste it into Claude.'; } catch { pc.textContent = 'Select and copy'; } };
+  }
 }
 // Share: two ways. The entire project, or specific artifacts you pick on the board (tap, tap more, or drag across).
 // The link is made the moment the sheet opens, so every channel is one tap. Anyone with it can open it, no Recall
@@ -1806,6 +1835,10 @@ function openTeamItem(it, back) {
 }
 // Photos show as a picture; videos play in place (frame from the server as the poster).
 const VISUAL = /\.(png|jpe?g|gif|webp|heic|mp4|mov|m4v|webm)$/i, VIDEO = /\.(mp4|mov|m4v|webm)$/i;
+const AUDIO = /\.(caf|m4a|mp3|wav|aac|ogg|opus|aiff)$/i;
+// What the whole text is called on an item page: a voice note or meeting has a transcript, a document its text.
+const textLabel = (d) => (d.files || []).some(f => AUDIO.test(f)) || (d.tags || []).includes('meeting') || /^Meeting from|voice note/i.test(d.markdown || '') ? 'Transcript' : 'Full text';
+const audioHtml = (f) => `<audio controls preload="metadata" src="/files/${encodeURIComponent(f)}" style="width:100%;margin:0 0 12px"></audio>`;
 function mediaHtml(f) {
   const e = encodeURIComponent(f);
   return VIDEO.test(f) ? `<video class="reader-hero" src="/files/${e}" poster="/thumb/${e}" controls playsinline preload="metadata"></video>`
@@ -1818,7 +1851,9 @@ function showFiling(d, my) {
   b.innerHTML = `<div class="crumb"><button id="back">← Back</button></div>
     <h2 style="margin:0 0 10px">${d.local ? '🔒 ' : ''}${esc(d.title)}</h2>
     ${imgs.map(mediaHtml).join('')}
+    ${(d.files || []).filter(f => AUDIO.test(f)).map(audioHtml).join('')}
     <p class="muted" style="margin:0 0 12px">${esc(d.summary)}${d.pending ? ' This page updates by itself.' : ''}</p>
+    ${(d.files || []).filter(f => !VISUAL.test(f) && !AUDIO.test(f)).map(f => `<p style="margin:0 0 12px"><a href="/files/${encodeURIComponent(f)}" target="_blank">Open ${esc(f.split('/').pop())}</a></p>`).join('')}
     <div class="reader" id="reader"></div>`;
   $('#reader').innerHTML = md(d.markdown || '');
   $('#back').onclick = () => { openSeq++; b.innerHTML = ''; loadShelves(); if (qbox.value.trim()) { instant(); doSearch(); } };
@@ -1833,12 +1868,14 @@ async function openItem(id, quiet, passage) {
   if (d.pending || d.failed) return showFiling(d, my);
   const imgs = (d.files || []).filter(f => VISUAL.test(f));
   const said = (d.markdown || '').match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\s*$)/)?.[1]?.trim() || d.from?.quote || '';
-  const projName = d.project ? (projectRows.find(p => p.id === d.project)?.name || d.project) : '';
+  const projName = d.project ? (d.projectName || projectRows.find(p => p.id === d.project)?.name || d.project) : '';
+  const sounds = (d.files || []).filter(f => AUDIO.test(f));
   const others = (d.files || []).filter(f => !imgs.includes(f));
   const cap = caption(d.summary || (d.markdown || '').match(/^> (.+)$/m)?.[1] || '');
   b.innerHTML = `<div class="crumb"><button id="back">← Back</button></div>
     <h2 style="margin:0 0 10px">${d.local ? '🔒 ' : ''}${esc(d.title)}</h2>
     ${imgs.map(mediaHtml).join('')}
+    ${sounds.map(audioHtml).join('')}
     ${said ? `<p class="said">${esc(said)}</p>` : ''}
     ${d.from ? `<p class="muted" style="margin:0 0 12px">From <a href="#" data-item="${esc(d.from.id)}" data-passage="${esc(d.from.quote || '')}" style="color:var(--accent);font-weight:600;text-decoration:none">${esc(d.from.title)}</a></p>` : ''}
     ${projName ? `<p class="muted" style="margin:0 0 12px">For <button class="proj-link" data-proj="${esc(d.project)}" style="all:unset;color:var(--accent);cursor:pointer;font-weight:600">${esc(projName)}</button></p>` : ''}
@@ -1852,16 +1889,18 @@ async function openItem(id, quiet, passage) {
     </div>
     ${cap ? `<p class="muted" style="margin:0 0 12px">${esc(cap)}</p>` : ''}
     ${d.local ? '' : moveRow(d.project)}
+    <h3 class="small muted" id="reader-head" style="margin:16px 0 5px;text-transform:uppercase;letter-spacing:.05em">${textLabel(d)}</h3>
+    <div class="reader" id="reader"></div>
     <details class="more"><summary>Details</summary>
       <div class="chips" style="margin:10px 0">${(d.tags||[]).map(t=>`<span class="chip">${esc(t)}</span>`).join('')}</div>
       ${d.bring_back ? `<div class="muted">Comes back ${esc(plainDate(d.bring_back))}.</div>` : ''}
       <div class="actions"><button id="del" class="danger">Delete</button></div>
-      <div class="reader" id="reader"></div>
     </details>`;
   $('#back').onclick = () => { if (backTo) return backTo(); b.innerHTML = ''; loadShelves(); if (qbox.value.trim()) { instant(); doSearch(); } };
   wireMove(b, [id], () => openItem(id, true));
   wireBrain(b, [id]);
-  $('#reader').innerHTML = md((d.markdown || '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, ''));
+  $('#reader').innerHTML = md((d.markdown || '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, '').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n'));
+  if (!$('#reader').textContent.trim()) $('#reader-head').hidden = true; // a photo with nothing written: no empty heading
   const text = (d.title + (cap ? '\n' + cap : '') + (d.url ? '\n' + d.url : '')).trim();
   // Send: the phone's own share sheet (iMessage, WhatsApp, Mail…) with the picture attached when there is one.
   $('#share').onclick = async () => {
@@ -1887,7 +1926,7 @@ async function openItem(id, quiet, passage) {
     const key = (t) => t.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
     const words = key(passage).split(' ').slice(0, 8).join(' ');
     const hit = [...$('#reader').querySelectorAll('p,li,h2,h3')].find(el => key(el.textContent).includes(words));
-    if (hit) { b.querySelector('details.more').open = true; hit.classList.add('hit'); setTimeout(() => hit.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); }
+    if (hit) { hit.classList.add('hit'); setTimeout(() => hit.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); }
   }
 }
 // The Company Brain switch: on, everyone on the team board sees it; off, it leaves (company.ts).
@@ -1950,18 +1989,34 @@ fetch('/api/me').then(r => r.ok ? r.json() : null).then(m => { if (m?.name) { me
 const CUE_ICON = { privacy: '🔒', when: '⏱', project: '◈' };
 let cueRows = [];
 async function refreshCueCount() {
-  try { cueRows = (await (await fetch('/api/cues')).json()).cues || []; } catch { return; }
+  try { const d = await (await fetch('/api/cues')).json(); cueRows = d.cues || []; learning = d.learning || null; } catch { return; }
   const c = $('#cue-count'); c.textContent = cueRows.length; c.hidden = !cueRows.length;
 }
 async function loadCues() {
   await refreshCueCount();
   const list = $('#cue-list');
-  if (!cueRows.length) { list.innerHTML = '<div class="status">Nothing waiting on you. New questions show up here as things are saved.</div>'; return; }
+  if (!cueRows.length) { list.innerHTML = '<div class="status">Nothing waiting on you. New questions show up here as things are saved.</div>' + learnLine(); return; }
+  // Recall's own guesses come first, as a list to check many at once; every other question as a card below.
+  const checks = cueRows.filter(c => c.kind === 'check'), rest = cueRows.filter(c => c.kind !== 'check');
+  const checkHtml = checks.length ? `<div class="checks"><div class="chead"><b>Right place?</b>${checks.length > 1 ? `<button id="all-right">All ${checks.length} are right</button>` : ''}</div><p class="small muted clearn">Recall sorted these itself. Each answer teaches it, and it asks less as it gets them right.${learnLine(true)}</p>${checks.map(c => {
+    const pic = c.thumb ? `<img class="cthumb" src="${myThumb(c.thumb)}" alt="">` : `<div class="cthumb">◈</div>`;
+    const moves = c.options.filter(o => o.id !== 'right');
+    return `<div class="crow" data-cue="${esc(c.id)}">${pic}<div class="ct"><button data-open="${esc(c.open[0])}" title="${esc(c.snippet || '')}">${esc(c.title)}</button><div class="cin">in <b>${esc(c.projectName || '')}</b></div></div><div class="cacts"><button class="cbtn ok" data-opt="right">✓ Right</button><button class="cbtn" data-move>Move</button></div><div class="cmove" hidden>${moves.map(o => `<button data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}<form><input name="p" placeholder="Or type a project" autocomplete="off" aria-label="Project name"><button type="submit">Use</button></form></div></div>`; }).join('')}</div>` : '';
   // One item: the picture and the title open it. A group: the title shows its items, each of which opens.
-  list.innerHTML = cueRows.map(c => { const one = (c.open || []).length === 1 ? c.open[0] : '', many = (c.itemTitles || []).length > 1 ? c.itemTitles : [];
+  list.innerHTML = checkHtml + rest.map(c => { const one = (c.open || []).length === 1 ? c.open[0] : '', many = (c.itemTitles || []).length > 1 ? c.itemTitles : [];
     const pic = c.thumb ? `<img class="cthumb" src="${myThumb(c.thumb)}" alt="">` : `<div class="cthumb blank">${CUE_ICON[c.kind] || '•'}</div>`;
     return `<div class="cue" data-cue="${esc(c.id)}">${one ? `<button class="copen" data-open="${esc(one)}" aria-label="Open ${esc(c.title)}">${pic}</button>` : pic}<div>${one ? `<b class="copen" role="button" tabindex="0" data-open="${esc(one)}">${esc(c.title)}</b>` : `<b>${esc(c.title)}</b>`}<div class="csnip">${esc(caption(c.snippet))}</div>${many.length ? `<details class="citems"><summary>Show the ${many.length} meetings</summary><ul>${many.map((t, i) => `<li><button data-open="${esc(c.open[i])}">${esc(t)}</button></li>`).join('')}</ul></details>` : ''}<p class="cq">${esc(c.question)}</p><div class="copts">${c.options.map((o, i) => `<button data-opt="${esc(o.id)}"><kbd>${i + 1}</kbd>${esc(o.label)}</button>`).join('')}</div>${c.kind === 'project' ? '<form class="cname"><input name="p" placeholder="Or type a project name" autocomplete="off" aria-label="Project name"><button type="submit">Use</button></form>' : ''}${c.company !== undefined ? brainSwitch(c.company, '') : ''}<div class="cfoot"><button class="cdel" data-del>${many.length > 1 ? `Delete all ${many.length}` : 'Delete'}</button></div></div></div>`; }).join('');
-  list.querySelectorAll('.cue').forEach(card => card.querySelectorAll('[data-opt]').forEach(btn => btn.onclick = () => answerCue(card, btn.dataset.opt)));
+  list.querySelectorAll('.cue, .crow').forEach(card => card.querySelectorAll('[data-opt]').forEach(btn => btn.onclick = () => answerCue(card, btn.dataset.opt)));
+  list.querySelectorAll('.crow [data-move]').forEach(btn => btn.onclick = () => { const m = btn.closest('.crow').querySelector('.cmove'); m.hidden = !m.hidden; if (!m.hidden) m.querySelector('input').focus(); });
+  list.querySelectorAll('.crow [data-open]').forEach(x => x.onclick = () => openFromClarify(x.dataset.open));
+  list.querySelectorAll('.crow form').forEach(f => f.onsubmit = (e) => { e.preventDefault(); const v = f.p.value.trim(); if (v) answerCue(f.closest('.crow'), 'name:' + v); });
+  const all = $('#all-right'); if (all) all.onclick = async () => {
+    const rows = [...list.querySelectorAll('.crow:not(.gone)')]; all.disabled = true;
+    const r = await fetch('/api/cues/right', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: rows.map(x => x.dataset.cue) }) }).then(r => r.json()).catch(() => ({}));
+    if (!r.ok) { all.disabled = false; toast("Couldn't save that. Try again."); return; }
+    rows.forEach(x => x.classList.add('gone')); toast(`${r.confirmed} confirmed. Recall is learning.`);
+    setTimeout(() => { boardDirty = true; indexRows = null; loadCues(); }, 382);
+  };
   list.querySelectorAll('.cue [data-open]').forEach(x => { const go = () => openFromClarify(x.dataset.open); x.onclick = go; x.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }; });
   list.querySelectorAll('.cue [data-del]').forEach(btn => btn.onclick = () => deleteCue(btn.closest('.cue')));
   list.querySelectorAll('.cue').forEach(card => { const c = cueRows.find(x => x.id === card.dataset.cue); if (c && c.company !== undefined) wireBrain(card, c.open || []); });
@@ -1983,11 +2038,19 @@ async function deleteCue(card) {
   card.classList.add('gone'); setTimeout(() => { card.remove(); refreshCueCount().then(() => { if (!$('#cue-list').children.length) loadCues(); }); }, 382);
   toast(`Deleted${r.deleted.length > 1 ? ' ' + r.deleted.length : ''}`, r.undo ? async () => { const u = await fetch('/api/undelete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ undo: r.undo }) }).then(r => r.json()).catch(() => ({})); if (u.ok) { boardDirty = true; indexRows = null; loadCues(); } } : null);
 }
+// How the learning is going (teach.ts): how many of Recall's recent guesses were right, and the projects it now trusts.
+let learning = null;
+function learnLine(inline) {
+  const l = learning; if (!l || !l.checked) return '';
+  const t = ` Lately ${l.right} of ${l.checked} right.`;
+  return inline ? t : `<p class="small muted" style="margin-top:13px">Recall's sorting: lately ${l.right} of ${l.checked} right.</p>`;
+}
 async function answerCue(card, option) {
   card.querySelectorAll('button').forEach(b => b.disabled = true);
   const r = await fetch('/api/cues/resolve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: card.dataset.cue, option }) });
   if (!r.ok) { card.querySelectorAll('button').forEach(b => b.disabled = false); return; }
-  card.classList.add('gone'); setTimeout(() => { card.remove(); refreshCueCount().then(() => { if (!$('#cue-list').children.length) loadCues(); }); }, 382);
+  if (card.classList.contains('crow')) { boardDirty = true; indexRows = null; }
+  card.classList.add('gone'); setTimeout(() => { const box = card.closest('.checks'); card.remove(); if (box && !box.querySelector('.crow')) box.remove(); refreshCueCount().then(() => { if (!$('#cue-list').children.length || (box && !$('#cue-list .crow'))) loadCues(); }); }, 382);
 }
 document.addEventListener('keydown', (e) => {
   if ($('#cues').hidden || e.metaKey || e.ctrlKey || e.altKey || /input|textarea/i.test(document.activeElement?.tagName || '')) return;
@@ -2003,5 +2066,6 @@ window.openAgents = (run) => { if (!tabs.agents) return; agentRun = run || null;
 
 
 </script>
+<script src="/static/ui/gear.js"></script>
 </body>
 </html>

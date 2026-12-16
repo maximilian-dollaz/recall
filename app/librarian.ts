@@ -25,7 +25,7 @@ export type Shelf = { id: string; name: string; type: string; description: strin
 export type Catalog = { version: number; shelves: Shelf[]; proposed: Proposal[]; corrections: Correction[]; projects?: { id: string; name: string; aliases?: string[] }[] };
 export type Proposal = { name: string; reason: string; items: string[]; created: string };
 export type Correction = { slug: string; from: string; to: string; at: string };
-export type Filing = { shelf: string; tags: string[]; summary: string; title: string; confidence: number; proposed_shelf?: string; image_description?: string; resurface_days?: number; resurface_when?: string; project?: string; sensitive?: boolean; action?: boolean; key?: string };
+export type Filing = { shelf: string; tags: string[]; summary: string; title: string; confidence: number; proposed_shelf?: string; image_description?: string; resurface_days?: number; resurface_when?: string; project?: string; project_confidence?: number; sensitive?: boolean; action?: boolean; key?: string };
 
 // The catalog (shelves, proposals, corrections, projects) is one file everyone's saves touch.
 // A missing or unreadable catalog stops filing with a plain error; it is never replaced by an empty one.
@@ -162,7 +162,7 @@ export const TITLE_RULE = `The title is a one-line summary of what the text actu
 Examples of the pattern (not facts about this text): "Partnership potential remains despite plan failure" → "Rolling Home still open to partnering after booking pilot failed". "Woodworker Quotes" → "Two woodworker quotes for Zero Proof bar top: $4k and $6.5k".`;
 
 /** Decide where an item goes. Returns the filing; never touches the item. */
-export async function file(input: { notes: string; text?: string; filename?: string; url?: string; kind?: string }, catalog: Catalog): Promise<Filing> {
+export async function file(input: { notes: string; text?: string; filename?: string; url?: string; kind?: string; lessons?: string; guess?: boolean }, catalog: Catalog): Promise<Filing> {
   const shelves = catalog.shelves.map((s) => `- ${s.id}: ${s.description}`).join("\n");
   const recent = catalog.corrections.slice(-12).map((c) => `- moved ${c.slug} from ${c.from} to ${c.to}`).join("\n");
   const body = (input.text ?? "").slice(0, 6000);
@@ -170,7 +170,7 @@ export async function file(input: { notes: string; text?: string; filename?: str
   const prompt = `You are the librarian for one person's private library. File the item below.
 
 Known projects (the businesses, physical spaces and initiatives the owner's items are for): ${projects || "(none yet)"}
-
+${input.lessons ? `\n${input.lessons}\n` : ""}
 Shelves (choose exactly one id):
 ${shelves}
 
@@ -187,11 +187,12 @@ ${TITLE_RULE}
 - "people" is for notes about someone the owner knows or deals with (what they said, what was promised). A photo of a poster, article or artwork that happens to name its author is NOT a people item; file it as inspiration or reference. An organization as the subject goes to "companies".
 - If the owner's note says nothing useful (e.g. "test", "saving this"), file by what the item itself is.
 - Tags are topics, not shelf names. ALWAYS include as tags: every person named (first name is fine), every place or address, every named thing (a shop, an event, a product), and the two or three most vivid phrases a person would remember this by. Up to 8 tags.
-- PROJECT: if the owner's notes (or the item itself) say which business, physical space, event or initiative this is FOR ("for Elemental", "the Zero Proof bar", "Frequency lounge"), put that name in "project". Use the known project's exact name when it is the same place; otherwise the name as the owner said it. Omit "project" when nothing is named. Never guess a project from a tag or the picture alone.
+- PROJECT: if the owner's notes (or the item itself) say which business, physical space, event or initiative this is FOR ("for Elemental", "the Zero Proof bar", "Frequency lounge"), put that name in "project". Use the known project's exact name when it is the same place; otherwise the name as the owner said it.${input.guess ? `
+- When nothing names a project, still pick the KNOWN project this most likely belongs to, judging by what it is about and by the owner's own sorting above, if any (what each project means to them, and where they put items like this one), and say how sure you are in "project_confidence" (0..1). The owner checks every guess and Recall learns from it, so an honest low number is better than a confident wrong one. Omit "project" when no known project fits.` : ` Omit "project" when nothing is named. Never guess a project from a tag or the picture alone.`}
 - For a photo: the title names the main object and its look ("Middle Eastern patterned throw pillow"), tags are the objects, materials, colours, styles and the room or space; the summary says what it is and what the owner wants it for. Never use words like "image", "photo", "analysis", "description" in the title.
 
 Reply with JSON only:
-{"shelf": "<shelf id>", "confidence": <0..1>, "tags": ["3-8 short lowercase tags: people, places, named things, vivid phrases, topics"], "title": "<the title, by the rules above>", "summary": "<one line: what this is and why it was saved, max 30 words>", "proposed_shelf": "<only if confidence < 0.5: a one-or-two-word name for a shelf that would fit better, else omit>", "resurface_days": <only if the notes say when to bring it back as a time ("in two weeks", "next month", "before December"): the number of days from now, else omit>, "resurface_when": "<only if the notes say to bring it back when working on something ("when we do the lobby", "for the launch"): that thing in 2-5 words, else omit>", "project": "<the business, space or initiative this is for, if named; else omit>", "sensitive": <true only if it is about the owner's health, mental or emotional state, money trouble, intimate relationships, or someone else's private matters; else false>, "action": <true if the owner says something needs to be done (a task, a follow-up, someone to contact); else false>, "key": "<the one sentence, copied word for word from the owner's notes, that is the core reason they saved this (what they want, need or love about it), under 25 words; if the notes say nothing useful, the most important sentence copied word for word from the content; omit if neither has one>"}`;
+{"shelf": "<shelf id>", "confidence": <0..1>, "tags": ["3-8 short lowercase tags: people, places, named things, vivid phrases, topics"], "title": "<the title, by the rules above>", "summary": "<one line: what this is and why it was saved, max 30 words>", "proposed_shelf": "<only if confidence < 0.5: a one-or-two-word name for a shelf that would fit better, else omit>", "resurface_days": <only if the notes say when to bring it back as a time ("in two weeks", "next month", "before December"): the number of days from now, else omit>, "resurface_when": "<only if the notes say to bring it back when working on something ("when we do the lobby", "for the launch"): that thing in 2-5 words, else omit>", "project": "<the business, space or initiative this is for, if named; else omit>", "project_confidence": <0..1: how sure the project is right; 1 when the owner named it>, "sensitive": <true only if it is about the owner's health, mental or emotional state, money trouble, intimate relationships, or someone else's private matters; else false>, "action": <true if the owner says something needs to be done (a task, a follow-up, someone to contact); else false>, "key": "<the one sentence, copied word for word from the owner's notes, that is the core reason they saved this (what they want, need or love about it), under 25 words; if the notes say nothing useful, the most important sentence copied word for word from the content; omit if neither has one>"}`;
   const raw = await chat([{ role: "user", content: prompt }], { json: true });
   let parsed: any = {};
   try { parsed = JSON.parse(raw); } catch { parsed = {}; }
@@ -210,6 +211,7 @@ Reply with JSON only:
     sensitive: parsed.sensitive === true,
     action: parsed.action === true,
     key: keyLine(parsed.key, input.notes, body),
+    project_confidence: typeof parsed.project_confidence === "number" ? Math.max(0, Math.min(1, parsed.project_confidence)) : undefined,
     project: parsed.project && typeof parsed.project === "string" && !/^(none|n\/a|null|unknown)$/i.test(parsed.project.trim()) ? parsed.project.trim().slice(0, 60) : undefined,
   };
 }

@@ -57,7 +57,10 @@ const DRIVE_MAX_BYTES = 50 * 1024 ** 2; // a bigger file is skipped
 const DOC = "application/vnd.google-apps.document";
 export const DRIVE_NEEDS = "A Google setup step, done by the owner";
 const BOOT = Date.now();
-type Drive = { state?: string; redirect?: string; refresh?: string; connected_at?: string; last_sync?: string; cursor?: string; seen?: Record<string, string>; saved?: number; syncing?: string; last_error?: string };
+type Drive = { state?: string; redirect?: string; refresh?: string; connected_at?: string; last_sync?: string; cursor?: string; seen?: Record<string, string>; saved?: number; syncing?: string; last_error?: string;
+  /** Living files: the picker's lasting sign-in (drive.file: it reaches only the picked files) and what was picked. */
+  pick?: string; watch?: Record<string, Watched>; checked?: string };
+type Watched = { name: string; mimeType: string; modifiedTime: string; slug?: string; project?: string; picked: string };
 
 function googleClient(): { id: string; secret: string } | null {
   let id = Bun.env.GOOGLE_CLIENT_ID ?? "";
@@ -80,25 +83,28 @@ function googleClientId(): string {
   if (!id) try { id = JSON.parse(readFileSync(join(DATA, "library/google.json"), "utf8")).clientId ?? ""; } catch {}
   return id;
 }
-export function pickerConfig(): { clientId: string; apiKey: string; appId: string; scope: string } | null {
+/** The picker client's secret ("googlepicker-secret" key box, or GOOGLE_PICKER_SECRET). With it, picked files stay
+ *  current: the page asks Google for a one-time code instead of a short token, and the server keeps a lasting sign-in. */
+const pickSecret = () => Bun.env.GOOGLE_PICKER_SECRET || files.key("googlepicker-secret");
+export function pickerConfig(): { clientId: string; apiKey: string; appId: string; scope: string; living: boolean } | null {
   // "<API key>:<project number>[:<client id>]": the picker can have its own Google client (in its own Cloud project),
   // apart from the one Sign in with Google uses. The key, the number and the client must be from the same project.
   const [k, n, c] = files.key("googlepicker").split(":");
   const apiKey = Bun.env.GOOGLE_PICKER_KEY || k || "", appId = Bun.env.GOOGLE_PROJECT_NUMBER || n || "", clientId = Bun.env.GOOGLE_PICKER_CLIENT_ID || c || googleClientId();
-  return clientId && apiKey && appId ? { clientId, apiKey, appId, scope: PICK_SCOPE } : null;
+  return clientId && apiKey && appId ? { clientId, apiKey, appId, scope: PICK_SCOPE, living: !!pickSecret() } : null;
 }
 type Picked = { id: string; name: string; mimeType: string };
 
 /** One Drive file as a local file: a Doc as text (each tab under its own heading when the Docs API is on), anything
  *  else as it is. Null when it's too big, empty or not fetched. */
 async function driveFile(fetcher: typeof fetch, auth: Record<string, string>, f: Picked, dir: string): Promise<{ path: string; sections: { title: string; text: string }[] | null } | { status: number } | null> {
-  const isDoc = f.mimeType === DOC;
-  const r = await fetcher(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}${isDoc ? "/export?mimeType=text%2Fplain" : "?alt=media"}`, { headers: auth, signal: AbortSignal.timeout(120_000) });
+  const isDoc = f.mimeType === DOC, gx = GOOGLE_EXPORT[f.mimeType];
+  const r = await fetcher(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}${gx ? `/export?mimeType=${encodeURIComponent(gx.as)}` : "?alt=media"}`, { headers: auth, signal: AbortSignal.timeout(120_000) });
   if (!r.ok) return { status: r.status };
   const sections = isDoc ? await docTabs(fetcher, auth, f.id) : null;
   const bytes = sections?.length ? new TextEncoder().encode(sections.map((t) => `## ${t.title}\n\n${t.text}`).join("\n\n")) : new Uint8Array(await r.arrayBuffer());
   if (!bytes.length || bytes.length > DRIVE_MAX_BYTES) return null;
-  const base = safeName(f.name), ext = isDoc ? ".txt" : EXT[f.mimeType] ?? "";
+  const base = safeName(f.name), ext = gx ? gx.ext : EXT[f.mimeType] ?? "";
   const path = join(dir, ext && !base.toLowerCase().endsWith(ext) ? base + ext : base); writeFileSync(path, bytes);
   return { path, sections };
 }
@@ -110,7 +116,7 @@ export async function addPicked(person: Person, token: string, picked: Picked[],
   const out = { saved: [] as string[], skipped: [] as string[] };
   for (const f of picked.filter((x) => x && typeof x.id === "string" && /^[\w-]{10,200}$/.test(x.id)).slice(0, PICK_CAP)) {
     const name = String(f.name ?? "Untitled").slice(0, 200), mimeType = String(f.mimeType ?? "");
-    if (!(mimeType === DOC || mimeType === "application/pdf" || mimeType.startsWith("image/"))) { out.skipped.push(name); continue; }
+    if (!pickable(mimeType)) { out.skipped.push(name); continue; }
     const tmp = join(tmpdir(), `drive-${person.id}-${f.id}-${randomBytes(4).toString("hex")}`); mkdirSync(tmp, { recursive: true });
     try {
       const got = await driveFile(fetcher, auth, { id: f.id, name, mimeType }, tmp);
@@ -118,11 +124,70 @@ export async function addPicked(person: Person, token: string, picked: Picked[],
       if (!got || "status" in got) { out.skipped.push(name); continue; }
       await save(person, { notes: `From Google Drive: ${name}`, files: [got.path], source: `drive:${f.id}`, ...(got.sections && got.sections.length > 1 ? { sections: got.sections } : {}) });
       out.saved.push(name);
+      if (files.read<Drive>(person.id, "drive").pick) {
+        const meta: any = await fetcher(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(f.id)}?fields=modifiedTime`, { headers: auth, signal: AbortSignal.timeout(20_000) }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
+        files.patch<Drive>(person.id, "drive", (x) => { (x.watch ??= {})[f.id] = { ...(x.watch[f.id] ?? {}), name, mimeType, modifiedTime: String(meta.modifiedTime ?? ""), picked: new Date().toISOString() }; });
+      }
     } finally { rmSync(tmp, { recursive: true, force: true }); }
   }
   if (out.saved.length) files.patch<Drive>(person.id, "drive", (x) => { x.saved = (x.saved ?? 0) + out.saved.length; x.last_sync = new Date().toISOString(); });
   return out;
 }
+// ── Living files ─────────────────────────────────────────────────────────────
+// Like a root that keeps drawing from the same spring: a file the person picked once is read again whenever it changes
+// in Drive, and the new version takes the old page's place (same page, same project). A file deleted in Drive, or no
+// longer shared with Recall, is let go: its last version stays in Recall, and Recall stops asking about it.
+
+/** The picker page's one-time code (GIS code client, popup): kept as a lasting sign-in; answers a short token for the picker. */
+export async function pickCode(person: { id: string }, code: string): Promise<string> {
+  const c = pickerConfig(), secret = pickSecret(); if (!c || !secret) throw new Error(PICK_NEEDS);
+  if (!code || code.length > 2048) throw new Error("Google didn't give Recall access. Try Add from Google Drive again.");
+  const t = await googleToken({ grant_type: "authorization_code", code, client_id: c.clientId, client_secret: secret, redirect_uri: "postmessage" });
+  if (t.refresh_token) files.patch<Drive>(person.id, "drive", (x) => { x.pick = t.refresh_token; delete x.last_error; });
+  return t.access_token;
+}
+/** A fresh short token from the lasting sign-in, so the picker opens without asking Google again. Null when there's none. */
+export async function pickToken(person: { id: string }): Promise<string | null> {
+  const c = pickerConfig(), secret = pickSecret(), s = files.read<Drive>(person.id, "drive");
+  if (!c || !secret || !s.pick) return null;
+  try { return (await googleToken({ grant_type: "refresh_token", refresh_token: s.pick, client_id: c.clientId, client_secret: secret })).access_token; }
+  catch (e) { if (/invalid_grant/.test(String(e))) files.patch<Drive>(person.id, "drive", (x) => { delete x.pick; x.last_error = "Google stopped Recall's access to your picked files. Add from Google Drive again to keep them current."; }); return null; }
+}
+/** Where a picked file was filed (server.ts calls this once the librarian is done). */
+export function driveFiled(pid: string, fileId: string, slug: string, project?: string) {
+  if (!files.read<Drive>(pid, "drive").watch?.[fileId]) return;
+  files.patch<Drive>(pid, "drive", (x) => { const w = x.watch?.[fileId]; if (w) { w.slug = slug; if (project) w.project = project; } });
+}
+export type Refresher = (person: Person, input: { notes: string; files: string[]; source: string; replaces?: string; project?: string }) => Promise<unknown>;
+/** Check this person's picked files; an edited one is read again and replaces its page. Returns how many were updated. */
+export async function driveRefresh(person: Person, save: Refresher, fetcher: typeof fetch = fetch): Promise<number> {
+  const s = files.read<Drive>(person.id, "drive");
+  if (!s.pick || !s.watch || !Object.keys(s.watch).length) return 0;
+  const tok = await pickToken(person); if (!tok) return 0;
+  const auth = { authorization: `Bearer ${tok}` }; let n = 0;
+  for (const [id, w] of Object.entries(s.watch)) {
+    if (!w.slug) continue; // not filed yet: next time
+    const r = await fetcher(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?fields=name,mimeType,modifiedTime,trashed`, { headers: auth, signal: AbortSignal.timeout(20_000) });
+    if (r.status === 404 || r.status === 403) { files.patch<Drive>(person.id, "drive", (x) => { delete x.watch?.[id]; }); console.log(`[drive] ${person.id}: let go of a file no longer in Drive`); continue; }
+    if (!r.ok) { if (r.status === 401 || r.status === 429 || r.status >= 500) break; continue; }
+    const m: any = await r.json();
+    if (m.trashed) { files.patch<Drive>(person.id, "drive", (x) => { delete x.watch?.[id]; }); continue; }
+    if (!m.modifiedTime || m.modifiedTime === w.modifiedTime) continue;
+    const tmp = join(tmpdir(), `drive-${person.id}-${id.replace(/[^\w-]/g, "_")}-${randomBytes(4).toString("hex")}`); mkdirSync(tmp, { recursive: true });
+    try {
+      const got = await driveFile(fetcher, auth, { id, name: String(m.name ?? w.name), mimeType: String(m.mimeType ?? w.mimeType) }, tmp);
+      if (!got || "status" in got) continue;
+      await save(person, { notes: `Updated from Google Drive: ${m.name ?? w.name}`, files: [got.path], source: `drive:${id}`, replaces: w.slug, project: w.project });
+      files.patch<Drive>(person.id, "drive", (x) => { const v = x.watch?.[id]; if (v) { v.modifiedTime = m.modifiedTime; v.name = String(m.name ?? v.name); } });
+      n++;
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+  }
+  files.patch<Drive>(person.id, "drive", (x) => { x.checked = new Date().toISOString(); });
+  if (n) console.log(`[drive] ${person.id}: ${n} picked file${n === 1 ? "" : "s"} updated`);
+  return n;
+}
+export const living = (pid: string) => { const s = files.read<Drive>(pid, "drive"); return { on: !!s.pick, files: Object.keys(s.watch ?? {}).length, checked: s.checked }; };
+
 export function driveStatus(pid: string) { const s = files.read<Drive>(pid, "drive"); return { connected: !!s.refresh, connected_at: s.connected_at, last_sync: s.last_sync, saved: s.saved ?? 0, syncing: !!s.syncing && Date.parse(s.syncing) >= BOOT, error: s.last_error }; }
 export function driveDisconnect(pid: string) { files.remove(pid, "drive"); }
 
@@ -154,7 +219,14 @@ export async function driveCallback(code: string, state: string, person: { id: s
 
 type DriveFile = { id: string; name: string; mimeType: string; modifiedTime: string; size?: string };
 const safeName = (s: string) => s.replace(/[/\\:*?"<>|\n\r]+/g, "-").trim().slice(0, 100) || "Untitled";
-const EXT: Record<string, string> = { "application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png", "image/heic": ".heic", "image/webp": ".webp", "image/gif": ".gif" };
+const EXT: Record<string, string> = { "application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png", "image/heic": ".heic", "image/webp": ".webp", "image/gif": ".gif",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx", "text/plain": ".txt", "text/markdown": ".md", "text/csv": ".csv", "application/json": ".json",
+  "video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm", "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/ogg": ".ogg" };
+/** Google's own files are exported: a Doc and Slides as text, a Sheet as CSV (its first sheet). */
+const GOOGLE_EXPORT: Record<string, { as: string; ext: string }> = { [DOC]: { as: "text/plain", ext: ".txt" },
+  "application/vnd.google-apps.presentation": { as: "text/plain", ext: ".txt" }, "application/vnd.google-apps.spreadsheet": { as: "text/csv", ext: ".csv" } };
+/** What a person can add from Drive: Google Docs, Slides and Sheets, PDFs, Word files, text, pictures, video and audio. */
+export const pickable = (m: string) => !!GOOGLE_EXPORT[m] || !!EXT[m] || /^(image|video|audio)\//.test(m);
 
 /** Save this person's new and changed Drive files (their own Docs as text, PDFs and pictures as they are).
  *  At most DRIVE_CAP per call, oldest change first, so the next call carries on where this one stopped. */
@@ -242,15 +314,17 @@ export function all(person: { id: string }, opts: { keyBoxes?: string[] } = {}):
   for (const v of Object.keys(meetings.VENDORS) as meetings.Vendor[]) {
     const name = meetings.VENDORS[v].name, st = safe(() => meetings.status(v, person.id), { connected: false } as ReturnType<typeof meetings.status>);
     const connect = { label: `Connect ${name}`, href: `/connect/${v}` };
+    // Roots: connecting brings the last 30 days; this reaches back a year, only when the person asks.
+    const older = { label: "Bring in older meetings (past year)", href: `/api/connectors/${v}/older`, post: true };
     if (meetings.VENDORS[v].key) {
       const key = { post: `/api/connectors/${v}/key`, label: st.connected ? `Paste a new ${name} key` : `Connect ${name}`,
-        steps: [`Open ${name} on the web and go to Settings, then API Access.`, "Make a new API key and copy it.", "Paste it here. Recall checks it, then your meetings start coming in."] };
-      out.push({ id: v, name, what: `Your ${name} meetings are saved with their summary, action items and transcript.`, direction: "in", key,
-        ...(st.error ? { state: "ready", needs: st.error } : st.connected ? { state: "on", last: st.last_sync } : { state: "ready" }) });
+        steps: [`Open ${name} on the web (fathom.video, the free plan is enough) and go to Settings, then API Access.`, "Make a new API key and copy it.", "Paste it here. Recall checks it, brings in your last 30 days with full transcripts, then each new meeting as soon as Fathom finishes it."] };
+      out.push({ id: v, name, what: `Your ${name} meetings are saved with their summary, action items and full transcript.`, direction: "in", key,
+        ...(st.error ? { state: "ready", needs: st.error } : st.connected ? { state: "on", last: st.last_sync, action: older } : { state: "ready" }) });
       continue;
     }
     out.push({ id: v, name, what: `Your ${name} meetings are saved with their notes and transcript.`, direction: "in",
-      ...(st.error ? { state: "ready", needs: st.error, action: connect } : st.connected ? { state: "on", last: st.last_sync } : { state: "ready", action: connect }) });
+      ...(st.error ? { state: "ready", needs: st.error, action: connect } : st.connected ? { state: "on", last: st.last_sync, action: older } : { state: "ready", action: connect }) });
   }
   const ln = safe(() => meetings.inboundStatus(person.id), { made: false, saved: 0 } as ReturnType<typeof meetings.inboundStatus>);
   out.push({ id: "link", name: "Any other notetaker", what: "Fireflies, tl;dv, Zoom, Teams or anything else: send each meeting to your own private Recall link.", direction: "in",
@@ -314,6 +388,9 @@ export function connectorRoutes(withPerson: With, deps: { save: Saver; keyBoxes?
       try { return json(await addPicked(p, String(b.token ?? ""), Array.isArray(b.files) ? b.files : [], deps.save)); }
       catch (e) { return json({ error: String((e as Error).message ?? e).slice(0, 200) }, 400); }
     }) },
+    // Living files: a one-time code from the picker page becomes a lasting sign-in; later the page just asks for a token.
+    "/api/drive/code": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); try { return json({ token: await pickCode(p, String(b.code ?? "")) }); } catch (e) { return json({ error: String((e as Error).message ?? e).slice(0, 200) }, 400); } }) },
+    "/api/drive/token": { GET: withPerson(async (_req, p) => json({ token: await pickToken(p) })) },
     "/api/connectors/drive/disconnect": { POST: withPerson(async (_req, p) => { driveDisconnect(p.id); return json({ ok: true }); }) },
 
     "/connect/canva": withPerson(async (_req, p) => {

@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:f
 import { DATA as ROOT } from "./paths.ts";
 import { libraries, mainIds, peopleNow, type PeopleFile } from "./identity.ts";
 import { scanPages, projectsOf, type Project, type ProjectItem } from "./projects.ts";
-import { reconcile, type TopicView } from "./topics.ts";
+import { quickTopics, type TopicView } from "./topics.ts";
 import { read, update, writeNow } from "./store.ts";
 import type { Catalog } from "./librarian.ts";
 import { TEAM_ID, TEAM_NAME } from "./config.ts";
@@ -345,7 +345,7 @@ export async function teamProject(catalog: Catalog, id: string, boardId = defaul
   const items = posts.map((x) => x.item).sort((a, b) => b.saved.localeCompare(a.saved));
   const dir = boardDir(boardId); mkdirSync(dir, { recursive: true });
   let groups: TopicView[] = [{ id: "all", name: "Everything", by: "librarian", items: items.map((i) => i.id) }];
-  try { groups = await reconcile(dir, p, items); } catch (e) { console.error(`[team topics] ${id}: ${(e as Error).message}`); }
+  groups = await quickTopics(dir, p, items, () => groups);
   const people = contributors(posts, getBoard(boardId), id).map(({ since: _, ...who }) => {
     const theirs = items.filter((it) => (it as any).person === who.id);
     return { ...who, items: theirs, groups: only(groups, new Set(theirs.map((it) => it.id))) };

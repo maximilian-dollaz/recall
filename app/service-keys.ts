@@ -21,6 +21,7 @@ const KEYS: Record<string, { label: string; file: string; fields: string[]; join
   canva: { label: "Canva", file: "canva.key", fields: ["Client ID", "Client secret"], join: (v) => v.join(":"), ok: (k) => k.includes(":") && k.length >= 20 },
   // Google Drive's file picker: a browser API key (public by design, limit it to this site) and the project number.
   googlepicker: { label: "Google Picker (Drive)", file: "googlepicker.key", fields: ["API key", "Project number"], join: (v) => v.map((x) => x.trim()).join(":"), ok: (k) => /^[\w-]{20,}:\d{6,}$/.test(k) },
+  "googlepicker-secret": { label: "Google Picker client secret (keeps picked Drive files current)", file: "googlepicker-secret.key", fields: ["Client secret"], join: (v) => v[0].trim(), ok: (k) => k.length >= 16 },
   google: { label: "Google client secret (Drive)", file: "google.key", fields: ["Client secret"], join: (v) => v[0], ok: (k) => k.length >= 16 },
   // xAI (Grok) runs the agent teams on the server. Checked for free by listing the models.
   xai: { label: "xAI (Grok)", file: "xai.key", fields: ["API key"], join: (v) => v[0].trim(), ok: (k) => k.startsWith("xai-") && k.length >= 20,
