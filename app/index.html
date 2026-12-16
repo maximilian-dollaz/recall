@@ -984,6 +984,21 @@ function caption(s) { s = String(s || '').replace(/[#*_`>|\\]+/g, ' ').replace(/
 const FILLER = /^(quick|a quick|this is|here'?s|saving|just|ok|okay|so|voice note|note)\b/i;
 const WANT = /\b(i want|i need|i'd like|i would like|i love|remind me|because|so that|the idea|important|make sure|let's|we should|we need)\b/i;
 // Long text: the first part ends at the paragraph (else the sentence) nearest the limit, never mid-sentence.
+// The title is already the sheet's heading: headings at the top that only repeat it (the file's own "# Title",
+// an attached file's name) go, and with them a "Saved by …" line between them.
+function dropTitleHeads(text, title) {
+  const f = (x) => String(x || '').replace(/\.(md|txt|pdf|docx?)$/i, '').replace(/[^a-z0-9]+/gi, ' ').trim().toLowerCase(), t = f(title);
+  let lines = text.split('\n');
+  for (let guard = 0; guard < 12; guard++) {
+    while (lines.length && !lines[0].trim()) lines.shift();
+    const l = lines[0] || '';
+    if (/^#{1,6}\s/.test(l) && t && f(l.replace(/^#+\s*/, '')) === t) { lines.shift(); continue; }
+    if (/^(Saved by|Recorded by|Sent by)\b[^\n]*\.\s*$/i.test(l)) { lines.shift(); continue; }
+    if (/^## Content\s*$/.test(l)) { lines.shift(); continue; }
+    break;
+  }
+  return lines.join('\n');
+}
 function splitAt(text, limit) {
   if (text.length <= limit * 1.25) return [text, ''];
   let i = text.lastIndexOf('\n\n', limit); if (i < limit * 0.5) i = text.lastIndexOf('. ', limit) + 1; if (i < limit * 0.5) i = limit;
@@ -1692,6 +1707,7 @@ function boardItem(it, team, full_, thumb) {
     if (!text || (full && text.replace(/\s+/g, ' ').includes(full.replace(/\s+/g, ' ')) && text.length < full.length + 40)) return; // nothing beyond the note
     // The note above and the full text start the same way: show the words once.
     const flat = (x) => x.replace(/[^a-z0-9]+/gi, ' ').trim().toLowerCase();
+    text = dropTitleHeads(text, it.title);
     if (full && flat(text).slice(0, 600).includes(flat(full).slice(0, 60))) sh.querySelector('.said')?.remove();
     const kl = sh.querySelector('.sh-key'); if (kl && flat(text).slice(0, 600).includes(flat(kl.textContent).slice(0, 60))) kl.remove();
     const cut = splitAt(text, 1600);
@@ -1802,7 +1818,7 @@ async function openItem(id, quiet, passage) {
   wireMove(b, [id], () => openItem(id, true));
   wireBrain(b, [id]);
   // The summary already shows above (cap): the reader starts at the words themselves.
-  $('#reader').innerHTML = md((d.markdown || '').replace(/^---\n[\s\S]*?\n---\n*/, '').replace(/(^|\n)---\n(?:[a-z_]+:[^\n]*\n)+---\n*/gi, '$1').replace(cap ? /^\s*> [^\n]*\n+/ : /$^/, '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, '').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n'));
+  $('#reader').innerHTML = md(dropTitleHeads((d.markdown || '').replace(/^---\n[\s\S]*?\n---\n*/, '').replace(/(^|\n)---\n(?:[a-z_]+:[^\n]*\n)+---\n*/gi, '$1').replace(cap ? /^\s*> [^\n]*\n+/ : /$^/, '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, '').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n'), d.title));
   if (!$('#reader').textContent.trim()) $('#reader-head').hidden = true; // a photo with nothing written: no empty heading
   const text = (d.title + (cap ? '\n' + cap : '') + (d.url ? '\n' + d.url : '')).trim();
   // Send: the phone's own share sheet (iMessage, WhatsApp, Mail…) with the picture attached when there is one.

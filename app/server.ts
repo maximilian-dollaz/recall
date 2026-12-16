@@ -404,7 +404,7 @@ async function process(job: Job, person: Person) {
     const said = [job.notes, whole].filter(Boolean).join("\n\n");
     if (!care && !archive && kind !== "image" && kind !== "video" && said.length >= 120 && (remind.on(person.dir) || await isOwner(person).catch(() => false)))
       sparksFrom(person, slug, finalTitle, said).catch((e) => console.error(`[remind] ${person.id}: ${String(e).slice(0, 200)}`));
-    if (!care && kind !== "image" && kind !== "video") await pieces.queue(person, { id: job.id, slug, title: finalTitle, notes, project: project?.id, who: job.who || undefined, body: whole.slice(0, 1_000_000), engine: engineFor(person.id, job), personal: job.personal, dated: job.dated });
+    if (!care && kind !== "image" && kind !== "video" && Bun.env.RECALL_PIECES === "1") await pieces.queue(person, { id: job.id, slug, title: finalTitle, notes, project: project?.id, who: job.who || undefined, body: whole.slice(0, 1_000_000), engine: engineFor(person.id, job), personal: job.personal, dated: job.dated });
   }
   const itemId = job.keepLocal ? `vault:${job.id}` : slug;
   if ((bringBack || remindWhen) && !care && !archive) await addReminder(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, local: job.keepLocal, saved: today(), due: bringBack, when: remindWhen || undefined });
@@ -549,6 +549,7 @@ async function organizeAll() {
     const pages = projects.scanPages(p.dir).filter((it) => projects.ITEM_SHELVES.test(it.id));
     await organize.backfill(p.dir, pages.filter((it) => !it.project)).catch((e) => console.error(`[organize] backfill ${p.id}: ${String(e).slice(0, 200)}`));
     await organize.prune(p.dir, new Set(pages.map((it) => it.id))).catch(() => {});
+    await cues.wholeItems(p.dir, projects.pieceMap(p.dir)).catch(() => {}); // cards about pieces now ask about the whole item
     { const all = projects.projectsOf(await loadCatalog());
       await cues.pruneOptions(p.dir, new Set(all.map((x) => x.id))).catch(() => {});
       // A project that has its place (in an area, or an area itself) has answered its own "Keep it?".
@@ -711,8 +712,8 @@ async function find(person: Person, q: string) {
   tagHits.forEach((rows) => { const rare = (rows as any[]).length <= 3 ? 1 : 0; for (const p of rows as any[]) { const e = tagCount.get(p.slug) ?? { n: 0, rare: 0, page: p }; e.n++; e.rare += rare; tagCount.set(p.slug, e); } });
   const byTag = [...tagCount.entries()].sort((a, b) => (b[1].rare * 2 + b[1].n) - (a[1].rare * 2 + a[1].n)).map(([slug, e]) => ({ slug, title: e.page.title ?? slug, type: e.page.type, chunk_text: e.page.summary ?? "", score: e.rare * 2 + e.n } as gb.Hit));
   // A piece of a long item answers for its whole item: the result is the item, with the passage that matched (Max, 16 Dec).
-  const all = projects.scanPages(person.dir); const pages = new Map(all.map((it) => [it.id, it]));
-  const whole = (h: gb.Hit): gb.Hit => { const it = pages.get(h.slug); const src = it?.of ? pages.get(it.of) : undefined; return src ? { ...h, slug: src.id, title: src.title } : h; };
+  const pages = new Map(projects.scanPages(person.dir).map((it) => [it.id, it])); const pm = projects.pieceMap(person.dir);
+  const whole = (h: gb.Hit): gb.Hit => { const of = pm.get(h.slug); const src = of ? pages.get(of) : undefined; return src ? { ...h, slug: src.id, title: src.title } : of ? { ...h, slug: of } : h; };
   const seen = new Set<string>(); const lib: gb.Hit[] = [];
   for (const h0 of [...byTag.filter((h) => (h.score ?? 0) >= 2), ...sem, ...byTag, ...kw]) { const h = whole(h0); if (!seen.has(h.slug)) { seen.add(h.slug); lib.push(h); } }
   const local = vaultFor(person.dir).search(stripped, 6);

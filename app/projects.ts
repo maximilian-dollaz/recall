@@ -67,7 +67,7 @@ export async function resolveProject(catalog: Catalog, name: string | undefined)
   const p = await updateCatalog((fresh) => {
     const again = matchProject(fresh, clean) ?? projectsOf(fresh).find((x) => x.id === slugify(clean));
     if (again) return again;
-    const made: Project = { id: slugify(clean), name: clean.replace(/\b\w/g, (c) => c.toUpperCase()), aliases: [] };
+    const made: Project = { id: slugify(clean), name: /[A-Z]/.test(clean) ? clean : clean.replace(/\b\w/g, (c) => c.toUpperCase()), aliases: [] }; // a name typed with capitals keeps them
     (fresh as any).projects = [...projectsOf(fresh), made];
     return made;
   });
@@ -142,6 +142,10 @@ export function matchItems(dir: string, words: string[], kind?: string): Project
   return rare ? pool.filter((it) => has(it, rare.w)) : [];
 }
 export function invalidate(dir: string) { scanCache.delete(dir); }
+// Whole items only (Max, 16 Dec 2026: "Whatever came in, just keep it whole. Don't split it up."). Pieces made
+// before then stay on disk, out of sight: pieceMap says which item each one belongs to.
+const pieceCache = new Map<string, Map<string, string>>();
+export function pieceMap(dir: string): Map<string, string> { scanPages(dir); return pieceCache.get(dir) ?? new Map(); }
 export function scanPages(dir: string): ProjectItem[] {
   const c = scanCache.get(dir); if (c && Date.now() - c.at < 20_000) return c.items;
   const items: ProjectItem[] = [];
@@ -160,9 +164,12 @@ export function scanPages(dir: string): ProjectItem[] {
   for (const it of items) { if (!it.of) continue;
     const src = byId.get(it.of) ?? items.find((x) => !x.of && (x.id.endsWith("/" + it.of) || it.of!.endsWith("/" + x.id.split("/").pop())));
     if (src) { it.of = src.id; it.kind = src.kind; if (src.tags.includes("meeting") && !it.tags.includes("meeting")) it.tags.push("meeting"); } }
-  items.sort((a, b) => b.saved.localeCompare(a.saved) || b.id.localeCompare(a.id));
-  scanCache.set(dir, { at: Date.now(), items });
-  return items;
+  const map = new Map<string, string>(); for (const it of items) if (it.of) map.set(it.id, it.of);
+  pieceCache.set(dir, map);
+  const whole = items.filter((it) => !it.of);
+  whole.sort((a, b) => b.saved.localeCompare(a.saved) || b.id.localeCompare(a.id));
+  scanCache.set(dir, { at: Date.now(), items: whole });
+  return whole;
 }
 
 // ── Starting projects ────────────────────────────────────────────────────────

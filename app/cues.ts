@@ -94,6 +94,21 @@ export async function settleProject(dir: string, id: string, name: string) {
   if (!peek(dir).some(hit)) return;
   await change(dir, (cues) => cues.filter((c) => !hit(c)));
 }
+/** Cards that named pieces of a long item name the item itself, once each; the count in the question follows. */
+export async function wholeItems(dir: string, pieceOf: Map<string, string>) {
+  if (!peek(dir).some((c) => pieceOf.has(c.item) || (c.items ?? []).some((i) => pieceOf.has(i)))) return;
+  await change(dir, (cues) => {
+    const out: Cue[] = [];
+    for (const c of cues) {
+      const item = pieceOf.get(c.item) ?? c.item;
+      if (c.kind === "check" && out.some((x) => x.kind === "check" && x.item === item)) continue;
+      if (!c.items) { out.push({ ...c, item }); continue; }
+      const items = [...new Set(c.items.map((i) => pieceOf.get(i) ?? i))];
+      out.push({ ...c, item, items, question: c.question.replace(/^\d+ (saves?|meetings?)\b/, (_m, w) => `${items.length} ${items.length === 1 ? w.replace(/s$/, "") : w.replace(/s?$/, "s")}`) });
+    }
+    return out;
+  });
+}
 /** Drop any cue about an item (it was deleted, moved or answered elsewhere). */
 export async function forget(dir: string, item: string) {
   if (!peek(dir).some((c) => c.item === item)) return;
