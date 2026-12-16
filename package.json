@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "app": "bun run app/server.ts"
+    "app": "bun run app/server.ts",
+    "qa": "cd qa && playwright test"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
@@ -12,5 +13,9 @@
     "mammoth": "^1.9.0",
     "turndown": "^7.2.0",
     "web-push": "3.6.7"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.11.0",
+    "@playwright/test": "1.63.0"
   }
 }

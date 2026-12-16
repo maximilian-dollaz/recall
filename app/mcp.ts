@@ -90,7 +90,9 @@ const TOOLS = [
       format: { type: "string", enum: ["markdown", "html", "text"], description: "What content is (default markdown). An HTML artifact is html." },
       url: { type: "string", description: "A link to save with it, if there is one (a published artifact's link, a source)." },
       personal: { type: "boolean", description: "true for the person's own voice notes, journal entries and reflections: filed into their projects, never shown to their team or the Company Brain, and never held to ask Private or Shareable." },
-      date: { type: "string", description: "The day it was said or written, as YYYY-MM-DD, when that was before today (an old voice note or transcript). It is filed on that day and brings back no reminders." } }, required: ["note"] }, annotations: { readOnlyHint: false, destructiveHint: false } },
+      date: { type: "string", description: "The day it was said or written, as YYYY-MM-DD, when that was before today (an old voice note or transcript). It is filed on that day and brings back no reminders." },
+      meeting: { type: "object", description: "Set this when content is a meeting's transcript or notes (pasted from a phone, a notetaker, an email). It is then filed as a meeting and shared with the person's company team like their recorded meetings.",
+        properties: { title: { type: "string", description: "The meeting's name, as in the calendar or notetaker." }, date: { type: "string", description: "The day it happened, YYYY-MM-DD." }, app: { type: "string", description: "Where it came from, like Granola, Otter, Fathom or Voice Memos." } }, required: ["title"] } }, required: ["note"] }, annotations: { readOnlyHint: false, destructiveHint: false } },
   { name: "waiting_on_me", description: "What Recall's own agents are waiting on the person for: each run's question and options, plus runs still working. Answer one with answer_agent.",
     inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
   { name: "start_agent", description: "Hand a piece of work to one of Recall's own agents (research, feasibility, drafts, finding people). It works on its own and stops at the first judgment call with one question for the person.",
@@ -162,6 +164,8 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
         f.append("files", new File([content], `${name}.${ext}`, { type: ext === "html" ? "text/html" : ext === "txt" ? "text/plain" : "text/markdown" }));
         f.set("title", title);
       }
+      const m = (args.meeting && typeof args.meeting === "object" ? args.meeting : null) as Record<string, unknown> | null;
+      if (m && str(m.title, 160)) { f.set("meeting", "1"); f.set("meeting_title", str(m.title, 160)); f.set("meeting_date", str(m.date, 10)); f.set("meeting_app", str(m.app, 40)); }
       const r = await inner("/api/save", { method: "POST", form: f });
       if (r.status !== 200 || r.body?.error) return text(`Not saved: ${r.body?.error ?? r.status}`, true);
       return text({ saved: true, id: r.body?.id ? `pending:${r.body.id}` : undefined, note: "Recall's librarian is filing it now." });
@@ -190,6 +194,7 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
 
 // What every connected app is told (Claude reads this): Recall is the person's memory, and finished work gets offered a home.
 export const INSTRUCTIONS = `Recall is this person's memory: everything they saved, and every meeting they recorded. Search it before asking them something it may already hold.
+When they paste a meeting's transcript or notes and ask to save it, call save_to_recall with the whole text in content and meeting set (its title, date and app), so it is filed as a meeting.
 If they're on a company team, the Company Brain is the team's shared memory: everyone's meetings and what they chose to share. Use search_company, read_company_item and company_meetings for anything about the team, the company or what others are working on. It is read-only.
 When you finish something they may want to keep (an artifact, a document, a plan, a decision, a useful piece of code or research), ask once in a short line at the end: "Save this to Recall?" Don't ask again for the same thing, and don't ask for small talk or quick answers. On yes, call save_to_recall with the whole piece of work in content (word for word, never a summary), a title, and a one-line note on what it is and what it's for. Recall files it into the right project by itself, so don't ask where it should go.
 Never say something was saved or answered unless the tool said so.`;
