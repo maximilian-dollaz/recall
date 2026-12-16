@@ -13,6 +13,7 @@ export function scopeFor(source: string): Scope { return source === "default" ? 
 
 const cached = new Map<string, { auth: string; at: number }>();
 async function auth(client: string): Promise<string> {
+  if (process.env.GBRAIN_TEST_AUTH) return process.env.GBRAIN_TEST_AUTH; // the UI test rig's stand-in library (qa/fake-brain.ts)
   const c = cached.get(client);
   if (c && Date.now() - c.at < 5 * 60_000) return c.auth;
   const proc = Bun.spawn([join(ROOT, "bin/gbrain-mcp-headers"), client], { stdout: "pipe", stderr: "pipe" });
