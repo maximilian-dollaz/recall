@@ -1683,6 +1683,10 @@ function openTeamItem(it, back) {
 }
 // Photos show as a picture; videos play in place (frame from the server as the poster).
 const VISUAL = /\.(png|jpe?g|gif|webp|heic|mp4|mov|m4v|webm)$/i, VIDEO = /\.(mp4|mov|m4v|webm)$/i;
+const AUDIO = /\.(caf|m4a|mp3|wav|aac|ogg|opus|aiff)$/i;
+// What the whole text is called on an item page: a voice note or meeting has a transcript, a document its text.
+const textLabel = (d) => (d.files || []).some(f => AUDIO.test(f)) || (d.tags || []).includes('meeting') || /^Meeting from|voice note/i.test(d.markdown || '') ? 'Transcript' : 'Full text';
+const audioHtml = (f) => `<audio controls preload="metadata" src="/files/${encodeURIComponent(f)}" style="width:100%;margin:0 0 12px"></audio>`;
 function mediaHtml(f) {
   const e = encodeURIComponent(f);
   return VIDEO.test(f) ? `<video class="reader-hero" src="/files/${e}" poster="/thumb/${e}" controls playsinline preload="metadata"></video>`
@@ -1695,7 +1699,9 @@ function showFiling(d, my) {
   b.innerHTML = `<div class="crumb"><button id="back">← Back</button></div>
     <h2 style="margin:0 0 10px">${d.local ? '🔒 ' : ''}${esc(d.title)}</h2>
     ${imgs.map(mediaHtml).join('')}
+    ${(d.files || []).filter(f => AUDIO.test(f)).map(audioHtml).join('')}
     <p class="muted" style="margin:0 0 12px">${esc(d.summary)}${d.pending ? ' This page updates by itself.' : ''}</p>
+    ${(d.files || []).filter(f => !VISUAL.test(f) && !AUDIO.test(f)).map(f => `<p style="margin:0 0 12px"><a href="/files/${encodeURIComponent(f)}" target="_blank">Open ${esc(f.split('/').pop())}</a></p>`).join('')}
     <div class="reader" id="reader"></div>`;
   $('#reader').innerHTML = md(d.markdown || '');
   $('#back').onclick = () => { openSeq++; b.innerHTML = ''; loadShelves(); if (qbox.value.trim()) { instant(); doSearch(); } };
@@ -1711,11 +1717,13 @@ async function openItem(id, quiet, passage) {
   const imgs = (d.files || []).filter(f => VISUAL.test(f));
   const said = (d.markdown || '').match(/## Why I saved this\n\n([\s\S]*?)(?:\n\n## |\s*$)/)?.[1]?.trim() || d.from?.quote || '';
   const projName = d.project ? (projectRows.find(p => p.id === d.project)?.name || d.project) : '';
+  const sounds = (d.files || []).filter(f => AUDIO.test(f));
   const others = (d.files || []).filter(f => !imgs.includes(f));
   const cap = caption(d.summary || (d.markdown || '').match(/^> (.+)$/m)?.[1] || '');
   b.innerHTML = `<div class="crumb"><button id="back">← Back</button></div>
     <h2 style="margin:0 0 10px">${d.local ? '🔒 ' : ''}${esc(d.title)}</h2>
     ${imgs.map(mediaHtml).join('')}
+    ${sounds.map(audioHtml).join('')}
     ${said ? `<p class="said">${esc(said)}</p>` : ''}
     ${d.from ? `<p class="muted" style="margin:0 0 12px">From <a href="#" data-item="${esc(d.from.id)}" data-passage="${esc(d.from.quote || '')}" style="color:var(--accent);font-weight:600;text-decoration:none">${esc(d.from.title)}</a></p>` : ''}
     ${projName ? `<p class="muted" style="margin:0 0 12px">For <button class="proj-link" data-proj="${esc(d.project)}" style="all:unset;color:var(--accent);cursor:pointer;font-weight:600">${esc(projName)}</button></p>` : ''}
@@ -1729,16 +1737,18 @@ async function openItem(id, quiet, passage) {
     </div>
     ${cap ? `<p class="muted" style="margin:0 0 12px">${esc(cap)}</p>` : ''}
     ${d.local ? '' : moveRow(d.project)}
+    <h3 class="small muted" id="reader-head" style="margin:16px 0 5px;text-transform:uppercase;letter-spacing:.05em">${textLabel(d)}</h3>
+    <div class="reader" id="reader"></div>
     <details class="more"><summary>Details</summary>
       <div class="chips" style="margin:10px 0">${(d.tags||[]).map(t=>`<span class="chip">${esc(t)}</span>`).join('')}</div>
       ${d.bring_back ? `<div class="muted">Comes back ${esc(plainDate(d.bring_back))}.</div>` : ''}
       <div class="actions"><button id="del" class="danger">Delete</button></div>
-      <div class="reader" id="reader"></div>
     </details>`;
   $('#back').onclick = () => { if (backTo) return backTo(); b.innerHTML = ''; loadShelves(); if (qbox.value.trim()) { instant(); doSearch(); } };
   wireMove(b, [id], () => openItem(id, true));
   wireBrain(b, [id]);
   $('#reader').innerHTML = md((d.markdown || '').replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, ''));
+  if (!$('#reader').textContent.trim()) $('#reader-head').hidden = true; // a photo with nothing written: no empty heading
   const text = (d.title + (cap ? '\n' + cap : '') + (d.url ? '\n' + d.url : '')).trim();
   // Send: the phone's own share sheet (iMessage, WhatsApp, Mail…) with the picture attached when there is one.
   $('#share').onclick = async () => {
@@ -1764,7 +1774,7 @@ async function openItem(id, quiet, passage) {
     const key = (t) => t.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
     const words = key(passage).split(' ').slice(0, 8).join(' ');
     const hit = [...$('#reader').querySelectorAll('p,li,h2,h3')].find(el => key(el.textContent).includes(words));
-    if (hit) { b.querySelector('details.more').open = true; hit.classList.add('hit'); setTimeout(() => hit.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); }
+    if (hit) { hit.classList.add('hit'); setTimeout(() => hit.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); }
   }
 }
 // The Company Brain switch: on, everyone on the team board sees it; off, it leaves (company.ts).

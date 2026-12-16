@@ -94,7 +94,7 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
 }
 
 // ── Save: instant acknowledge, background filing ───────────────────────────
-type Job = { source?: string; id: string; person: string; notes: string; url: string; keepLocal: boolean; remind: string; remindWhen: string; who: string; files: string[]; created: string; attempts?: number; privacyDecided?: boolean; project?: string; batch?: string; title?: string; device?: "phone" | "computer"; company?: boolean };
+type Job = { source?: string; id: string; person: string; notes: string; url: string; keepLocal: boolean; remind: string; remindWhen: string; who: string; files: string[]; created: string; attempts?: number; privacyDecided?: boolean; project?: string; batch?: string; title?: string; device?: "phone" | "computer"; company?: boolean; preview?: string; heldTitle?: string };
 // Behind the person's Google sign-in: fetched from here, these are only ever the sign-in page.
 const SIGNED_IN = /^https:\/\/(docs|drive)\.google\.com\//i;
 
@@ -311,7 +311,9 @@ async function process(job: Job, person: Person) {
   const lessons = guess ? teach.lessons(person.dir, `${job.title ?? ""} ${notes} ${body.slice(0, 3000)}`, names) : "";
   const filing = await fileItem({ notes, text: body.slice(0, 6000), filename: job.files[0] ? nameFor(job.files[0]) : undefined, url: job.url || undefined, kind, lessons, guess }, catalog);
   if (filing.sensitive && !job.keepLocal && !job.privacyDecided) {
-    // Looks personal and nobody said: wait, unsorted, until the person chooses.
+    // Looks personal and nobody said: wait, unsorted, until the person chooses. The text read so far goes with it, so
+    // the card opens to the whole transcript or document while it waits (Max, 16 Dec: read every tile in Clarify).
+    job.preview = body; job.heldTitle = filing.title;
     await Bun.write(join(cues.heldDir(person.dir), `${job.id}.json`), JSON.stringify(job));
     await cues.add(person.dir, { kind: "privacy", item: job.id, title: filing.title, snippet: filing.summary, thumb: job.files.map((f) => f.replace(ROOT + "/", "")).find((f) => VISUAL.test(f)),
       question: "This looks personal. Keep it private, or okay to share?", options: [{ id: "private", label: "Private" }, { id: "shareable", label: "Shareable" }] });
@@ -701,9 +703,9 @@ async function item(person: Person, id: string): Promise<any> {
       if (!existsSync(path)) continue;
       const job: Job = JSON.parse(readFileSync(path, "utf8"));
       const held = folder === "held"; // waiting for Private or Shareable in Clarify
-      return { id, pending: !failed && !held, failed, title: job.title || job.notes.slice(0, 80) || job.url || "New item", shelf: "", tags: [], local: job.keepLocal, state: "idea",
+      return { id, pending: !failed && !held, failed, title: job.heldTitle || job.title || job.notes.slice(0, 80) || job.url || "New item", shelf: "", tags: [], local: job.keepLocal, state: "idea",
         summary: failed ? `The librarian couldn't file this one. It's kept safe; ask ${OWNER_NAME} to look at it.` : held ? "Waiting for your answer in Clarify: Private or Shareable." : "Being filed by the librarian…",
-        markdown: job.notes ? `## Why I saved this\n\n${job.notes}` : "", files: job.files.map((f) => f.replace(ROOT + "/", "")), url: job.url || undefined };
+        markdown: [job.notes ? `## Why I saved this\n\n${job.notes}` : "", job.preview ?? ""].filter(Boolean).join("\n\n"), files: job.files.map((f) => f.replace(ROOT + "/", "")), url: job.url || undefined };
     }
     return null;
   }
