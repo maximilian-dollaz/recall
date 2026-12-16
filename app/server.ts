@@ -429,7 +429,7 @@ async function process(job: Job, person: Person) {
   }
   if (!meeting && project && isNew && !spokenProject && !job.keepLocal && !care && !updating) {
     const others = projects.projectsFor(person.dir, catalog).filter((x) => x.id !== project.id).slice(0, 3);
-    await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: filing.summary, thumb, question: `The librarian started a new project for this: "${project.name}". Keep it?`,
+    await cues.add(person.dir, { kind: "project", item: itemId, title: finalTitle, snippet: filing.summary, thumb, project: project.id, question: `The librarian started a new project for this: "${project.name}". Keep it?`,
       options: [{ id: "keep", label: `Keep "${project.name}"` }, ...others.map((o) => ({ id: `to:${o.id}`, label: `Move to ${o.name}` })), { id: "none", label: "No project" }] });
   }
   if (!meeting && !job.keepLocal && !care && !chosen && !updating) {
@@ -548,6 +548,7 @@ async function organizeAll() {
     const pages = projects.scanPages(p.dir).filter((it) => projects.ITEM_SHELVES.test(it.id));
     await organize.backfill(p.dir, pages.filter((it) => !it.project)).catch((e) => console.error(`[organize] backfill ${p.id}: ${String(e).slice(0, 200)}`));
     await organize.prune(p.dir, new Set(pages.map((it) => it.id))).catch(() => {});
+    await cues.pruneOptions(p.dir, new Set(projects.projectsOf(await loadCatalog()).map((x) => x.id))).catch(() => {});
     await askAreas(p).catch((e) => console.error(`[areas] ${p.id}: ${String(e).slice(0, 200)}`));
     if (organize.waiting(p.dir) < 3) continue;
     const catalog = await loadCatalog();
@@ -578,7 +579,7 @@ const thoughtsTried = (dir: string) => join(dir, "thoughts-tried.json");
 async function thoughtsTick() {
   for (const p of await allPeople()) {
     const tried = new Set(store.read<string[]>(thoughtsTried(p.dir), []));
-    const todo = projects.scanPages(p.dir).filter((it) => projects.ITEM_SHELVES.test(it.id) && !it.thought && !tried.has(it.id) && !["image", "video", "link"].includes(it.kind)).slice(0, 30);
+    const todo = projects.scanPages(p.dir).filter((it) => projects.ITEM_SHELVES.test(it.id) && !it.thought && !tried.has(it.id) && !["image", "video", "link"].includes(it.kind)).slice(0, 40);
     if (!todo.length) continue;
     const scope = gb.scopeFor(p.source);
     const notes = todo.map((it) => { let text = ""; try { text = readFileSync(join(p.dir, `${it.id}.md`), "utf8").replace(/^---[\s\S]*?\n---\n?/, ""); } catch {} return { id: it.id, title: it.title, text: text || it.summary }; });
@@ -593,7 +594,7 @@ async function thoughtsTick() {
     console.log(`[thoughts] ${p.id}: ${Object.keys(kinds.kinds).length} of ${todo.length} notes got a kind (${kinds.answered.length} answered)`);
   }
 }
-setInterval(() => thoughtsTick().catch((e) => console.error(`[thoughts] ${String(e).slice(0, 160)}`)), 5 * 60_000);
+setInterval(() => thoughtsTick().catch((e) => console.error(`[thoughts] ${String(e).slice(0, 160)}`)), 2 * 60_000);
 // Remind: the moments worth living come back to the person's phone (remind.ts). Checked every 5 minutes.
 async function sparksFrom(person: Person, slug: string, title: string, text: string) {
   const date = text.match(/^Date: (\d{4}-\d{2}-\d{2})/m)?.[1] ?? today();
@@ -932,6 +933,7 @@ async function resolveCue(person: Person, id: string, option: string) {
     if (option.startsWith("in:")) await projects.placeIn(pid, option.slice(3));
     else if (option === "own") await projects.placeIn(pid, null);
     else await store.update<string[]>(areaKept(person.dir), [], (l) => [...new Set([...l, pid])]);
+    if (option !== "keep") { const x = projects.projectsOf(await loadCatalog()).find((q) => q.id === pid); if (x) await cues.settleProject(person.dir, pid, x.name); }
     for (const q of await allPeople()) projects.invalidate(q.dir); boards.invalidate();
   } else if (c.kind === "project") {
     // A group question answers for every item in it; "name:" is a project typed or spoken on the card, "new:" one offered.

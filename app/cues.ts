@@ -82,6 +82,16 @@ export async function dropProject(dir: string, id: string) {
   await change(dir, (cues) => cues.filter((c) => c.item !== `move:${id}` && !(c.kind === "check" && c.project === id))
     .map((c) => ({ ...c, options: c.options.filter((o) => o.id !== `to:${id}`) })));
 }
+/** Options that point at a project no longer in the catalog go; a card left with nothing to pick goes too. */
+export async function pruneOptions(dir: string, alive: Set<string>) {
+  const dead = (o: { id: string }) => o.id.startsWith("to:") && !alive.has(o.id.slice(3)) || o.id.startsWith("in:") && !alive.has(o.id.slice(3));
+  if (!peek(dir).some((c) => c.options.some(dead))) return;
+  await change(dir, (cues) => cues.map((c) => ({ ...c, options: c.options.filter((o) => !dead(o)) })).filter((c) => c.options.length > 1 || c.kind === "privacy"));
+}
+/** A project's own questions ("Keep it?") once it has been given a place: placing it answered them. */
+export async function settleProject(dir: string, id: string, name: string) {
+  await change(dir, (cues) => cues.filter((c) => !(c.kind === "project" && !c.item.startsWith("area:") && (c.project === id || c.question.includes(`new project for this: "${name}"`)))));
+}
 /** Drop any cue about an item (it was deleted, moved or answered elsewhere). */
 export async function forget(dir: string, item: string) {
   if (!peek(dir).some((c) => c.item === item)) return;
