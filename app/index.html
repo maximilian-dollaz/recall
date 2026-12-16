@@ -167,7 +167,8 @@
   .mosaic i { border-radius:12px } .mosaic i:first-child { grid-row:auto; grid-column:auto }
   .mosaic.odd i:first-child { grid-row:span 2 }
   .panel.empty { justify-content:flex-end }
-  .panel.empty .ptext { padding:21px } .panel.empty .pname { font-size:1.25rem; white-space:normal }
+  .panel.empty .ptext { padding:21px } .panel.empty .pname { font-size:1.25rem; white-space:normal; overflow-wrap:anywhere }
+  @media (max-width:720px) { .dock.homegrid .panel.empty .ptext { padding:8px } .dock.homegrid .pname { white-space:normal; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical } .dock.homegrid .panel.empty .pname { font-size:1rem } }
   @media (max-width:720px) { .mosaic { grid-auto-columns:minmax(72px,1fr) } }
   /* Home: every project a square, in a grid that fills the screen and scrolls down (Max, 22 Nov). Each square shows
      what's inside: its pictures, then an icon for each note, document, voice note, link or video, then "+N". */
@@ -1611,7 +1612,8 @@ function toast(text, undo = null, ms = 6000) {
 }
 // Move to: every project as one click, or a name typed (a new name makes the project).
 function moveRow(current) {
-  return `<div class="moveto"><span>Move to</span>${projectRows.filter(p => p.id !== current).map(p => `<button data-mv="${esc(p.id)}">${esc(p.name)}</button>`).join('')}<input class="mvname" placeholder="Type a project" aria-label="Project name"></div>`;
+  const all = projectRows.flatMap(p => [p, ...(p.kids || []).map(k => ({ id: k.id, name: `${p.name} › ${k.name}` }))]);
+  return `<div class="moveto"><span>Move to</span>${all.filter(p => p.id !== current).map(p => `<button data-mv="${esc(p.id)}">${esc(p.name)}</button>`).join('')}<input class="mvname" placeholder="Type a project" aria-label="Project name"></div>`;
 }
 function wireMove(root, ids, done) {
   const go = async (project, label) => {
@@ -1883,7 +1885,8 @@ async function loadCues() {
   list.querySelectorAll('.cue [data-open]').forEach(x => { const go = () => openFromClarify(x.dataset.open); x.onclick = go; x.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }; });
   list.querySelectorAll('.cue [data-del]').forEach(btn => btn.onclick = () => deleteCue(btn.closest('.cue')));
   list.querySelectorAll('.cue').forEach(card => { const c = cueRows.find(x => x.id === card.dataset.cue); if (c && c.company !== undefined) wireBrain(card, c.open || []); });
-  list.querySelectorAll('.cue .cname').forEach(f => f.onsubmit = (e) => { e.preventDefault(); const v = f.p.value.trim(); if (v) answerCue(f.closest('.cue'), 'name:' + v); });
+  // A name typed on a "Make it a project?" card keeps the area the card suggested.
+  list.querySelectorAll('.cue .cname').forEach(f => f.onsubmit = (e) => { e.preventDefault(); const v = f.p.value.trim(); if (!v) return; const c = cueRows.find(x => x.id === f.closest('.cue').dataset.cue); const at = (c?.options || []).map(o => o.id).find(o => /^new:.*@/.test(o))?.split('@')[1]; answerCue(f.closest('.cue'), 'name:' + v + (at ? '@' + at : '')); });
 }
 // Open a card's item in the item view (on the Find tab, without loading Find's home); Back returns to Clarify.
 function openFromClarify(id) {

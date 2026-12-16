@@ -9,7 +9,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { updateCatalog, type Catalog } from "./librarian.ts";
 import * as store from "./store.ts";
 
-export type Project = { id: string; name: string; aliases?: string[]; team?: boolean };
+export type Project = { id: string; name: string; aliases?: string[]; team?: boolean; area?: boolean; parent?: string };
 export type ProjectItem = { id: string; title: string; kind: string; thumb?: string; summary: string; saved: string; project?: string; url?: string; files: string[]; notes?: string; key?: string; by?: string; tags: string[]; batch?: string; placed?: string; saved_at?: string; company?: boolean; personal?: boolean };
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "project";
@@ -184,11 +184,26 @@ export function projectsFor(dir: string, catalog: Catalog) {
     row.counts[it.kind] = (row.counts[it.kind] ?? 0) + 1;
     byId.set(it.project, row);
   }
+  // Areas of life (Max, 16 Dec 2026: the lake): a project inside an area counts toward its area, and only the areas
+  // and the projects in no area are tiles on the home. Areas show from the start, even empty.
+  for (const p of projectsOf(catalog)) {
+    if (!p.parent || !known.has(p.parent)) continue;
+    const kid = byId.get(p.id); if (!kid) continue;
+    const a = known.get(p.parent)!;
+    const row = byId.get(a.id) ?? { id: a.id, name: a.name, count: 0, latest: "", first: kid.first, thumbs: [], counts: {} };
+    row.count += kid.count; if (!row.cover && kid.cover) row.cover = kid.cover; if (kid.latest > row.latest) row.latest = kid.latest;
+    if (kid.first && (!row.first || kid.first < row.first)) row.first = kid.first;
+    for (const t of kid.thumbs) if (row.thumbs.length < 12) row.thumbs.push(t);
+    for (const [k, n] of Object.entries(kid.counts)) row.counts[k] = (row.counts[k] ?? 0) + n;
+    byId.set(a.id, row); byId.delete(p.id);
+  }
+  for (const p of projectsOf(catalog)) if (p.area && !byId.has(p.id)) byId.set(p.id, { id: p.id, name: p.name, count: 0, latest: "", first: "", thumbs: [], counts: {} });
   // The project most recently added to comes first; ones untouched for a while drift to the end (Max, 3 Nov,
-  // replacing the 31 Oct "positions never change").
-  const rows = [...byId.values()].sort((a, b) => b.latest.localeCompare(a.latest) || a.name.localeCompare(b.name));
+  // replacing the 31 Oct "positions never change"). Areas lead, in the order they were set.
+  const order = new Map(projectsOf(catalog).filter((p) => p.area).map((p, i) => [p.id, i]));
+  const rows = [...byId.values()].sort((a, b) => (order.get(a.id) ?? 1e9) - (order.get(b.id) ?? 1e9) || b.latest.localeCompare(a.latest) || a.name.localeCompare(b.name));
   // Starting projects with nothing in them yet still show, after the ones that have items.
-  for (const id of starters(dir)) if (!byId.has(id) && known.has(id)) rows.push({ id, name: known.get(id)!.name, count: 0, latest: "", first: "", thumbs: [], counts: {} });
+  for (const id of starters(dir)) if (!byId.has(id) && known.has(id) && !known.get(id)!.parent && !rows.some((r) => r.id === id)) rows.push({ id, name: known.get(id)!.name, count: 0, latest: "", first: "", thumbs: [], counts: {} });
   return rows;
 }
 
@@ -220,8 +235,23 @@ export function topicGroups(p: Project, items: ProjectItem[]) {
   return groups;
 }
 
+export const childrenOf = (catalog: Catalog, id: string) => projectsOf(catalog).filter((x) => x.parent === id);
+
 export async function projectView(dir: string, catalog: Catalog, id: string) {
   const p = projectsOf(catalog).find((x) => x.id === id) ?? { id, name: id, aliases: [] };
+  const kids = childrenOf(catalog, id);
+  if (kids.length || (p as Project).area) {
+    // An area: its projects are the streams (one group each, with their own topics inside), then what sits in the
+    // area itself. Opening a project inside it works as before.
+    const all = scanPages(dir);
+    const own = all.filter((it) => it.project === id);
+    const groups: any[] = kids.map((k) => { const its = all.filter((it) => it.project === k.id); return { id: `p:${k.id}`, name: k.name, project: k.id, items: its.map((i) => i.id), children: its.length >= 5 ? topicGroups(k, its).filter((g) => g.id !== "all").map((g) => ({ ...g, id: `p:${k.id}:${g.id}` })) : [] }; }).filter((g) => g.items.length);
+    if (own.length) groups.push({ id: "loose", name: groups.length ? `Just ${p.name}` : "Everything", items: own.map((i) => i.id) });
+    const items = [...own, ...all.filter((it) => kids.some((k) => k.id === it.project))];
+    const counts: Record<string, number> = {};
+    for (const it of items) counts[it.kind] = (counts[it.kind] ?? 0) + 1;
+    return { project: p, items, counts, groups, pack: pack(p, items), area: true, projects: kids.map((k) => ({ id: k.id, name: k.name })) };
+  }
   const items = scanPages(dir).filter((it) => it.project === id);
   const counts: Record<string, number> = {};
   for (const it of items) counts[it.kind] = (counts[it.kind] ?? 0) + 1;
@@ -282,4 +312,41 @@ export async function renameProject(id: string, name: string): Promise<{ project
     p.name = clean;
     return { project: p };
   });
+}
+
+// ── Areas of life ────────────────────────────────────────────────────────────
+// The lake (Max, 16 Dec 2026): saves are droplets, projects the streams, areas the rivers. An area is a project marked
+// area: true; a project in it names it as parent. Set by the owner (tools/areas.ts); the sorter files into either.
+export async function setAreas(names: string[], place: Record<string, string> = {}): Promise<Project[]> {
+  return updateCatalog((fresh) => {
+    const list = projectsOf(fresh);
+    const out: Project[] = [];
+    for (const raw of names) {
+      const name = cleanName(raw); if (name.length < 2) continue;
+      let p = list.find((x) => same(x, name));
+      if (!p) { let id = slugify(name); for (let n = 2; list.some((x) => x.id === id); n++) id = `${slugify(name).slice(0, 36)}-${n}`; p = { id, name, aliases: [] }; list.push(p); }
+      p.area = true; delete p.parent; out.push(p);
+    }
+    // Areas first, in the order given; then everything else as it was.
+    const rest = list.filter((x) => !out.includes(x));
+    for (const [proj, area] of Object.entries(place)) {
+      const a = out.find((x) => same(x, area)) ?? list.find((x) => x.area && same(x, area));
+      const p = list.find((x) => x.id === proj || same(x, proj));
+      if (a && p && p !== a && !p.area) p.parent = a.id;
+    }
+    (fresh as any).projects = [...out, ...rest];
+    return out;
+  });
+}
+/** "Spiritual evolution › Faith and surrender": how the sorter and Clarify name a project inside an area. */
+export function fullName(catalog: Catalog, p: Project): string {
+  const a = p.parent ? projectsOf(catalog).find((x) => x.id === p.parent) : undefined;
+  return a ? `${a.name} › ${p.name}` : p.name;
+}
+/** Make a project inside an area (a suggestion from the pool), or reuse it. */
+export async function createIn(catalog: Catalog, name: string, areaId?: string): Promise<Project | undefined> {
+  const p = await resolveProject(catalog, name); if (!p) return undefined;
+  const area = areaId ? projectsOf(catalog).find((x) => x.id === areaId && x.area) : undefined;
+  if (area && !p.area && !p.parent) await updateCatalog((fresh) => { const q = projectsOf(fresh).find((x) => x.id === p.id); if (q && !q.parent) q.parent = area.id; });
+  return p;
 }

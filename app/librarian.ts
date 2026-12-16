@@ -169,7 +169,10 @@ export async function file(input: { notes: string; text?: string; filename?: str
   const shelves = catalog.shelves.map((s) => `- ${s.id}: ${s.description}`).join("\n");
   const recent = catalog.corrections.slice(-12).map((c) => `- moved ${c.slug} from ${c.from} to ${c.to}`).join("\n");
   const body = (input.text ?? "").slice(0, 6000);
-  const projects = (catalog.projects ?? []).map((p) => [p.name, ...(p.aliases ?? [])].join(" / ")).join("; ");
+  // Areas of life and the projects inside them (the lake): "Spiritual evolution (area)", "Spiritual evolution › Faith".
+  const all = (catalog.projects ?? []) as { id: string; name: string; aliases?: string[]; area?: boolean; parent?: string }[];
+  const areaOf = (id?: string) => all.find((x) => x.id === id)?.name;
+  const projects = all.map((p) => `${p.parent && areaOf(p.parent) ? `${areaOf(p.parent)} › ` : ""}${[p.name, ...(p.aliases ?? [])].join(" / ")}${p.area ? " (area of life)" : ""}`).join("; ");
   const prompt = `You are the librarian for one person's private library. File the item below.
 
 Known projects (the businesses, physical spaces and initiatives the owner's items are for): ${projects || "(none yet)"}
@@ -190,7 +193,7 @@ ${TITLE_RULE}
 - "people" is for notes about someone the owner knows or deals with (what they said, what was promised). A photo of a poster, article or artwork that happens to name its author is NOT a people item; file it as inspiration or reference. An organization as the subject goes to "companies".
 - If the owner's note says nothing useful (e.g. "test", "saving this"), file by what the item itself is.
 - Tags are topics, not shelf names. ALWAYS include as tags: every person named (first name is fine), every place or address, every named thing (a shop, an event, a product), and the two or three most vivid phrases a person would remember this by. Up to 8 tags.
-- PROJECT: if the owner's notes (or the item itself) say which business, physical space, event or initiative this is FOR ("for Elemental", "the Zero Proof bar", "Frequency lounge"), put that name in "project". Use the known project's exact name when it is the same place; otherwise the name as the owner said it.${input.guess ? `
+- PROJECT: if the owner's notes (or the item itself) say which business, physical space, event or initiative this is FOR ("for Elemental", "the Zero Proof bar", "Frequency lounge"), put that name in "project". Use the known project's exact name when it is the same place (only its own name, the part after "›"); otherwise the name as the owner said it. Areas of life are projects too: when a save belongs to an area but to none of the projects inside it, give the area's name.${input.guess ? `
 - When nothing names a project, still pick the KNOWN project this most likely belongs to, judging by what it is about and by the owner's own sorting above, if any (what each project means to them, and where they put items like this one), and say how sure you are in "project_confidence" (0..1). The owner checks every guess and Recall learns from it, so an honest low number is better than a confident wrong one. Omit "project" when no known project fits.` : ` Omit "project" when nothing is named. Never guess a project from a tag or the picture alone.`}
 - For a photo: the title names the main object and its look ("Middle Eastern patterned throw pillow"), tags are the objects, materials, colours, styles and the room or space; the summary says what it is and what the owner wants it for. Never use words like "image", "photo", "analysis", "description" in the title.
 

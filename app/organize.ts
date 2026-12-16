@@ -42,7 +42,8 @@ export async function organize(dir: string, catalog: Catalog): Promise<number> {
   // Each known project with a few of its items' titles: a name alone ("Upside") doesn't say a voice-agent note belongs there.
   const filed = projects.scanPages(dir).filter((it) => it.project);
   const known = projects.projectsOf(catalog).map((p) => { const t = filed.filter((it) => it.project === p.id).slice(0, 5).map((it) => it.title);
-    return `- ${p.id}: ${[p.name, ...(p.aliases ?? [])].join(" / ")}${t.length ? ` (holds e.g.: ${t.join("; ")})` : ""}`; }).join("\n");
+    return `- ${p.id}: ${p.area ? "AREA OF LIFE " : ""}${projects.fullName(catalog, p)}${(p.aliases ?? []).length ? ` / ${p.aliases!.join(" / ")}` : ""}${t.length ? ` (holds e.g.: ${t.join("; ")})` : ""}`; }).join("\n");
+  const areas = projects.projectsOf(catalog).filter((p) => p.area);
   const lines = batch.map((x) => `- ${x.id} | ${x.title} | ${x.summary.slice(0, 160)} | ${x.tags.slice(0, 6).join(", ")}${x.hint ? ` | maybe: ${x.hint}` : ""}`).join("\n");
   const raw = await chat([{ role: "user", content: `These are saves from one person's library (voice notes, notes, meetings, documents) that are not in a project yet. Find what keeps coming up, and group the ones that belong together.
 
@@ -59,14 +60,15 @@ ${lines}
 
 Rules:
 - Put a save in a group only when its title or summary clearly points to that project or theme. Leave everything else out; it waits for later.
-- Use a known project when the saves are about it: set "existing" to its id.
+- Use a known project when the saves are about it: set "existing" to its id.${areas.length ? `
+- The owner's life has these AREAS (the rivers; each new project is a stream that flows into one): ${areas.map((a) => `${a.id} (${a.name})`).join(", ")}. Every new project names the area it belongs in, in "area". Saves that belong to an area but to no particular project inside it go to the area itself ("existing" = the area's id).` : ""}
 - Otherwise name the new project 1 to 4 words, in the person's own terms.
 - A new project needs at least 3 saves, or 2 that both name it outright. A known project can take 1.
 - Prefer a few strong groups over many thin ones. A save goes in one group at most.
 - One group per project: never two names for the same thing ("Phone Booth Voice Agent" and "Phone Booth Startup" are one project). Close themes of the same area of life ("Faith", "Spiritual growth", "Consciousness and spirit") are one project too; finer distinctions form inside it later.
 
-Reply with JSON only: {"groups": [{"name": "<project name>", "existing": "<known project id or null>", "items": ["<save id>", ...], "why": "<one short line: what these saves share>"}]}` }], { json: true, model: DEEP_MODEL, max_tokens: 8000 });
-  let groups: { name?: string; existing?: string | null; items?: string[]; why?: string }[] = [];
+Reply with JSON only: {"groups": [{"name": "<project name>", "existing": "<known project id or null>", "area": "<area id for a new project, or null>", "items": ["<save id>", ...], "why": "<one short line: what these saves share>"}]}` }], { json: true, model: DEEP_MODEL, max_tokens: 8000 });
+  let groups: { name?: string; existing?: string | null; area?: string | null; items?: string[]; why?: string }[] = [];
   try { groups = JSON.parse(raw).groups ?? []; } catch { groups = []; }
   const ids = new Set(batch.map((x) => x.id)), placed = new Set<string>();
   const word = (list: Loose[]) => list.every((x) => x.meeting) ? ["meeting", "meetings"] : ["save", "saves"];
@@ -79,6 +81,7 @@ Reply with JSON only: {"groups": [{"name": "<project name>", "existing": "<known
     const named = (x: Loose) => name.length >= 4 && `${x.title} ${x.summary}`.toLowerCase().includes(name.toLowerCase());
     const need = members.every((x) => x.meeting) || members.every(named) ? 2 : 3;
     if (!items.length || (!existing && (items.length < need || !name || projects.generic(name)))) continue;
+    const area = !existing && g.area ? areas.find((a) => a.id === g.area) : undefined;
     const titles = members.map((x) => x.title);
     const [one, many] = word(members);
     for (const i of items) {
@@ -87,8 +90,8 @@ Reply with JSON only: {"groups": [{"name": "<project name>", "existing": "<known
         question: `${n} ${n === 1 ? one : many} look like ${n === 1 ? "it belongs" : "they belong"} in ${existing.name}. Move ${n === 1 ? "it" : "them"} there?`,
         options: [{ id: `to:${existing.id}`, label: `Move to ${existing.name}` }, { id: "leave", label: "Leave as is" }] }));
       else await cues.group(dir, `make:${slug(name)}`, i, (n) => ({ title: name, snippet: [g.why, titles.slice(0, 3).join(" · ")].filter(Boolean).join(" — "),
-        question: `${n} ${many} keep coming back to one thing: "${name}". Make it a project?`,
-        options: [{ id: `new:${name}`, label: `Make "${name}"` }, { id: "leave", label: "Leave as is" }] }));
+        question: `${n} ${many} keep coming back to one thing: "${name}"${area ? `, in ${area.name}` : ""}. Make it a project?`,
+        options: [{ id: `new:${name}${area ? `@${area.id}` : ""}`, label: `Make "${name}"` }, ...(area ? [{ id: `to:${area.id}`, label: `Just ${area.name}` }] : []), { id: "leave", label: "Leave as is" }] }));
     }
     asked++;
   }
