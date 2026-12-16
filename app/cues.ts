@@ -53,6 +53,8 @@ export async function group(dir: string, key: string, item: string, make: (n: nu
   });
 }
 
+/** Names of the new projects suggested and still waiting for an answer (organize.ts adds to them by name). */
+export const openGroups = (dir: string) => load(dir).filter((c) => c.kind === "project" && c.item.startsWith("make:")).map((c) => c.title);
 /** Whether a group question with this key is still waiting. */
 export const hasGroup = (dir: string, key: string) => load(dir).some((c) => c.kind === "project" && c.item === key);
 

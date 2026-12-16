@@ -54,7 +54,7 @@ Not a project: a person's name alone, a kind of save ("voice notes", "weekly syn
 Known projects (id: names):
 ${known || "(none)"}
 
-Saves (id | title | summary | tags | sometimes a project name the person or the librarian floated for it):
+${(() => { const open = cues.openGroups(dir); return open.length ? `Already suggested and waiting for the owner's answer (to add saves to one, use its exact name):\n${open.map((n) => `- ${n}`).join("\n")}\n\n` : ""; })()}Saves (id | title | summary | tags | sometimes a project name the person or the librarian floated for it):
 ${lines}
 
 Rules:
@@ -63,6 +63,7 @@ Rules:
 - Otherwise name the new project 1 to 4 words, in the person's own terms.
 - A new project needs at least 3 saves, or 2 that both name it outright. A known project can take 1.
 - Prefer a few strong groups over many thin ones. A save goes in one group at most.
+- One group per project: never two names for the same thing ("Phone Booth Voice Agent" and "Phone Booth Startup" are one project). Close themes of the same area of life ("Faith", "Spiritual growth", "Consciousness and spirit") are one project too; finer distinctions form inside it later.
 
 Reply with JSON only: {"groups": [{"name": "<project name>", "existing": "<known project id or null>", "items": ["<save id>", ...], "why": "<one short line: what these saves share>"}]}` }], { json: true, model: DEEP_MODEL, max_tokens: 8000 });
   let groups: { name?: string; existing?: string | null; items?: string[]; why?: string }[] = [];
