@@ -81,6 +81,14 @@
   .proposal { margin-top:14px; padding:12px 14px; border:1px dashed var(--lock); border-radius:12px; background:var(--lock-soft) }
   .muted{color:var(--muted)} .status{font-size:.95rem; color:var(--muted); min-height:1.4em; margin-top:8px} .err{color:var(--danger)} .ok{color:var(--accent); font-weight:600}
   .linkline { margin-top:12px; text-align:left; font-size:.95rem } .drop .linkline { background:var(--paper) }
+  /* Record a voice note: one tap starts it, one tap saves it (Max, 15 Dec 2026: "like Granola", no shortcut needed). */
+  .voice { margin-bottom:14px } .voice .rec-go { width:100%; min-height:64px; font-size:1.15rem; border-radius:14px; display:flex; align-items:center; justify-content:center; gap:10px; cursor:pointer; border:1px solid var(--line); background:var(--paper); color:var(--fg) }
+  .voice .rec-go .dot { width:14px; height:14px; border-radius:50%; background:#e5484d; flex:none }
+  .voice .rec-on { display:grid; gap:12px; padding:18px; border:1px solid #e5484d; border-radius:14px; text-align:center }
+  .voice .rec-on .clock { font-size:2.4rem; font-variant-numeric:tabular-nums; letter-spacing:.02em }
+  .voice .rec-on .dot { display:inline-block; width:12px; height:12px; border-radius:50%; background:#e5484d; margin-right:8px; animation:recblink 1.2s infinite }
+  @keyframes recblink { 50% { opacity:.25 } } @media (prefers-reduced-motion: reduce) { .voice .rec-on .dot { animation:none } }
+  .voice .rec-on .stop { min-height:58px; font-size:1.15rem; border-radius:14px }
   .savebar { position:sticky; bottom:0; padding:12px 0 calc(8px + env(safe-area-inset-bottom, 0px)); background:linear-gradient(to top, var(--paper) 70%, transparent); margin-top:14px }
   .primary.big { width:100%; font-size:1.15rem; padding:16px 20px; border-radius:14px }
   .notes-wrap { position:relative } .notes-wrap textarea { padding-right:56px; min-height:150px; max-height:62vh; overflow-y:auto; resize:none }
@@ -475,6 +483,16 @@
   <div id="meetings" class="card connect" hidden><a href="/connect/granola" data-v="granola">Connect Granola</a><a href="/connect/otter" data-v="otter">Connect Otter</a><a href="/connectors" class="all">All connectors</a><span>Your meetings save to Recall on their own.</span><button type="button" class="x" aria-label="Hide">×</button></div>
 
   <section id="save" class="card">
+    <div class="voice" id="voice">
+      <button type="button" class="rec-go" id="rec-go"><span class="dot" aria-hidden="true"></span>Record a voice note</button>
+      <div class="rec-on" id="rec-on" hidden>
+        <div class="clock" id="rec-clock" aria-live="off"><span class="dot" aria-hidden="true"></span>0:00</div>
+        <div class="small muted" id="rec-tip">Talk as long as you like. Keep Recall open: locking the phone or leaving the app stops the recording (what you said so far is kept).</div>
+        <button type="button" class="primary stop" id="rec-stop">Stop and save</button>
+        <button type="button" class="linkbtn" id="rec-cancel">Discard</button>
+      </div>
+      <div class="status" id="rec-status"></div>
+    </div>
     <form id="form">
       <div class="capture" id="capture" hidden>
         <input type="file" id="camera" accept="image/*,video/*" capture="environment" hidden>
@@ -792,6 +810,73 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
   $('#typeinstead').onclick = async () => { await window.recallMic.stop(); box.focus(); };
 })();
 
+
+// ── Record a voice note ──────────────────────────────────────────────────────
+// One tap records, one tap saves. Recall writes out every word (Deepgram), keeps the recording with the note and
+// files it like any other save. The recording is kept on this device (IndexedDB) until Recall has it, so a dropped
+// connection or a closed app never loses a thought: it is sent again the next time Recall opens.
+(() => {
+  const go = $('#rec-go'), on = $('#rec-on'), clock = $('#rec-clock'), st = $('#rec-status');
+  if (!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder) || !window.isSecureContext) { $('#voice').hidden = true; return; }
+  const db = () => new Promise((res, rej) => { const q = indexedDB.open('recall-voice', 1); q.onupgradeneeded = () => q.result.createObjectStore('notes'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+  const keep = async (id, v) => { try { const d = await db(); await new Promise((res) => { const t = d.transaction('notes', 'readwrite'); v ? t.objectStore('notes').put(v, id) : t.objectStore('notes').delete(id); t.oncomplete = res; t.onerror = res; }); } catch {} };
+  const waiting = async () => { try { const d = await db(); return await new Promise((res) => { const out = []; const c = d.transaction('notes').objectStore('notes').openCursor(); c.onsuccess = () => { const k = c.result; if (!k) return res(out); out.push([k.key, k.value]); k.continue(); }; c.onerror = () => res(out); }); } catch { return []; } };
+  let rec = null, stream = null, chunks = [], t0 = 0, tick = null, lock = null, id = '', type = '', done = null;
+  const ext = (t) => /mp4|m4a|aac/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /webm/.test(t) ? 'weba' : 'm4a';
+  const fmt = (ms) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
+  const wake = async () => { try { lock = await navigator.wakeLock?.request('screen'); } catch {} };
+  const ui = (recording) => { go.hidden = recording; on.hidden = !recording; };
+  async function send(key, v) {
+    const fd = new FormData();
+    fd.append('files', new File([v.blob], v.name, { type: v.type || 'audio/mp4' }));
+    const r = await fetch('/api/save', { method: 'POST', body: fd }); const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'not saved (' + r.status + ')');
+    await keep(key, null); return d;
+  }
+  async function stop(save) {
+    if (!rec) return; const r = rec; rec = null;
+    clearInterval(tick); try { lock?.release(); } catch {} lock = null;
+    await new Promise((res) => { if (r.state === 'inactive') return res(); r.onstop = res; try { r.stop(); } catch { res(); } });
+    stream?.getTracks().forEach((t) => t.stop()); stream = null; ui(false);
+    if (!save) { await keep(id, null); st.textContent = 'Discarded.'; setTimeout(() => { st.textContent = ''; }, 3000); return; }
+    const blob = new Blob(chunks, { type }); chunks = [];
+    if (!blob.size) { st.innerHTML = '<span class="err">Nothing was recorded. ' + (/iPhone|iPad/.test(navigator.userAgent) ? 'Allow the microphone: tap aA in the address bar, then Website Settings, then Microphone, Allow.' : 'Allow the microphone for this site, then try again.') + '</span>'; return; }
+    const v = { blob, type, dur: Date.now() - t0, name: `Voice note ${new Date(t0).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/[/:]/g, '.').replace(/,/g, '')}.${ext(type)}`, at: t0 };
+    await keep(id, v);
+    st.textContent = `Sending your ${fmt(v.dur)} voice note…`;
+    try { const d = await send(id, v); $('#status').innerHTML = '<span class="ok">✓ Voice note saved. Recall is writing out every word.</span>'; st.textContent = ''; followSave(d.id); }
+    catch (e) { st.innerHTML = `<span class="err">Not sent yet (${esc(e.message)}). It is kept on this phone and goes the next time Recall opens.</span>`; }
+  }
+  go.onclick = async () => {
+    st.textContent = '';
+    try {
+      try { if (navigator.audioSession) navigator.audioSession.type = 'record'; } catch {}
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+      rec = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 64000 } : undefined);
+      type = rec.mimeType || type || 'audio/mp4';
+      chunks = []; t0 = Date.now(); id = 'v' + t0;
+      rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      // The phone took the microphone away (locked, a call, another app): save what was said.
+      stream.getAudioTracks()[0].onended = () => { if (rec) stop(true); };
+      rec.onerror = () => { if (rec) stop(true); };
+      rec.start(5000); ui(true); wake();
+      clock.innerHTML = '<span class="dot" aria-hidden="true"></span>0:00';
+      tick = setInterval(() => { clock.innerHTML = '<span class="dot" aria-hidden="true"></span>' + fmt(Date.now() - t0); }, 500);
+    } catch (e) { rec = null; stream?.getTracks().forEach((t) => t.stop()); ui(false); st.innerHTML = `<span class="err">Microphone not available: ${esc(e.message || String(e))}</span>`; }
+  };
+  $('#rec-stop').onclick = () => stop(true);
+  $('#rec-cancel').onclick = () => stop(false);
+  // Back from the background with the wake lock gone: ask for it again. Recordings left on this device: send them.
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && rec && !lock) wake(); });
+  addEventListener('pagehide', () => { if (rec) { try { rec.requestData(); } catch {} } });
+  setTimeout(async () => {
+    for (const [k, v] of await waiting()) {
+      if (k === id && rec) continue;
+      try { const d = await send(k, v); $('#status').innerHTML = '<span class="ok">✓ An earlier voice note was sent. Recall is writing it out.</span>'; followSave(d.id); } catch {}
+    }
+  }, 1500);
+})();
 
 $('#form').onsubmit = async (e) => {
   e.preventDefault();

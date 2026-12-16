@@ -16,7 +16,7 @@ import { describeImage } from "./librarian.ts";
 const td = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
 const IMAGE = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".bmp"]);
 const VIDEO = new Set([".mp4", ".mov", ".m4v", ".webm", ".mkv"]);
-const AUDIO = new Set([".caf", ".m4a", ".mp3", ".wav", ".aac", ".ogg", ".opus", ".aiff"]);
+const AUDIO = new Set([".caf", ".m4a", ".weba", ".mp3", ".wav", ".aac", ".ogg", ".opus", ".aiff"]);
 
 // Filing runs one save at a time for everyone, so nothing it waits on may wait forever.
 const PAGE_MS = 20_000;                 // a web page: connect, redirects and the whole body
