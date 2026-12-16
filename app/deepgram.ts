@@ -25,7 +25,7 @@ export const LISTEN_PATH = "/api/listen/ws";
 type Relay = { rate: number; up?: WebSocket; queue: (ArrayBuffer | string)[] };
 export const relay = {
   open(ws: import("bun").ServerWebSocket<Relay>) {
-    const up = new WebSocket(`wss://api.deepgram.com/v1/listen?${PARAMS}&interim_results=true&endpointing=300&encoding=linear16&channels=1&sample_rate=${ws.data.rate}`, { headers: { Authorization: `Token ${key()}` } } as any);
+    const up = new WebSocket(`wss://api.deepgram.com/v1/listen?${PARAMS}&interim_results=true&endpointing=300&no_delay=true&encoding=linear16&channels=1&sample_rate=${ws.data.rate}`, { headers: { Authorization: `Token ${key()}` } } as any);
     up.binaryType = "arraybuffer";
     ws.data.up = up;
     up.onopen = () => { for (const m of ws.data.queue.splice(0)) up.send(m); };

@@ -84,15 +84,14 @@
   /* Record a voice note: one tap starts it, one tap saves it (Max, 15 Dec 2026: "like Granola", no shortcut needed). */
   .voice { margin-bottom:14px } .voice .rec-go { width:100%; min-height:64px; font-size:1.15rem; border-radius:14px; display:flex; align-items:center; justify-content:center; gap:10px; cursor:pointer; border:1px solid var(--line); background:var(--paper); color:var(--fg) }
   .voice .rec-go .dot { width:14px; height:14px; border-radius:50%; background:#e5484d; flex:none }
-  /* The live page: nothing but the words as they're said, a clock, and one button to end (like Granola). */
-  .rec-live { position:fixed; inset:0; z-index:50; background:var(--paper); display:flex; flex-direction:column; padding:calc(14px + env(safe-area-inset-top, 0px)) 18px calc(14px + env(safe-area-inset-bottom, 0px)) }
-  .rec-live .clock { font-size:.95rem; color:var(--muted); font-variant-numeric:tabular-nums; display:flex; align-items:center; gap:8px }
-  .rec-live .clock .dot { width:10px; height:10px; border-radius:50%; background:#e5484d; animation:recblink 1.2s infinite }
-  @keyframes recblink { 50% { opacity:.25 } } @media (prefers-reduced-motion: reduce) { .rec-live .clock .dot { animation:none } }
-  .rec-live .words { flex:1; overflow-y:auto; font-size:1.35rem; line-height:1.5; padding:18px 2px; white-space:pre-wrap; -webkit-overflow-scrolling:touch }
-  .rec-live .words .now { color:var(--muted) } .rec-live .words .hint { color:var(--muted) }
-  .rec-live .end { min-height:62px; font-size:1.2rem; border-radius:14px; width:100% }
-  .rec-live .small { text-align:center; margin-top:8px }
+  /* Recording stays inside the Save tile (Max, 15 Dec: no page over the tile, no colours that change): the button
+     that started it is the button that ends it, and the words fill the tile beneath it, one steady colour. */
+  .voice.on .rec-go { border-color:#e5484d; color:#e5484d; font-weight:600 } .voice.on .rec-go .dot { border-radius:3px }
+  .voice.on ~ form { display:none }
+  .rec-live { display:grid; gap:8px; margin-top:12px }
+  .rec-live .words { min-height:40vh; max-height:56vh; overflow-y:auto; font-size:1.3rem; line-height:1.5; padding:14px 16px; border:1px solid var(--line); border-radius:14px; white-space:pre-wrap; -webkit-overflow-scrolling:touch; color:var(--fg) }
+  .rec-live .words .hint { color:var(--muted) }
+  .rec-live .foot { display:flex; justify-content:space-between; align-items:center; font-size:.9rem; color:var(--muted); font-variant-numeric:tabular-nums }
   .savebar { position:sticky; bottom:0; padding:12px 0 calc(8px + env(safe-area-inset-bottom, 0px)); background:linear-gradient(to top, var(--paper) 70%, transparent); margin-top:14px }
   .primary.big { width:100%; font-size:1.15rem; padding:16px 20px; border-radius:14px }
   .notes-wrap { position:relative } .notes-wrap textarea { padding-right:56px; min-height:150px; max-height:62vh; overflow-y:auto; resize:none }
@@ -503,12 +502,10 @@
 
   <section id="save" class="card">
     <div class="voice" id="voice">
-      <button type="button" class="rec-go" id="rec-go"><span class="dot" aria-hidden="true"></span>Record a voice note</button>
-      <div class="rec-live" id="rec-on" hidden role="dialog" aria-label="Recording a voice note">
-        <div class="clock"><span class="dot" aria-hidden="true"></span><span id="rec-clock">0:00</span></div>
+      <button type="button" class="rec-go" id="rec-go"><span class="dot" aria-hidden="true"></span><span id="rec-label">Record a voice note</span></button>
+      <div class="rec-live" id="rec-on" hidden>
         <div class="words" id="rec-words" aria-live="polite"></div>
-        <button type="button" class="primary end" id="rec-stop">End and save</button>
-        <div class="small muted">Keep Recall open while you talk. <button type="button" class="linkbtn" id="rec-cancel">Discard</button></div>
+        <div class="foot"><span id="rec-clock">0:00</span><button type="button" class="linkbtn" id="rec-cancel">Discard</button></div>
       </div>
       <div class="status" id="rec-status"></div>
     </div>
@@ -848,10 +845,12 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
   let ctx = null, node = null, ws = null, sr = null, heard = '', interim = '', ending = false;
   const ext = (t) => /mp4|m4a|aac/.test(t) ? 'm4a' : /ogg/.test(t) ? 'ogg' : /webm/.test(t) ? 'weba' : 'm4a';
   const fmt = (ms) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
+  const ui = (live) => { on.hidden = !live; $('#voice').classList.toggle('on', live); $('#rec-label').textContent = live ? 'End and save' : 'Record a voice note'; };
   const wake = async () => { try { lock = await navigator.wakeLock?.request('screen'); } catch {} };
   const show = () => {
     const near = words.scrollHeight - words.scrollTop - words.clientHeight < 80;
-    words.innerHTML = heard || interim ? esc(heard) + (interim ? `<span class="now">${heard ? ' ' : ''}${esc(interim)}</span>` : '') : '<span class="hint">Listening…</span>';
+    const t = (heard + (heard && interim ? ' ' : '') + interim).trim();
+    words.innerHTML = t ? esc(t) : '<span class="hint">Listening… talk whenever you\'re ready.</span>';
     if (near) words.scrollTop = words.scrollHeight;
   };
   // Live words, way 1: Deepgram through Recall (the page streams 16-bit sound; Recall passes it on with the key).
@@ -869,6 +868,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
     src.connect(node); node.connect(ctx.destination);
     const open = await new Promise((res) => { sock.onopen = () => res(true); sock.onerror = () => res(false); setTimeout(() => res(false), 4000); });
     if (!open) { try { node.disconnect(); sock.close(); ctx.close(); } catch {} node = ctx = null; log('dg-noopen'); return false; }
+    if (!rec) { try { node.disconnect(); sock.close(); ctx.close(); } catch {} node = ctx = null; return true; } // ended while it connected
     sock.onmessage = (m) => { try { const d = JSON.parse(m.data); if (d.type !== 'Results') return; const t = d.channel?.alternatives?.[0]?.transcript || ''; if (d.is_final) { if (t) heard += (heard ? ' ' : '') + t; interim = ''; } else interim = t; show(); } catch {} };
     sock.onclose = () => { if (ws === sock && rec && !ending) { log('dg-closed'); ws = null; if (SR) liveApple(); } };
     ws = sock;
@@ -902,7 +902,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
     try { sr?.stop(); } catch {} sr = null;
     try { ctx?.close(); } catch {} ctx = node = null;
     stream?.getTracks().forEach((t) => t.stop()); stream = null; rec = null; ending = false;
-    on.hidden = true; document.body.style.overflow = '';
+    ui(false);
     if (!save) { await keep(id, null); st.textContent = 'Discarded.'; setTimeout(() => { st.textContent = ''; }, 3000); return; }
     const blob = new Blob(chunks, { type }); chunks = [];
     if (!blob.size) { st.innerHTML = '<span class="err">Nothing was recorded. ' + (/iPhone|iPad/.test(navigator.userAgent) ? 'Allow the microphone: tap aA in the address bar, then Website Settings, then Microphone, Allow.' : 'Allow the microphone for this site, then try again.') + '</span>'; return; }
@@ -914,7 +914,9 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
     catch (e) { st.innerHTML = `<span class="err">Not sent yet (${esc(e.message)}). It is kept on this phone and goes the next time Recall opens.</span>`; }
   }
   go.onclick = async () => {
-    if (rec) return; st.textContent = ''; heard = interim = '';
+    if (rec) return stop(true); // the button that started it ends it
+    if (go.dataset.starting) return; go.dataset.starting = '1'; // a second tap while the microphone starts does nothing
+    st.textContent = ''; heard = interim = '';
     const passP = fetch('/api/listen', { method: 'POST' }).then((r) => r.json()).catch(() => ({ off: true })); // asked while the mic starts
     try {
       try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch {} // Safari: let sound processing hear the mic
@@ -928,13 +930,13 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&l
       stream.getAudioTracks()[0].onended = () => { if (rec) stop(true); };
       rec.onerror = () => { if (rec) stop(true); };
       rec.start(5000);
-      on.hidden = false; document.body.style.overflow = 'hidden'; show(); clock.textContent = '0:00'; wake();
+      ui(true); show(); clock.textContent = '0:00'; wake();
       tick = setInterval(() => { clock.textContent = fmt(Date.now() - t0); }, 500);
       if (!(await liveDeepgram(passP)) && rec) liveApple();
       log('start', { type, live: ws ? 'deepgram' : sr ? 'phone' : 'none' });
-    } catch (e) { rec = null; stream?.getTracks().forEach((t) => t.stop()); on.hidden = true; document.body.style.overflow = ''; st.innerHTML = `<span class="err">Microphone not available: ${esc(e.message || String(e))}</span>`; }
+    } catch (e) { rec = null; stream?.getTracks().forEach((t) => t.stop()); ui(false); st.innerHTML = `<span class="err">Microphone not available: ${esc(e.message || String(e))}</span>`; }
+    finally { delete go.dataset.starting; }
   };
-  $('#rec-stop').onclick = () => stop(true);
   $('#rec-cancel').onclick = () => stop(false);
   // Back from the background with the wake lock gone: ask for it again. Recordings left on this device: send them.
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && rec && !lock) wake(); });
