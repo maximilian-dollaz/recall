@@ -10,7 +10,7 @@ import { updateCatalog, type Catalog } from "./librarian.ts";
 import * as store from "./store.ts";
 
 export type Project = { id: string; name: string; aliases?: string[]; team?: boolean; area?: boolean; parent?: string };
-export type ProjectItem = { id: string; title: string; kind: string; thumb?: string; summary: string; saved: string; project?: string; url?: string; files: string[]; notes?: string; key?: string; by?: string; tags: string[]; batch?: string; placed?: string; saved_at?: string; company?: boolean; personal?: boolean ; thought?: string };
+export type ProjectItem = { id: string; title: string; kind: string; thumb?: string; summary: string; saved: string; project?: string; url?: string; files: string[]; notes?: string; key?: string; by?: string; tags: string[]; batch?: string; placed?: string; saved_at?: string; company?: boolean; personal?: boolean ; thought?: string; of?: string };
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "project";
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\b(the|a|an|our|my)\b/g, " ").replace(/\s+/g, " ").trim();
@@ -114,6 +114,7 @@ function parsePage(path: string, slug: string): ProjectItem | null {
     batch: fm.batch ? String(fm.batch) : undefined, placed: fm.placed ? (fm.placed instanceof Date ? fm.placed.toISOString() : String(fm.placed)) : undefined,
     saved_at: fm.saved_at ? (fm.saved_at instanceof Date ? fm.saved_at.toISOString() : String(fm.saved_at)) : undefined,
     company: typeof fm.company === "boolean" ? fm.company : undefined, // the Company Brain switch (company.ts)
+    of: fm.piece_of ? String(fm.piece_of) : undefined,
     thought: fm.thought ? String(fm.thought) : undefined, // the kind of thought (thoughts.ts)
     personal: fm.personal === true ? true : undefined, // the person's own voice notes and reflections: never on a board
   };
@@ -154,6 +155,11 @@ export function scanPages(dir: string): ProjectItem[] {
     }
   };
   walk(dir, "");
+  // A piece of a long item sits in the same section as what it came from (a link's pieces with links, a meeting's with meetings).
+  const byId = new Map(items.map((it) => [it.id, it]));
+  for (const it of items) { if (!it.of) continue;
+    const src = byId.get(it.of) ?? items.find((x) => !x.of && (x.id.endsWith("/" + it.of) || it.of!.endsWith("/" + x.id.split("/").pop())));
+    if (src) { it.kind = src.kind; if (src.tags.includes("meeting") && !it.tags.includes("meeting")) it.tags.push("meeting"); } }
   items.sort((a, b) => b.saved.localeCompare(a.saved) || b.id.localeCompare(a.id));
   scanCache.set(dir, { at: Date.now(), items });
   return items;
