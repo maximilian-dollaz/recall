@@ -558,6 +558,7 @@ async function organizeAll() {
     await organize.backfill(p.dir, pages.filter((it) => !it.project)).catch((e) => console.error(`[organize] backfill ${p.id}: ${String(e).slice(0, 200)}`));
     await organize.prune(p.dir, new Set(pages.map((it) => it.id))).catch(() => {});
     await cues.wholeItems(p.dir, projects.pieceMap(p.dir)).catch(() => {}); // cards about pieces now ask about the whole item
+    { const where = new Map(projects.scanPages(p.dir).map((x) => [x.id, x.project])); await cues.settleMoves(p.dir, (id) => where.get(id)).catch(() => {}); } // already there: nothing to ask
     // Written down once, so the note's own page says where it lives (and "No project" on it sticks).
     for (const it of pages.filter((x) => x.inherited && x.project)) await setItemProject(p, it.id, it.project!, false).catch(() => {});
     await organize.drop(p.dir, pages.filter((it) => it.project).map((it) => it.id)).catch(() => {}); // placed (or placed through its pieces): stops waiting
@@ -613,7 +614,7 @@ async function thoughtsTick() {
       // The words themselves: past an imported file's own header, straight to its transcript when it has one.
       text = text.replace(/(^|\n)---\n(?:[a-z_]+:[^\n]*\n)+---\n*/gi, "$1"); const tr = text.split(/^## Transcript\s*$/m)[1]; if (tr) text = tr;
       text = text.replace(/^(#+ .*|> .*|Saved by .*|Date: .*|## \w+.*)$/gm, "").replace(/\[[\d:]+\]\s*([A-Z]:\s*)?/g, "").replace(/\n{2,}/g, "\n").trim(); } catch {} return { id: it.id, title: it.title, text: text || it.summary }; });
-    const kinds = await usage.withPerson(p.id, () => withEngine({ kind: "claude" }, () => thoughts.classify(notes))).catch((e) => { console.error(`[thoughts] ${p.id}: ${String(e).slice(0, 160)}`); return null; });
+    const kinds = await usage.withPerson(p.id, () => withEngine({ kind: "claude" }, () => thoughts.classify(notes, store.read<{ title: string; kind: string }[]>(join(p.dir, "thought-taught.json"), [])))).catch((e) => { console.error(`[thoughts] ${p.id}: ${String(e).slice(0, 160)}`); return null; });
     if (!kinds) continue;
     for (const [id, k] of Object.entries(kinds.kinds)) {
       const page = await gb.getPage(scope, id).catch(() => null); const content: string = page?.content ?? page?.markdown ?? ""; if (!content.startsWith("---")) continue;
@@ -1007,16 +1008,16 @@ async function setItemProject(person: Person, slug: string, projectId: string | 
 }
 
 /** Move items into a project, named or by id ("" takes them out of any project). A new name makes the project. */
-async function moveToProject(person: Person, ids: string[], to: string) {
+async function moveToProject(person: Person, ids: string[], to: string, teaches = true) {
   if (!ids.length) return json({ error: "Nothing to move." });
   const catalog = await loadCatalog();
   const target = !to.trim() ? null : projects.projectsOf(catalog).find((x) => x.id === to) ?? await projects.resolveProject(catalog, to);
   if (to.trim() && !target) return json({ error: "Say which project." });
-  const own = new Set(projects.scanPages(person.dir).filter((it) => projects.ITEM_SHELVES.test(it.id)).map((it) => it.id));
-  let moved = 0;
-  for (const id of ids.map(String)) { if (!own.has(id)) continue; await setItemProject(person, id, target?.id ?? null); moved++; }
+  const own = new Set(projects.scanPages(person.dir).filter((it) => projects.isSavedItem(it.id)).map((it) => it.id)); // every shelf, personal/ voice notes included
+  let moved = 0; const pages = new Map(projects.scanPages(person.dir).map((x) => [x.id, x])); const before: Record<string, string | null> = {};
+  for (const id of ids.map(String)) { if (!own.has(id)) continue; before[id] = pages.get(id)?.project ?? null; await setItemProject(person, id, target?.id ?? null, teaches); moved++; }
   console.log(`[move] ${person.id}: ${moved} to ${target?.id ?? "no project"}`);
-  return json({ ok: true, moved, project: target ? { id: target.id, name: target.name } : null }, 200);
+  return json({ ok: true, moved, project: target ? { id: target.id, name: target.name } : null, was: before }, 200);
 }
 
 /** "Move all the Buddha artwork to Frequency Wellness": the project it names and the items it means, to confirm. */
@@ -1382,7 +1383,20 @@ const routed = Bun.serve({
     "/api/item": withPerson(async (req, p) => { const r = await item(p, new URL(req.url).searchParams.get("id") ?? ""); return r ? json(r, 200) : json({ error: "not found" }, 404); }),
     "/api/move": { POST: withPerson(async (req, p) => { const b = await req.json(); return move(p, b.id, b.to); }) },
     "/api/item/company": { POST: withPerson(async (req, p) => { const b = await req.json(); return setCompany(p, Array.isArray(b.ids) ? b.ids.map(String) : [], !!b.on); }) },
-    "/api/item/project": { POST: withPerson(async (req, p) => { const b = await req.json(); return moveToProject(p, Array.isArray(b.ids) ? b.ids : [], String(b.project ?? "")); }) },
+    // A kind of thought set by hand (drag a tile onto Realizations): written to the page, and remembered as an example
+    // the classifier follows from then on.
+    "/api/item/thought": { POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({})) as any;
+      const id = String(b.id ?? ""), k = b.thought === null || b.thought === "" ? null : String(b.thought ?? "");
+      if (k !== null && !thoughts.isThought(k)) return json({ error: "Unknown kind of thought." }, 400);
+      const it = projects.scanPages(p.dir).find((x) => x.id === id); if (!it || !projects.isSavedItem(id)) return json({ error: "That save isn't here any more." }, 404);
+      const scope = gb.scopeFor(p.source); const page = await gb.getPage(scope, id).catch(() => null); const content: string = page?.content ?? page?.markdown ?? "";
+      if (!content.startsWith("---")) return json({ error: "Couldn't change that save." }, 409);
+      let md = content.replace(/^(---[\s\S]*?)^thought: *[^\n]*\n/m, "$1"); if (k) md = md.replace(/^(---\n[\s\S]*?)\n---/, `$1\nthought: ${k}\n---`);
+      await gb.putPage(scope, id, md); projects.invalidate(p.dir);
+      if (k) await store.update<{ title: string; kind: string }[]>(join(p.dir, "thought-taught.json"), [], (l) => [...l.filter((x) => x.title !== it.title), { title: it.title, kind: k }].slice(-60));
+      console.log(`[thought] ${p.id}: ${id} -> ${k ?? "none"} (by hand)`);
+      return json({ ok: true, was: it.thought ?? null, thought: k }, 200); }) },
+    "/api/item/project": { POST: withPerson(async (req, p) => { const b = await req.json(); return moveToProject(p, Array.isArray(b.ids) ? b.ids : [], String(b.project ?? ""), !b.undo); }) },
     "/api/move/preview": { POST: withPerson(async (req, p) => { const b = await req.json(); return movePreview(p, String(b.text ?? "")); }) },
     ...visualizeRoutes(withPerson, { queueSave, canSee: canVisualize, chat }),
     ...findRoutes(withPerson, findDeps), // /api/delete (with undo), /api/undelete, /api/trash, /api/recent, /api/duplicates
@@ -1396,7 +1410,9 @@ const routed = Bun.serve({
     "/api/proposal": { POST: withPerson(async (req, p) => { const b = await req.json(); return decideProposal(p, b.name, b.action, b.description); }) },
     "/api/shelves": async () => json(await loadCatalog(), 200),
     "/api/index": withPerson(async (_req, p) => json({ items: await indexFor(p) }, 200)),
-    "/api/projects": withPerson(async (_req, p) => { const cat = await loadCatalog(); return json({ projects: projects.projectsFor(p.dir, cat).map((r) => ({ ...r, shared: boards.isShared(r.id, p.id), area: !!projects.projectsOf(cat).find((q) => q.id === r.id)?.area, kids: projects.childrenOf(cat, r.id).map((k) => ({ id: k.id, name: k.name })) })) }, 200); }),
+    "/api/projects": withPerson(async (_req, p) => { const cat = await loadCatalog(); return json({ projects: projects.projectsFor(p.dir, cat).map((r) => ({ ...r, shared: boards.isShared(r.id, p.id), area: !!projects.projectsOf(cat).find((q) => q.id === r.id)?.area, kids: projects.childrenOf(cat, r.id).map((k) => ({ id: k.id, name: k.name })),
+      // Every place inside this one, at every level, by its full name (for Move to).
+      tree: [r.id, ...projects.descendants(cat, r.id)].map((id) => projects.projectsOf(cat).find((q) => q.id === id)).filter(Boolean).map((q) => ({ id: q!.id, name: projects.fullName(cat, q!) })) })) }, 200); }),
     "/api/share": { POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({})) as any; const r = await share.create(p, String(b.project ?? ""), Array.isArray(b.items) ? b.items.map(String) : null); return json(r, (r as any).error ? 404 : 200); }) },
     "/api/recipients": { GET: withPerson(async (_req, p) => json(share.recipients(p), 200)), POST: withPerson(async (req, p) => json(share.remember(p, await req.json().catch(() => ({}))), 200)) },
     "/api/share/email": { POST: withPerson(async (req, p) => { const b = await req.json().catch(() => ({})) as any; const r = await share.emailLink(p, String(b.token ?? ""), String(b.to ?? "").trim()); return json(r, (r as any).error ? 400 : 200); }) },

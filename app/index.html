@@ -320,6 +320,24 @@
   .moveto { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0 13px } .moveto span { font-size:.85rem; color:var(--muted); margin-right:3px }
   .moveto button { font:inherit; font-size:.85rem; padding:6px 12px; border-radius:999px; border:1px solid var(--line); background:var(--paper); color:var(--fg); cursor:pointer }
   .moveto button:hover { border-color:var(--accent) } .moveto input { flex:1 1 140px; min-width:120px; padding:6px 12px; border-radius:999px; font-size:.85rem }
+  .bd-body [data-i] { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none } .bd-body [data-i].lifted { opacity:.3; transform:scale(.96); transition:opacity .2s, transform .2s }
+  .lift-ghost { position:fixed !important; z-index:90; margin:0 !important; pointer-events:none; box-shadow:0 18px 42px rgba(0,0,0,.35); border-radius:12px; transition:none !important; animation:none !important; will-change:transform; opacity:.96 }
+  body.lifting { cursor:grabbing } body.lifting .bd-close { outline:2px dashed var(--accent); outline-offset:3px }
+  .droptray { position:fixed; left:0; right:0; bottom:0; z-index:80; display:grid; gap:10px; padding:14px max(14px, env(safe-area-inset-left, 0px)) max(14px, env(safe-area-inset-bottom, 0px)); background:#f6f2ea; color:#1f1d19; border-top:1px solid var(--line); box-shadow:0 -12px 32px rgba(0,0,0,.18); -webkit-backdrop-filter:blur(20px); backdrop-filter:blur(20px); transform:translateY(104%); transition:transform .24s ease-out }
+  .droptray.up { transform:none } .droptray { max-height:62vh; overflow:auto }
+  @media (max-height:720px) { .droptray { gap:6px; padding-top:8px } .droptray .dt-h { margin-bottom:3px } .droptray button { padding:6px 11px; font-size:.82rem } .droptray .dt-kinds, .droptray .dt-places { gap:5px } .droptray .dt-places { max-height:18vh } } @media (prefers-color-scheme: dark) { .droptray { background:#14171a; color:#f3eee6 } }
+  .droptray .dt-h { display:block; font-size:.78rem; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); margin-bottom:6px }
+  .droptray .dt-kinds, .droptray .dt-places { display:flex; flex-wrap:wrap; gap:7px } .droptray .dt-places { max-height:28vh; overflow:auto; padding:2px }
+  .droptray button { font:inherit; font-size:.86rem; padding:8px 13px; border-radius:999px; border:1px solid var(--line); background:transparent; color:inherit; cursor:inherit; transition:transform .14s, background .14s, border-color .14s }
+  .droptray .dt-out { border-style:dashed } .drop-on { transform:scale(1.12) !important; border-color:var(--accent) !important; background:var(--accent) !important; color:var(--on-accent, #fff) !important; box-shadow:0 6px 18px rgba(0,0,0,.22) }
+  .springing { animation:spring .65s ease-in-out infinite alternate } @keyframes spring { to { box-shadow:0 0 0 6px color-mix(in srgb, var(--accent) 35%, transparent) } }
+  .panel.drop-on { transform:scale(1.06) !important; background:inherit !important } .droptray.away { transform:translateY(104%) !important }
+  .relabeled { animation:took .5s ease-out; outline:2px solid var(--accent); outline-offset:2px; border-radius:12px }
+  .took { animation:took .32s ease-out } @keyframes took { 50% { transform:scale(1.18) } }
+  @media (prefers-reduced-motion: reduce) { .droptray, .lift-ghost { transition:none !important } .took { animation:none } }
+  .sh-move > summary { list-style:none; cursor:pointer; display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:.88rem; color:#c9c1b6 } .sh-move > summary::-webkit-details-marker { display:none }
+  .sh-move .mvbtn { padding:7px 14px; border-radius:999px; border:1px solid rgba(255,255,255,.22); color:#f3eee6; font-weight:600 } .sh-move[open] .mvbtn, .sh-move > summary:hover .mvbtn { border-color:var(--accent) }
+  .sh-move .mvnow b { color:#f3eee6; font-weight:600 } .sh-move .moveto > span { display:none } .sh-move .moveto { margin-top:10px; max-height:40vh; overflow:auto }
   .sh .moveto button, .sh .moveto input { background:rgba(255,255,255,.06); border-color:rgba(255,255,255,.16); color:#f3eee6 } .sh .moveto span { color:#c9c1b6 }
   .mv { display:grid; gap:13px; margin-top:13px; padding:13px; border-radius:16px; background:rgba(36,31,27,.42); border:1px solid var(--line); -webkit-backdrop-filter:blur(21px); backdrop-filter:blur(21px) }
   .mv-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(120px,1fr)); gap:8px }
@@ -1456,7 +1474,8 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
   el.querySelectorAll('[data-l]').forEach(x => x.onclick = () => { projLens.set(id, x.dataset.l); again(topic); });
   // Your own board: drag a picture or note onto a topic pill and it stays in that topic (the librarian won't move it).
   if (!team) {
-    el.querySelectorAll('.bd-body [data-i]').forEach(c => { c.draggable = !selecting; c.addEventListener('dragstart', (e) => { e.dataTransfer.setData(CARRY, c.dataset.i); e.dataTransfer.effectAllowed = 'copyMove'; }); });
+    el.querySelectorAll('.bd-body [data-i]').forEach(c => { c.draggable = false; });
+    wireLift(el, { project: id, again: () => again(topic), name: d.project.name });
     el.querySelectorAll('.bd-topics [data-t]').forEach(x => { if (!x.dataset.t || x.dataset.t === 'loose') return;
       x.addEventListener('dragover', (e) => { if (!e.dataTransfer.types.includes(CARRY)) return; e.preventDefault(); x.classList.add('drop'); });
       x.addEventListener('dragleave', () => x.classList.remove('drop'));
@@ -1468,6 +1487,7 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
   el.querySelectorAll('[data-w]').forEach(x => x.onclick = () => again(topic, x.dataset.w || null));
   const byId = new Map(d.items.map(it => [it.id, it]));
   el.querySelectorAll('[data-i]').forEach(x => x.onclick = () => {
+    if (Date.now() < (lifting.swallow || 0)) return;
     const it = byId.get(x.dataset.i);
     if (selecting) { if (el.querySelector('.bd-body').dataset.swallow) return; selIds.has(it.id) ? selIds.delete(it.id) : selIds.add(it.id); paintSel(el); return; }
     if (window.Visualize?.isOpen()) { Visualize.addItem(it.id, { title: it.title, kind: it.kind, thumb: it.thumb ? thumb(it.thumb) : undefined }); x.classList.add('added'); setTimeout(() => x.classList.remove('added'), 900); return; }
@@ -1601,7 +1621,7 @@ function paintSel(el) {
 function endSelect(el) {
   selecting = false; selIds.clear(); el.classList.remove('selecting'); el.querySelector('.sel-bar')?.remove(); el.querySelectorAll('#pshare, #pcreate, #premind').forEach(b => b.setAttribute('aria-pressed', 'false'));
   const body = el.querySelector('.bd-body'); if (body) body.onpointerdown = body.onpointermove = body.onpointerup = body.onpointercancel = null;
-  el.querySelectorAll('.bd-body [data-i]').forEach(x => { x.classList.remove('sel'); x.draggable = true; });
+  el.querySelectorAll('.bd-body [data-i]').forEach(x => { x.classList.remove('sel'); x.draggable = false; });
 }
 function startSelect(ctx, mode = 'share') {
   const el = ctx.el; selecting = true; selMode = mode; el.classList.add('selecting');
@@ -1668,6 +1688,144 @@ async function deleteItems(ids, after, restored = null) {
   boardDirty = true; indexRows = null; after?.();
   toast(`Deleted${ids.length > 1 ? ' ' + ids.length : ''}`, r.undo ? async () => { const u = await fetch('/api/undelete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ undo: r.undo }) }).then(r => r.json()).catch(() => ({})); if (u.ok) { boardDirty = true; indexRows = null; (restored ?? after)?.(); } } : null);
 }
+// Drag anything anywhere (Max, 16 Dec): lift a tile in a project (hold it on a phone, drag it with a mouse) and drop it
+// on a kind of thought, a topic, another project, or Out of this project. Every drop teaches the sorter and has Undo.
+const lifting = { on: false };
+document.addEventListener('touchmove', (e) => { if (lifting.on) e.preventDefault(); }, { passive: false });
+function wireLift(el, ctx) { // ctx is reassigned at each lift to the latest paint's
+  const body = el.querySelector('.bd-body'); if (!body) return;
+  body._lift = ctx; if (body.dataset.lift) return; body.dataset.lift = '1'; // wired once; each paint only updates what it's about
+  let st = null;
+  const clear = () => { if (st?.timer) clearTimeout(st.timer); st = null; };
+  body.addEventListener('pointerdown', (e) => {
+    if (selecting || lifting.on || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const tile = e.target.closest('[data-i]'); if (!tile || e.target.closest('.tile-x') || !body.contains(tile)) return;
+    st = { tile, x: e.clientX, y: e.clientY, id: e.pointerId, touch: e.pointerType !== 'mouse' };
+    if (st.touch) st.timer = setTimeout(() => { if (st) lift(st, e.clientX, e.clientY); }, 380);
+  });
+  body.addEventListener('pointermove', (e) => { if (!st || lifting.on) return;
+    const far = Math.hypot(e.clientX - st.x, e.clientY - st.y);
+    if (st.touch) { if (far > 10) clear(); } else if (far > 6) lift(st, e.clientX, e.clientY); });
+  body.addEventListener('pointerup', clear); body.addEventListener('pointercancel', () => { if (!lifting.on) clear(); });
+  body.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-i]')) e.preventDefault(); });
+  function lift(s, x, y) {
+    if (s.timer) clearTimeout(s.timer); st = null; lifting.on = true;
+    const tile = s.tile, r = tile.getBoundingClientRect(), itemId = tile.dataset.i; ctx = body._lift;
+    navigator.vibrate?.(12);
+    const ghost = tile.cloneNode(true); ghost.className += ' lift-ghost'; ghost.removeAttribute('data-i');
+    Object.assign(ghost.style, { width: r.width + 'px', height: r.height + 'px', left: r.left + 'px', top: r.top + 'px' });
+    const dx = x - r.left, dy = y - r.top; document.body.append(ghost); tile.classList.add('lifted');
+    const tray = dropTray(ctx, itemId); document.body.append(tray); document.body.classList.add('lifting');
+    requestAnimationFrame(() => tray.classList.add('up'));
+    let over = null, lx = x, ly = y, raf = 0;
+    const list = tray.querySelector('.dt-places');
+    if (s.touch) try { document.body.setPointerCapture(s.id); } catch {} // a finger keeps being followed even when the board under it closes
+    const find = (px, py) => { const t = document.elementFromPoint(px, py); const hit = t?.closest('[data-dk], [data-dp], .bd-topics.lens [data-l]:not([data-l=""]), .bd-topics [data-t]:not([data-t=""]):not([data-t="loose"]), .bd-close, .panel[data-dock]') || null;
+      return hit && hit.matches('.panel[data-dock]') && (hit.dataset.dock === TEAM || boardEl) ? null : hit; };
+    // Spring-loaded, like folders on a phone (Max, 17 Dec): hold it over Back and you go back to Find, still carrying it;
+    // hold it over a project there and the project opens; drop it on a tile or a project inside.
+    let since = 0;
+    // The finger's own element must stay in the page or the browser ends the touch: it waits off-screen while the board closes.
+    const keep = document.createElement('div'); keep.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;overflow:hidden';
+    const park = () => { if (tile.isConnected && !keep.contains(tile)) { document.body.append(keep); keep.append(tile.closest('.tile-wrap') || tile); } };
+    const spring = () => { if (!over || !since) return; const held = Date.now() - since;
+      if (over.matches('.bd-close') && held > 650) { const b = over; over.classList.remove('drop-on', 'springing'); over = null; since = 0; navigator.vibrate?.(14); park(); b.click(); }
+      else if (over.matches('.panel[data-dock]') && held > 750) { const p = over; over.classList.remove('drop-on', 'springing'); over = null; since = 0; navigator.vibrate?.(14); p.click(); } };
+    // A big tile travels small (it shrinks toward the finger), and smaller still over somewhere to drop, so the target shows.
+    const small = Math.min(1, 240 / r.width); ghost.style.transformOrigin = `${dx}px ${dy}px`;
+    // What's under it is looked at on every frame too, so a target that slides in under a still finger lights up.
+    const look = () => { const t = find(lx, ly); if (t !== over) { over?.classList.remove('drop-on', 'springing'); over = t; over?.classList.add('drop-on'); since = over ? Date.now() : 0; if (over?.matches('.bd-close, .panel[data-dock]')) over.classList.add('springing'); if (over) navigator.vibrate?.(6); } };
+    const move = (e) => { if (e.pointerId !== s.id) return; lx = e.clientX; ly = e.clientY; look();
+      ghost.style.transform = `translate(${lx - dx - r.left}px, ${ly - dy - r.top}px) scale(${over ? small * .45 : small * 1.02}) rotate(-1.5deg)`; ghost.style.opacity = over ? '.7' : '.96'; };
+    // Near the top or bottom of the places list, it scrolls.
+    const tick = () => { look(); spring(); tray.classList.toggle('away', !boardEl || keep.contains(tile)); // carried into another project, that project is where it lands
+      if (!boardEl) { const edge = Math.min(120, innerHeight * .18); if (ly < edge) scrollBy(0, -Math.round(4 + 20 * (1 - ly / edge))); else if (ly > innerHeight - edge) scrollBy(0, Math.round(4 + 20 * (1 - (innerHeight - ly) / edge))); } const b = list.getBoundingClientRect(); if (lx > b.left && lx < b.right) { if (ly > b.top - 4 && ly < b.top + 28) list.scrollTop -= 8; else if (ly > b.bottom - 28 && ly < b.bottom + 4) list.scrollTop += 8; } raf = requestAnimationFrame(tick); };
+    raf = requestAnimationFrame(tick);
+    const end = async (e) => { if (e && e.pointerId !== s.id) return;
+      try { document.body.releasePointerCapture(s.id); } catch {}
+      document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', end); document.removeEventListener('pointercancel', cancel); document.removeEventListener('keydown', esc_);
+      cancelAnimationFrame(raf); lifting.on = false; document.body.classList.remove('lifting'); setTimeout(() => keep.remove(), 400);
+      lifting.swallow = Date.now() + 450; // the release isn't also a tap that opens it
+      let t = e ? find(lx, ly) : null; over?.classList.remove('drop-on', 'springing');
+      // Carried into another project and let go anywhere in it: it lands in that project.
+      if (!t && e && keep.contains(tile) && boardEl) { const bb = boardEl.querySelector('.bd-body'); if (bb?.contains(document.elementFromPoint(lx, ly))) t = bb; }
+      const close = () => { tray.classList.remove('up'); setTimeout(() => tray.remove(), 240); };
+      if (!t && keep.contains(tile)) { ghost.style.setProperty('transition', 'opacity .2s', 'important'); ghost.style.opacity = '0'; setTimeout(() => ghost.remove(), 220); close(); return; } // carried away and let go over nothing: it stays where it was
+      if (!t) { ghost.style.transition = 'transform .24s ease-out'; ghost.style.setProperty('transition', 'transform .24s ease-out', 'important'); ghost.style.transform = 'none'; setTimeout(() => { ghost.remove(); tile.classList.remove('lifted'); }, 250); close(); return; }
+      // Sucked in: it shrinks into what it was dropped on.
+      const b = t.getBoundingClientRect(); t.classList.add('took'); ghost.style.transformOrigin = '50% 50%';
+      ghost.style.setProperty('transition', 'transform .3s cubic-bezier(.5,0,.75,0), opacity .3s', 'important'); ghost.style.transform = `translate(${b.left + b.width / 2 - r.left - r.width / 2}px, ${b.top + b.height / 2 - r.top - r.height / 2}px) scale(.08)`; ghost.style.opacity = '0';
+      setTimeout(() => { ghost.remove(); t.classList.remove('took'); close(); }, 320);
+      await dropOn(t, itemId, tile, ctx);
+    };
+    const cancel = () => end(null);
+    const esc_ = (k) => { if (k.key === 'Escape') cancel(); };
+    document.addEventListener('pointermove', move); document.addEventListener('pointerup', end); document.addEventListener('pointercancel', cancel); document.addEventListener('keydown', esc_);
+    move({ pointerId: s.id, clientX: x, clientY: y });
+  }
+}
+function dropTray(ctx, itemId) {
+  const t = document.createElement('div'); t.className = 'droptray'; t.setAttribute('role', 'dialog'); t.setAttribute('aria-label', 'Drop it on');
+  const places = allPlaces().filter(p => p.id !== ctx.project);
+  t.innerHTML = `<div class="dt-row"><span class="dt-h">Kind of thought</span><div class="dt-kinds">${THOUGHTS.map(([k, n]) => `<button type="button" data-dk="${k}">${esc(n)}</button>`).join('')}</div></div>
+    <div class="dt-row"><span class="dt-h">Move to</span><div class="dt-places"><button type="button" data-dp="" class="dt-out">↩ Out of ${esc(ctx.name)}</button>${places.map(p => `<button type="button" data-dp="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div></div>`;
+  return t;
+}
+// The rest click into place (Max, 17 Dec): every tile slides from where it was to where it lands, and a new one fades in.
+async function settle(body, change) {
+  const box = (x) => x.closest('.tile-wrap') || x, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const before = new Map([...body.querySelectorAll('[data-i]')].map(x => [x.dataset.i, box(x).getBoundingClientRect()]));
+  await change();
+  if (still) return;
+  body.querySelectorAll('[data-i]').forEach(x => { const el = box(x), b = before.get(x.dataset.i);
+    if (!b) return el.animate([{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
+    const a = el.getBoundingClientRect(), dx = b.left - a.left, dy = b.top - a.top;
+    if (Math.abs(dx) > .5 || Math.abs(dy) > .5) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 340, easing: 'cubic-bezier(.2,.8,.2,1)' }); });
+}
+async function dropOn(t, itemId, tile, ctx) {
+  const post = (url, b) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json()).catch(() => ({}));
+  const body = tile.closest('.bd-body') || document.querySelector('.bd-body');
+  // Fresh from the server, never the cached view (which still shows it where it was).
+  // Carried somewhere else (spring-loaded): whatever is on screen now is what refreshes.
+  const away = () => !body.isConnected || !body.contains(tile); // the board it came from is gone, or it was parked
+  const refresh = () => { projCache.delete('m:' + ctx.project);
+    if (!away()) return settle(body, () => ctx.again());
+    if (boardEl && backTo) { const b = boardEl.querySelector('.bd-body'); return b ? settle(b, () => backTo()) : backTo(); }
+    indexRows = null; homeSig = ''; return typeof loadIndex === 'function' ? loadIndex() : null; };
+  // It leaves its old spot the moment it's dropped, and the others close the gap.
+  const leave = () => away() ? null : settle(body, () => { const sec = tile.closest('.bucket'); (tile.closest('.tile-wrap') || tile).remove();
+    const n = sec?.querySelector('h3 span'); if (n) n.textContent = String(Math.max(0, (parseInt(n.textContent) || 1) - 1));
+    if (sec && !sec.querySelector('[data-i]')) sec.remove(); });
+  const failed = (msg) => { toast(msg); refresh(); };
+  const kind = t.dataset.dk || (t.closest('.bd-topics.lens') ? t.dataset.l : '');
+  if (kind) {
+    const name = THOUGHTS.find(([k]) => k === kind)?.[1] || kind, lens = projLens.get(ctx.project) || '';
+    if (lens && lens !== kind) await leave(); else { tile.classList.remove('lifted'); tile.classList.add('relabeled'); setTimeout(() => tile.classList.remove('relabeled'), 900); }
+    const r = await post('/api/item/thought', { id: itemId, thought: kind });
+    if (!r.ok) return failed(r.error || "Couldn't change that. Try again.");
+    refresh(); toast(`Now one of your ${name}`, async () => { await post('/api/item/thought', { id: itemId, thought: r.was }); refresh(); });
+    return;
+  }
+  if (t.dataset.t && !t.dataset.t.startsWith('p:') && !away()) {
+    await leave();
+    const r = await post('/api/topic/move', { project: ctx.project, item: itemId, topic: t.dataset.t });
+    if (!r.ok) return failed("Couldn't move that.");
+    refresh(); return toast(`Moved to ${t.textContent.replace(/\s*\d+\s*$/, '').trim()}`);
+  }
+  // Back (out), a place in the tray, a project on Find, or a project inside an area ("p:<id>" or "p:<id>:<topic>").
+  const current = document.querySelector('.bd-body')?._lift?.project;
+  const to = t.classList.contains('bd-close') ? '' : t.classList.contains('bd-body') ? current || '' : t.dataset.dp ?? t.dataset.dock ?? (t.dataset.t?.startsWith('p:') ? t.dataset.t.split(':')[1] : current) ?? '';
+  if (t.dataset.dock) { const pic = tile.querySelector('img')?.getAttribute('src'); t.classList.add('took'); popInto(t, pic); setTimeout(() => t.classList.remove('took'), 640); }
+  await leave();
+  const r = await post('/api/item/project', { ids: [itemId], project: to });
+  if (!r.ok) return failed(r.error || "Couldn't move that. Try again.");
+  const was = (r.was || {})[itemId] ?? ctx.project;
+  const rows = () => fetch('/api/projects').then(x => x.json()).then(d => { projectRows = d.projects || projectRows; }).catch(() => {});
+  indexRows = null; homeSig = ''; boardDirty = true; rows();
+  const where = r.project ? (allPlaces().find(p => p.id === r.project.id)?.name || r.project.name) : '';
+  refresh();
+  toast(r.project ? `Moved to ${where}` : `Taken out of ${ctx.name}`, async () => { await post('/api/item/project', { ids: [itemId], project: was || '', undo: true }); rows(); homeSig = ''; refresh(); });
+}
 function toast(text, undo = null, ms = 6000) {
   document.querySelector('.toast')?.remove();
   const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status');
@@ -1676,17 +1834,20 @@ function toast(text, undo = null, ms = 6000) {
   document.body.append(t); setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 382); }, ms);
 }
 // Move to: every project as one click, or a name typed (a new name makes the project).
+// Every area and every project inside one, at any depth, by full name ("True Nature › True Nature Media › Art Direction").
+const allPlaces = () => { const seen = new Set(); return projectRows.flatMap(p => p.tree || [{ id: p.id, name: p.name }, ...(p.kids || []).map(k => ({ id: k.id, name: `${p.name} › ${k.name}` }))]).filter(x => !seen.has(x.id) && seen.add(x.id)); };
 function moveRow(current) {
-  const all = projectRows.flatMap(p => [p, ...(p.kids || []).map(k => ({ id: k.id, name: `${p.name} › ${k.name}` }))]);
-  return `<div class="moveto"><span>Move to</span>${all.filter(p => p.id !== current).map(p => `<button data-mv="${esc(p.id)}">${esc(p.name)}</button>`).join('')}<input class="mvname" placeholder="Type a project" aria-label="Project name"></div>`;
+  const here = allPlaces().find(p => p.id === current);
+  return `<div class="moveto"><span>${here ? `Now in <b>${esc(here.name)}</b>. Move to` : 'Move to'}</span>${allPlaces().filter(p => p.id !== current).map(p => `<button data-mv="${esc(p.id)}">${esc(p.name)}</button>`).join('')}${current ? '<button data-mv="">No project</button>' : ''}<input class="mvname" placeholder="Or type a new project" aria-label="Project name"></div>`;
 }
 function wireMove(root, ids, done) {
   const go = async (project, label) => {
     root.querySelectorAll('.moveto button, .moveto input').forEach(x => x.disabled = true);
     const r = await (await fetch('/api/item/project', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids, project }) })).json().catch(() => ({}));
-    if (!r.ok) { root.querySelectorAll('.moveto button, .moveto input').forEach(x => x.disabled = false); return; }
+    if (!r.ok) { root.querySelectorAll('.moveto button, .moveto input').forEach(x => x.disabled = false); toast(r.error || "Couldn't move it. Try again."); return; }
     projectRows = (await (await fetch('/api/projects')).json()).projects || projectRows; indexRows = null;
-    root.querySelector('.moveto').innerHTML = `<span>Moved to ${esc(r.project?.name || label)}.</span>`;
+    const to = r.project ? (allPlaces().find(p => p.id === r.project.id)?.name || r.project.name) : '';
+    root.querySelector('.moveto').innerHTML = `<span>${r.project ? `Moved to ${esc(to || label)}.` : 'Taken out of its project.'}</span>`;
     setTimeout(() => done(r), 640);
   };
   root.querySelectorAll('[data-mv]').forEach(x => x.onclick = () => go(x.dataset.mv, x.textContent));
@@ -1705,6 +1866,7 @@ function boardItem(it, team, full_, thumb) {
     ${full ? `<p class="said">${esc(full)}</p>` : ''}
     <div class="sh-body"></div>
     ${it.url || docs.length ? `<div class="sh-links">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(host(it.url))} ↗</a>` : ''}${docs.map(f => `<a href="${full_(f)}" target="_blank">${esc(f.split('/').pop())}</a>`).join('')}</div>` : ''}
+    ${team ? '' : `<details class="sh-move"><summary><span class="mvbtn">Move to…</span> <span class="mvnow">Now in <b>${esc(allPlaces().find(p => p.id === it.project)?.name || place || 'no project')}</b></span></summary></details>`}
     <button class="sh-more" type="button" aria-expanded="false" aria-label="More"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     <div class="sh-rest" hidden>
       ${sum ? `<p class="cap">${esc(sum)}</p>` : ''}
@@ -1732,7 +1894,6 @@ function boardItem(it, team, full_, thumb) {
     body.querySelectorAll('[data-item]').forEach(x => x.onclick = (e) => e.preventDefault());
   }).catch(() => {});
   arrow.onclick = () => { const open = rest.hidden; rest.hidden = !open; arrow.setAttribute('aria-expanded', String(open)); };
-  if (!team) rest.insertAdjacentHTML('beforeend', moveRow(it.project));
   boardEl.append(sh);
   const ha = sh.querySelector('#shagent'); if (ha) ha.onclick = async () => { if (ha.dataset.run) return openAgents(ha.dataset.run); ha.disabled = true; ha.textContent = 'Handing over…';
     const run = await handToAgent({ kind: 'item', id: it.id }); ha.disabled = false; if (run) { ha.dataset.run = run.id; ha.textContent = 'With an agent. Open'; } else ha.textContent = 'Hand to an agent'; };
@@ -1740,7 +1901,8 @@ function boardItem(it, team, full_, thumb) {
   // so a phone on a slow connection never stares at an empty sheet, and a format the browser can't show keeps the small one.
   sh.querySelectorAll('img[data-full]').forEach(img => { if (!img.dataset.full) return; const big = new Image(); big.onload = () => { img.src = big.src; }; big.src = img.dataset.full; });
   const shut = () => sh.remove();
-  wireMove(sh, [it.id], (r) => { shut(); boardDirty = true; backTo && backTo(); });
+  // The list of places is built when Move to… is opened, so a closed sheet stays light.
+  const mv = sh.querySelector('.sh-move'); if (mv) mv.ontoggle = () => { if (mv.open && !mv.querySelector('.moveto')) { mv.insertAdjacentHTML('beforeend', moveRow(it.project)); wireMove(sh, [it.id], (r) => { shut(); boardDirty = true; homeSig = ''; backTo && backTo(); }); } };
   sh.onclick = (e) => { if (e.target === sh) shut(); };
   sh.querySelector('.bd-close').onclick = shut;
   const more = sh.querySelector('#shmore'); if (more) more.onclick = () => { const back = backTo; closeBoard(); backTo = back; openItem(it.id); };
@@ -1942,7 +2104,7 @@ async function loadCues() {
   const checkHtml = checks.length ? `<div class="checks"><div class="chead"><b>Right place?</b>${checks.length > 1 ? `<button id="all-right">All ${checks.length} are right</button>` : ''}</div><p class="small muted clearn">Recall sorted these itself. Each answer teaches it, and it asks less as it gets them right.${learnLine(true)}</p>${checkGroups(checks, (c) => {
     const pic = c.thumb ? `<img class="cthumb" src="${myThumb(c.thumb)}" alt="">` : `<div class="cthumb">◈</div>`;
     // Move to any area or any project inside one, not just the three the server offered.
-    const every = projectRows.flatMap(p => [{ id: `to:${p.id}`, label: p.name }, ...(p.kids || []).map(k => ({ id: `to:${k.id}`, label: `${p.name} › ${k.name}` }))]).filter(o => o.id !== `to:${c.project}`);
+    const every = allPlaces().map(p => ({ id: `to:${p.id}`, label: p.name })).filter(o => o.id !== `to:${c.project}`);
     const moves = every.length ? [...every, { id: 'none', label: 'No project' }] : c.options.filter(o => o.id !== 'right');
     return `<div class="crow" data-cue="${esc(c.id)}">${pic}<div class="ct"><button data-open="${esc(c.open[0])}" title="${esc(c.snippet || '')}">${esc(c.title)}</button>${(c.where || [])[0] ? whereLine(c.where[0], 'cin') : `<div class="cin">Now in <b>${esc(c.projectName || '')}</b></div>`}</div><div class="cacts"><button class="cbtn ok" data-opt="right">✓ Right</button><button class="cbtn" data-move>Move</button><button class="cbtn cdel" data-del title="Delete: it leaves your Recall (Undo brings it back)">Delete</button></div><div class="cmove" hidden>${moves.map(o => `<button data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}<form><input name="p" placeholder="Or type a project" autocomplete="off" aria-label="Project name"><button type="submit">Use</button></form></div></div>`; })}</div>` : '';
   // One item: the picture and the title open it. A group: the title shows its items, each of which opens.
