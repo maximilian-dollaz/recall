@@ -330,6 +330,9 @@
   .droptray .dt-kinds, .droptray .dt-places { display:flex; flex-wrap:wrap; gap:7px } .droptray .dt-places { max-height:28vh; overflow:auto; padding:2px }
   .droptray button { font:inherit; font-size:.86rem; padding:8px 13px; border-radius:999px; border:1px solid var(--line); background:transparent; color:inherit; cursor:inherit; transition:transform .14s, background .14s, border-color .14s }
   .droptray .dt-out { border-style:dashed } .drop-on { transform:scale(1.12) !important; border-color:var(--accent) !important; background:var(--accent) !important; color:var(--on-accent, #fff) !important; box-shadow:0 6px 18px rgba(0,0,0,.22) }
+  .springing { animation:spring .65s ease-in-out infinite alternate } @keyframes spring { to { box-shadow:0 0 0 6px color-mix(in srgb, var(--accent) 35%, transparent) } }
+  .panel.drop-on { transform:scale(1.06) !important; background:inherit !important } .droptray.away { transform:translateY(104%) !important }
+  .relabeled { animation:took .5s ease-out; outline:2px solid var(--accent); outline-offset:2px; border-radius:12px }
   .took { animation:took .32s ease-out } @keyframes took { 50% { transform:scale(1.18) } }
   @media (prefers-reduced-motion: reduce) { .droptray, .lift-ghost { transition:none !important } .took { animation:none } }
   .sh-move > summary { list-style:none; cursor:pointer; display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:.88rem; color:#c9c1b6 } .sh-move > summary::-webkit-details-marker { display:none }
@@ -1716,21 +1719,38 @@ function wireLift(el, ctx) { // ctx is reassigned at each lift to the latest pai
     requestAnimationFrame(() => tray.classList.add('up'));
     let over = null, lx = x, ly = y, raf = 0;
     const list = tray.querySelector('.dt-places');
-    const find = (px, py) => { const t = document.elementFromPoint(px, py); return t?.closest('[data-dk], [data-dp], .bd-topics.lens [data-l]:not([data-l=""]), .bd-topics [data-t]:not([data-t=""]):not([data-t="loose"]), .bd-close') || null; };
+    if (s.touch) try { document.body.setPointerCapture(s.id); } catch {} // a finger keeps being followed even when the board under it closes
+    const find = (px, py) => { const t = document.elementFromPoint(px, py); const hit = t?.closest('[data-dk], [data-dp], .bd-topics.lens [data-l]:not([data-l=""]), .bd-topics [data-t]:not([data-t=""]):not([data-t="loose"]), .bd-close, .panel[data-dock]') || null;
+      return hit && hit.matches('.panel[data-dock]') && (hit.dataset.dock === TEAM || boardEl) ? null : hit; };
+    // Spring-loaded, like folders on a phone (Max, 17 Dec): hold it over Back and you go back to Find, still carrying it;
+    // hold it over a project there and the project opens; drop it on a tile or a project inside.
+    let since = 0;
+    // The finger's own element must stay in the page or the browser ends the touch: it waits off-screen while the board closes.
+    const keep = document.createElement('div'); keep.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;overflow:hidden';
+    const park = () => { if (tile.isConnected && !keep.contains(tile)) { document.body.append(keep); keep.append(tile.closest('.tile-wrap') || tile); } };
+    const spring = () => { if (!over || !since) return; const held = Date.now() - since;
+      if (over.matches('.bd-close') && held > 650) { const b = over; over.classList.remove('drop-on', 'springing'); over = null; since = 0; navigator.vibrate?.(14); park(); b.click(); }
+      else if (over.matches('.panel[data-dock]') && held > 750) { const p = over; over.classList.remove('drop-on', 'springing'); over = null; since = 0; navigator.vibrate?.(14); p.click(); } };
     // A big tile travels small (it shrinks toward the finger), and smaller still over somewhere to drop, so the target shows.
     const small = Math.min(1, 240 / r.width); ghost.style.transformOrigin = `${dx}px ${dy}px`;
-    const move = (e) => { if (e.pointerId !== s.id) return; lx = e.clientX; ly = e.clientY;
-      const t = find(lx, ly); if (t !== over) { over?.classList.remove('drop-on'); over = t; over?.classList.add('drop-on'); if (over) navigator.vibrate?.(6); }
+    // What's under it is looked at on every frame too, so a target that slides in under a still finger lights up.
+    const look = () => { const t = find(lx, ly); if (t !== over) { over?.classList.remove('drop-on', 'springing'); over = t; over?.classList.add('drop-on'); since = over ? Date.now() : 0; if (over?.matches('.bd-close, .panel[data-dock]')) over.classList.add('springing'); if (over) navigator.vibrate?.(6); } };
+    const move = (e) => { if (e.pointerId !== s.id) return; lx = e.clientX; ly = e.clientY; look();
       ghost.style.transform = `translate(${lx - dx - r.left}px, ${ly - dy - r.top}px) scale(${over ? small * .45 : small * 1.02}) rotate(-1.5deg)`; ghost.style.opacity = over ? '.7' : '.96'; };
     // Near the top or bottom of the places list, it scrolls.
-    const tick = () => { const b = list.getBoundingClientRect(); if (lx > b.left && lx < b.right) { if (ly > b.top - 4 && ly < b.top + 28) list.scrollTop -= 8; else if (ly > b.bottom - 28 && ly < b.bottom + 4) list.scrollTop += 8; } raf = requestAnimationFrame(tick); };
+    const tick = () => { look(); spring(); tray.classList.toggle('away', !boardEl || keep.contains(tile)); // carried into another project, that project is where it lands
+      if (!boardEl) { const edge = Math.min(120, innerHeight * .18); if (ly < edge) scrollBy(0, -Math.round(4 + 20 * (1 - ly / edge))); else if (ly > innerHeight - edge) scrollBy(0, Math.round(4 + 20 * (1 - (innerHeight - ly) / edge))); } const b = list.getBoundingClientRect(); if (lx > b.left && lx < b.right) { if (ly > b.top - 4 && ly < b.top + 28) list.scrollTop -= 8; else if (ly > b.bottom - 28 && ly < b.bottom + 4) list.scrollTop += 8; } raf = requestAnimationFrame(tick); };
     raf = requestAnimationFrame(tick);
     const end = async (e) => { if (e && e.pointerId !== s.id) return;
+      try { document.body.releasePointerCapture(s.id); } catch {}
       document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', end); document.removeEventListener('pointercancel', cancel); document.removeEventListener('keydown', esc_);
-      cancelAnimationFrame(raf); lifting.on = false; document.body.classList.remove('lifting');
+      cancelAnimationFrame(raf); lifting.on = false; document.body.classList.remove('lifting'); setTimeout(() => keep.remove(), 400);
       lifting.swallow = Date.now() + 450; // the release isn't also a tap that opens it
-      const t = e ? find(lx, ly) : null; over?.classList.remove('drop-on');
+      let t = e ? find(lx, ly) : null; over?.classList.remove('drop-on', 'springing');
+      // Carried into another project and let go anywhere in it: it lands in that project.
+      if (!t && e && keep.contains(tile) && boardEl) { const bb = boardEl.querySelector('.bd-body'); if (bb?.contains(document.elementFromPoint(lx, ly))) t = bb; }
       const close = () => { tray.classList.remove('up'); setTimeout(() => tray.remove(), 240); };
+      if (!t && keep.contains(tile)) { ghost.style.setProperty('transition', 'opacity .2s', 'important'); ghost.style.opacity = '0'; setTimeout(() => ghost.remove(), 220); close(); return; } // carried away and let go over nothing: it stays where it was
       if (!t) { ghost.style.transition = 'transform .24s ease-out'; ghost.style.setProperty('transition', 'transform .24s ease-out', 'important'); ghost.style.transform = 'none'; setTimeout(() => { ghost.remove(); tile.classList.remove('lifted'); }, 250); close(); return; }
       // Sucked in: it shrinks into what it was dropped on.
       const b = t.getBoundingClientRect(); t.classList.add('took'); ghost.style.transformOrigin = '50% 50%';
@@ -1751,30 +1771,60 @@ function dropTray(ctx, itemId) {
     <div class="dt-row"><span class="dt-h">Move to</span><div class="dt-places"><button type="button" data-dp="" class="dt-out">↩ Out of ${esc(ctx.name)}</button>${places.map(p => `<button type="button" data-dp="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div></div>`;
   return t;
 }
+// The rest click into place (Max, 17 Dec): every tile slides from where it was to where it lands, and a new one fades in.
+async function settle(body, change) {
+  const box = (x) => x.closest('.tile-wrap') || x, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const before = new Map([...body.querySelectorAll('[data-i]')].map(x => [x.dataset.i, box(x).getBoundingClientRect()]));
+  await change();
+  if (still) return;
+  body.querySelectorAll('[data-i]').forEach(x => { const el = box(x), b = before.get(x.dataset.i);
+    if (!b) return el.animate([{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
+    const a = el.getBoundingClientRect(), dx = b.left - a.left, dy = b.top - a.top;
+    if (Math.abs(dx) > .5 || Math.abs(dy) > .5) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 340, easing: 'cubic-bezier(.2,.8,.2,1)' }); });
+}
 async function dropOn(t, itemId, tile, ctx) {
   const post = (url, b) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json()).catch(() => ({}));
-  const back = () => tile.classList.remove('lifted');
+  const body = tile.closest('.bd-body') || document.querySelector('.bd-body');
+  // Fresh from the server, never the cached view (which still shows it where it was).
+  // Carried somewhere else (spring-loaded): whatever is on screen now is what refreshes.
+  const away = () => !body.isConnected || !body.contains(tile); // the board it came from is gone, or it was parked
+  const refresh = () => { projCache.delete('m:' + ctx.project);
+    if (!away()) return settle(body, () => ctx.again());
+    if (boardEl && backTo) { const b = boardEl.querySelector('.bd-body'); return b ? settle(b, () => backTo()) : backTo(); }
+    indexRows = null; homeSig = ''; return typeof loadIndex === 'function' ? loadIndex() : null; };
+  // It leaves its old spot the moment it's dropped, and the others close the gap.
+  const leave = () => away() ? null : settle(body, () => { const sec = tile.closest('.bucket'); (tile.closest('.tile-wrap') || tile).remove();
+    const n = sec?.querySelector('h3 span'); if (n) n.textContent = String(Math.max(0, (parseInt(n.textContent) || 1) - 1));
+    if (sec && !sec.querySelector('[data-i]')) sec.remove(); });
+  const failed = (msg) => { toast(msg); refresh(); };
   const kind = t.dataset.dk || (t.closest('.bd-topics.lens') ? t.dataset.l : '');
   if (kind) {
-    const name = THOUGHTS.find(([k]) => k === kind)?.[1] || kind;
+    const name = THOUGHTS.find(([k]) => k === kind)?.[1] || kind, lens = projLens.get(ctx.project) || '';
+    if (lens && lens !== kind) await leave(); else { tile.classList.remove('lifted'); tile.classList.add('relabeled'); setTimeout(() => tile.classList.remove('relabeled'), 900); }
     const r = await post('/api/item/thought', { id: itemId, thought: kind });
-    if (!r.ok) { back(); return toast(r.error || "Couldn't change that. Try again."); }
-    ctx.again(); toast(`Now one of your ${name}`, async () => { await post('/api/item/thought', { id: itemId, thought: r.was }); ctx.again(); });
+    if (!r.ok) return failed(r.error || "Couldn't change that. Try again.");
+    refresh(); toast(`Now one of your ${name}`, async () => { await post('/api/item/thought', { id: itemId, thought: r.was }); refresh(); });
     return;
   }
-  if (t.dataset.t) {
+  if (t.dataset.t && !t.dataset.t.startsWith('p:') && !away()) {
+    await leave();
     const r = await post('/api/topic/move', { project: ctx.project, item: itemId, topic: t.dataset.t });
-    if (!r.ok) { back(); return toast("Couldn't move that."); }
-    ctx.again(); return toast(`Moved to ${t.textContent.replace(/\s*\d+\s*$/, '').trim()}`);
+    if (!r.ok) return failed("Couldn't move that.");
+    refresh(); return toast(`Moved to ${t.textContent.replace(/\s*\d+\s*$/, '').trim()}`);
   }
-  const to = t.classList.contains('bd-close') ? '' : t.dataset.dp;
+  // Back (out), a place in the tray, a project on Find, or a project inside an area ("p:<id>" or "p:<id>:<topic>").
+  const current = document.querySelector('.bd-body')?._lift?.project;
+  const to = t.classList.contains('bd-close') ? '' : t.classList.contains('bd-body') ? current || '' : t.dataset.dp ?? t.dataset.dock ?? (t.dataset.t?.startsWith('p:') ? t.dataset.t.split(':')[1] : current) ?? '';
+  if (t.dataset.dock) { const pic = tile.querySelector('img')?.getAttribute('src'); t.classList.add('took'); popInto(t, pic); setTimeout(() => t.classList.remove('took'), 640); }
+  await leave();
   const r = await post('/api/item/project', { ids: [itemId], project: to });
-  if (!r.ok) { back(); return toast(r.error || "Couldn't move that. Try again."); }
+  if (!r.ok) return failed(r.error || "Couldn't move that. Try again.");
   const was = (r.was || {})[itemId] ?? ctx.project;
-  projectRows = (await fetch('/api/projects').then(x => x.json()).catch(() => ({}))).projects || projectRows; indexRows = null; homeSig = ''; boardDirty = true;
+  const rows = () => fetch('/api/projects').then(x => x.json()).then(d => { projectRows = d.projects || projectRows; }).catch(() => {});
+  indexRows = null; homeSig = ''; boardDirty = true; rows();
   const where = r.project ? (allPlaces().find(p => p.id === r.project.id)?.name || r.project.name) : '';
-  ctx.again();
-  toast(r.project ? `Moved to ${where}` : `Taken out of ${ctx.name}`, async () => { await post('/api/item/project', { ids: [itemId], project: was || '', undo: true }); projectRows = (await fetch('/api/projects').then(x => x.json()).catch(() => ({}))).projects || projectRows; homeSig = ''; ctx.again(); });
+  refresh();
+  toast(r.project ? `Moved to ${where}` : `Taken out of ${ctx.name}`, async () => { await post('/api/item/project', { ids: [itemId], project: was || '', undo: true }); rows(); homeSig = ''; refresh(); });
 }
 function toast(text, undo = null, ms = 6000) {
   document.querySelector('.toast')?.remove();
