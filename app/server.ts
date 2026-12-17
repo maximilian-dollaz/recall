@@ -568,7 +568,7 @@ async function organizeAll() {
       for (const x of all.filter((q) => q.parent || q.area)) await cues.settleProject(p.dir, x.id, x.name).catch(() => {}); }
     await askAreas(p).catch((e) => console.error(`[areas] ${p.id}: ${String(e).slice(0, 200)}`));
     // Each loose note on its own first (zero gaps): placed where it clearly fits, with a "Right place?" to confirm.
-    { const cat = await loadCatalog(); const loose = projects.scanPages(p.dir).filter((it) => projects.isSavedItem(it.id) && !it.project && !organize.isAside(p.dir, it.id));
+    { const cat = await loadCatalog(); const loose = projects.scanPages(p.dir).filter((it) => projects.isSavedItem(it.id) && !it.project && !it.unplaced && !organize.isAside(p.dir, it.id)); // taken out by hand: not put back
       const placed = loose.length ? await usage.withPerson(p.id, () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.place(p.dir, cat, loose))).catch((e) => { console.error(`[place] ${p.id}: ${String(e).slice(0, 200)}`); return []; }) : [];
       const back = new Set<string>();
       for (const x of placed) { const it = loose.find((q) => q.id === x.id); const pr = projects.projectsOf(cat).find((q) => q.id === x.project); if (!it || !pr) continue;
@@ -992,7 +992,9 @@ async function setItemProject(person: Person, slug: string, projectId: string | 
   const scope = gb.scopeFor(person.source);
   const p = await gb.getPage(scope, slug); const content: string = p.content ?? p.markdown ?? "";
   const old = content.match(/^---[\s\S]*?^project: *([^\n]*)$/m)?.[1]?.trim();
-  let md = content.replace(/^(---[\s\S]*?)^project: *[^\n]*\n/m, "$1").replace(/^(---[\s\S]*?)^placed: *[^\n]*\n/m, "$1");
+  let md = content.replace(/^(---[\s\S]*?)^project: *[^\n]*\n/m, "$1").replace(/^(---[\s\S]*?)^placed: *[^\n]*\n/m, "$1").replace(/^(---[\s\S]*?)^unplaced: *[^\n]*\n/m, "$1");
+  // Taken out of every project on purpose: remembered, so it never slips back in through its old pieces (projects.ts).
+  if (!projectId) md = md.replace(/^(---\n[\s\S]*?)\n---/, `$1\nunplaced: ${new Date().toISOString()}\n---`);
   // "placed": put here by hand. It leaves Recently saved and shows first on its project's panel.
   if (projectId) md = md.replace(/^(---\n[\s\S]*?)\n---/, `$1\nproject: ${projectId}\nplaced: ${new Date().toISOString()}\n---`);
   await gb.putPage(scope, slug, md);
