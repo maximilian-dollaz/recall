@@ -9,7 +9,7 @@
 // Only what the meeting itself says: an empty list beats a guess. The Meetings view on the company side, search and
 // agents (company_meetings) all read these.
 
-import { chat } from "./librarian.ts";
+import { chat, onComputer } from "./librarian.ts";
 
 export type Action = { who: string; what: string; when?: string };
 export type Labels = { attendees: string[]; topics: string[]; decisions: string[]; actions: Action[] };
@@ -29,7 +29,8 @@ export function parse(raw: string): Labels | null {
 /** Read one meeting and label it. `known` are names the notetaker already gave (its "With:" line). Null when the
  *  model can't be reached or answers badly: the meeting is filed without labels and can be labelled later. */
 export async function labelMeeting(title: string, text: string, known: string[] = []): Promise<Labels | null> {
-  const body = text.replace(/^---\n[\s\S]*?\n---\n?/, "").slice(0, 24_000);
+  // A computer's model reads about 8k tokens: a shorter slice keeps the instructions in view.
+  const body = text.replace(/\r\n?/g, "\n").replace(/^---\n[\s\S]*?\n---\n?/, "").slice(0, onComputer() ? 14_000 : 24_000);
   const prompt = `You label a meeting for a team's shared memory. Read it and answer with JSON only:
 {"attendees": [names of the people in the meeting], "topics": [3 to 5 short subjects, 1 to 3 words each, lowercase, reusable across meetings], "decisions": [what was agreed, one line each], "actions": [{"who": a name, "what": the task, "when": a date or time if one was said}]}
 Rules: only what the meeting itself says. Use full names when the meeting gives them. No guesses: an empty list is fine. Speaker labels like "Speaker 2" are not names.${known.length ? `\nThe notetaker lists these people: ${known.join(", ")}.` : ""}
@@ -44,12 +45,13 @@ ${body}`;
 export const named = (text: string) => (text.match(/^With:\s*(.+)$/m)?.[1] ?? "").split(/,\s*/).map((x) => x.replace(/\(.*?\)/g, "").trim()).filter(Boolean).slice(0, 20);
 
 /** Whether a page already carries labels. */
-export const labelled = (md: string) => /^attendees:/m.test(md.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "");
+export const labelled = (md: string) => /^attendees:/m.test(md.replace(/\r\n?/g, "\n").match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "");
 
 /** A page with its labels: lists in the frontmatter, and a short block people read right under the summary. */
 export function withLabels(md: string, l: Labels): string {
+  md = md.replace(/\r\n?/g, "\n");
   const m = md.match(/^---\n([\s\S]*?)\n---\n?/); if (!m) return md;
-  const fm = m[1].replace(/^(attendees|topics):.*(\n[ \t]+-.*)*\n?/gm, "").replace(/\n+$/, "");
+  const fm = m[1].replace(/^(attendees|topics):.*(\n[ \t]*-.*)*\n?/gm, "").replace(/\n+$/, "");
   const q = (xs: string[]) => `[${xs.map((x) => JSON.stringify(x)).join(", ")}]`;
   const head = `---\n${fm}\nattendees: ${q(l.attendees)}\ntopics: ${q(l.topics)}\n---\n`;
   // A page labelled before is relabelled: its old blocks go first.

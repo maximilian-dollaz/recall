@@ -400,7 +400,7 @@ async function process(job: Job, person: Person) {
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
     let md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
     // A meeting is labelled for the team: who was there, subjects, decisions, action items (meeting-labels.ts).
-    if (job.source?.startsWith("meeting:") && !care) { const l = await labels.labelMeeting(finalTitle, `${notes}\n\n${whole}`, labels.named(whole)); if (l) md = labels.withLabels(md, l); }
+    if (job.source?.startsWith("meeting:") && !care && toCompany && toCompany !== "kept-out") { const l = await labels.labelMeeting(finalTitle, `${notes}\n\n${whole}`, labels.named(whole)); if (l) md = labels.withLabels(md, l); }
     // Apple Notes are the person's own thinking: in their library (Find and their own agents read it), never on the team
     // board by itself, even when sorted into a shared project. The note's own words ("save to Company Brain") or the
     // switch on the item still put it there.
