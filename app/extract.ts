@@ -16,7 +16,7 @@ import { describeImage } from "./librarian.ts";
 const td = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
 const IMAGE = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".bmp"]);
 const VIDEO = new Set([".mp4", ".mov", ".m4v", ".webm", ".mkv"]);
-const AUDIO = new Set([".caf", ".m4a", ".mp3", ".wav", ".aac", ".ogg", ".opus", ".aiff"]);
+const AUDIO = new Set([".caf", ".m4a", ".weba", ".mp3", ".wav", ".aac", ".ogg", ".opus", ".aiff"]);
 
 // Filing runs one save at a time for everyone, so nothing it waits on may wait forever.
 const PAGE_MS = 20_000;                 // a web page: connect, redirects and the whole body
@@ -32,13 +32,18 @@ function spawn(cmd: string[], ms: number, opts: { stdin?: Blob } = {}) {
   return p;
 }
 
-/** Voice notes: transcribed on this Mac with mlx-whisper (Apple-silicon Whisper; nothing leaves the machine).
- *  On a Linux server, which has no mlx-whisper, Deepgram does it. */
+/** Voice notes and the words in a video: Deepgram when Recall has its key (the server always; a Mac too, so a
+ *  test copy on the Mac behaves like the server), with paragraph breaks kept. A Mac without the key, or when
+ *  Deepgram fails, uses mlx-whisper (Apple-silicon Whisper; nothing leaves the machine). */
 export async function transcribe(path: string): Promise<string> {
+  const dg = await import("./deepgram.ts");
   if (!MAC) {
-    const dg = await import("./deepgram.ts");
     if (!dg.hasKey()) throw new Error("no transcriber on this server: add a Deepgram key (cl deepgram-key)");
-    return dg.transcribe(path, LONG_MS);
+    return dg.transcribe(path, LONG_MS, { paragraphs: true });
+  }
+  if (dg.hasKey()) {
+    try { return await dg.transcribe(path, LONG_MS, { paragraphs: true }); }
+    catch (e) { console.error(`[deepgram] ${String(e).slice(0, 200)}; transcribing on this Mac instead`); }
   }
   const ROOT = join(import.meta.dir, "..");
   const bin = join(ROOT, "tools/.venv/bin/mlx_whisper");

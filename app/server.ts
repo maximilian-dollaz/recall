@@ -323,7 +323,9 @@ async function process(job: Job, person: Person) {
   body = whole.slice(0, 200_000);
 
   // A voice note with no typed sentence: what was said is the sentence (what it's for, when to bring it back).
-  const notes = job.notes || (kind === "audio" ? body.replace(/^### .*\n\n/, "").replace(/^Voice note transcript:\n\n/, "").slice(0, 1500) : "");
+  // A long note often says where it goes at the end ("…save this to Upside"), so the start and the end both count.
+  const said0 = kind === "audio" ? body.replace(/^### .*\n\n/, "").replace(/^Voice note transcript:\n\n/, "") : "";
+  const notes = job.notes || (said0.length > 2100 ? `${said0.slice(0, 1500)} … ${said0.slice(-600)}` : said0);
   const care = cues.showsDistress(`${notes}\n${body.slice(0, 20000)}`);
   if (care) { job.keepLocal = true; job.privacyDecided = true; job.remind = "never"; job.remindWhen = ""; }
   if (cues.saidPrivate(notes)) { job.keepLocal = true; job.privacyDecided = true; }
@@ -1104,22 +1106,24 @@ meetings.usePublicUrl(PUBLIC_URL);
 const shortcutTrouble = (req: Request, status: number) => /text\/html/.test(req.headers.get("accept") ?? "")
   ? doorPage("Shortcut not ready", "The shortcut couldn't be made just now. Go back and try again in a minute.", status)
   : json({ error: "The shortcut couldn't be made just now. Try again in a minute." }, status);
+let signing: Promise<void> = Promise.resolve(); // one `shortcuts sign` at a time
 async function shareShortcut(req: Request, person: Person) {
   const q = new URL(req.url).searchParams, mac = q.get("for") === "mac";
   // /my-shortcut?camera=open|save: the two halves of Recall Camera (see shortcuts/build_camera.py).
   // /my-shortcut?camera=recall: "Recall" for Control Center (opens the Save page).
   // /my-shortcut?camera=photo: "Recall Photo" for Control Center (take a photo, then say what it is).
   // /my-shortcut?camera=screenshot: "Recall Screenshot" for Back Tap (a screenshot, then say what it is).
-  const camera = mac ? "" : ["open", "save", "recall", "photo", "screenshot"].includes(q.get("camera") ?? "") ? q.get("camera")! : "";
-  const name = camera === "open" ? "Recall Camera" : camera === "save" ? "Recall Camera Save" : camera === "recall" ? "Recall" : camera === "photo" ? "Recall Photo" : camera === "screenshot" ? "Recall Screenshot" : "Save to Recall";
+  // /my-shortcut?camera=voice: "Recall Voice" for the Action Button (records at once; Recall writes out every word).
+  const camera = mac ? "" : ["open", "save", "recall", "photo", "screenshot", "voice"].includes(q.get("camera") ?? "") ? q.get("camera")! : "";
+  const name = camera === "open" ? "Recall Camera" : camera === "save" ? "Recall Camera Save" : camera === "recall" ? "Recall" : camera === "photo" ? "Recall Photo" : camera === "screenshot" ? "Recall Screenshot" : camera === "voice" ? "Recall Voice" : "Save to Recall";
   const file = (bytes: ArrayBuffer) => new Response(bytes, { headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${name}.shortcut"`, "cache-control": "no-store" } });
   if (!MAC) {
     // A server can't sign shortcuts: hand out one a Mac signed ahead of time (shortcut-pool.ts).
-    const bytes = await shortcutPool.take(camera ? `camera-${camera}` as shortcutPool.Kind : mac ? "mac" : "iphone", person.email);
+    const bytes = await shortcutPool.take(camera === "voice" ? "voice" : camera ? `camera-${camera}` as shortcutPool.Kind : mac ? "mac" : "iphone", person.email);
     if (bytes) { console.log(`[shortcut] gave ${name} (${mac ? "Mac" : "iPhone"}) from the pool to ${person.id}`); return file(bytes); }
     return shortcutTrouble(req, 503);
   }
-  const work = join(ROOT, ".board-cache", `shortcut-${person.id}-${Date.now()}`); mkdirSync(work, { recursive: true });
+  const work = join(ROOT, ".board-cache", `shortcut-${person.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`); mkdirSync(work, { recursive: true });
   const raw = join(work, "unsigned.shortcut"), signed = join(work, `${name}.shortcut`);
   try {
     // The phone shortcuts use Apple's dictation, which shows the words as they're said (Max, 3 Nov 2026).
@@ -1128,12 +1132,21 @@ async function shareShortcut(req: Request, person: Person) {
     const args = camera === "open" ? ["build_camera.py", "open", raw] : camera === "recall" ? ["build_camera.py", "recall", raw, `${PUBLIC_URL}/`]
       : camera === "save" ? ["build_camera.py", "save", raw, `${PUBLIC_URL}/k/${await mintKey(person.email, "phone")}/api/save`, ...voice]
       : camera === "photo" || camera === "screenshot" ? ["build_camera.py", camera, raw, `${PUBLIC_URL}/k/${await mintKey(person.email, "phone")}/api/save`]
+      : camera === "voice" ? ["build_voice.py", `${PUBLIC_URL}/k/${await mintKey(person.email, "phone")}/api/save`, raw]
       : ["build_share.py", `${PUBLIC_URL}/k/${await mintKey(person.email, mac ? "computer" : "phone")}/api/save`, raw, mac ? "mac" : "iphone", ...voice];
     const b = Bun.spawn(["python3", join(CODE, "shortcuts", args[0]), ...args.slice(1)], { stdout: "pipe", stderr: "pipe" });
     if ((await b.exited) !== 0) throw new Error(await new Response(b.stderr).text());
-    const sg = Bun.spawn(["shortcuts", "sign", "--mode", "anyone", "-i", raw, "-o", signed], { stdout: "pipe", stderr: "pipe" });
-    await sg.exited;
-    if (!existsSync(signed)) throw new Error("signing failed: " + (await new Response(sg.stderr).text()).split("\n").filter((l) => !/Unrecognized attribute/.test(l)).join(" ").slice(0, 200));
+    // Apple's `shortcuts sign` fails now and then on its own, and most of the time when two run at once
+    // (a phone often asks twice): sign one at a time, and try again a few times before giving up.
+    let err = "";
+    await (signing = signing.catch(() => {}).then(async () => {
+      for (let n = 0; n < 4 && !existsSync(signed); n++) {
+        const sg = Bun.spawn(["shortcuts", "sign", "--mode", "anyone", "-i", raw, "-o", signed], { stdout: "pipe", stderr: "pipe" });
+        await sg.exited;
+        if (!existsSync(signed)) { err = await new Response(sg.stderr).text(); await Bun.sleep(300); }
+      }
+    }));
+    if (!existsSync(signed)) throw new Error("signing failed: " + err.split("\n").filter((l) => !/Unrecognized attribute/.test(l)).join(" ").slice(0, 200));
     const bytes = await Bun.file(signed).arrayBuffer();
     console.log(`[shortcut] made ${name} (${mac ? "Mac" : "iPhone"}${voice.length ? ", Deepgram" : ""}) for ${person.id}`);
     return new Response(bytes, { headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${name}.shortcut"`, "cache-control": "no-store" } });
@@ -1165,6 +1178,7 @@ const denied = (msg: string) => new Response(msg, { status: 401, headers: { "con
 const server = Bun.serve({
   port: PORTS.gate,
   maxRequestBodySize: 1024 ** 3, // videos from the Quick Capture shortcut; the same limit on every listener
+  idleTimeout: 120, // Bun's default (10 s) cut off a shortcut while Apple was still signing it
   websocket: deepgram.relay as any, // live words on the Save page
   async fetch(req, srv) {
     const u = new URL(req.url);
@@ -1372,6 +1386,7 @@ function page(req: Request, name: string): Response {
 const routed = Bun.serve({
   port: PORTS.inner, hostname: "127.0.0.1",
   maxRequestBodySize: 1024 ** 3,
+  idleTimeout: 120,
   routes: {
     // Served as a plain file with no-cache so the home-screen app on the phone always picks up the latest page.
     "/": (req: Request) => page(req, "index.html"),
@@ -1555,7 +1570,7 @@ const routed = Bun.serve({
       canCanva: (p) => canva.ready() && !!canva.status(p.id).connected,
       toCanva: (p, file, name) => canva.uploadAsset(p, file, name) }),
     "/connectors": withPerson(async (req) => page(req, "connectors.html")),
-    ...connectorRoutes(withPerson, { save: autoSaver, keyBoxes: ["metricool", "canva", "google", "googlepicker", "googlepicker-secret"] }),
+    ...connectorRoutes(withPerson, { save: autoSaver, keyBoxes: ["metricool", "canva", "google", "googlepicker", "googlepicker-secret", "deepgram"] }),
     "/api/intake": withPerson(async (_req, p) => { intake.resuggest(p); return json({ items: intake.waiting(p), limit: intake.LIMIT, projects: projects.projectsOf(await loadCatalog()).map((x) => x.name) }, 200); }),
     "/api/intake/keep": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); try { return json(await intake.keep(p, String(b.id ?? ""), { project: b.project ? String(b.project).slice(0, 60) : undefined, private: b.private !== false, remind: !!b.remind, tabs: Array.isArray(b.tabs) ? b.tabs.map((t: any) => ({ keep: !!t?.keep, private: t?.private !== false, remind: !!t?.remind })) : undefined }), 200); } catch (e) { return json({ error: String((e as Error).message) }, 400); } }) },
     "/api/intake/skip": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); await intake.skip(p, String(b.id ?? "")); return json({ ok: true }, 200); }) },
