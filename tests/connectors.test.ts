@@ -48,7 +48,8 @@ test("nothing configured: every connector is listed, honest, and nothing is sent
   expect(by.otter.state).toBe("ready"); expect(by.otter.action?.href).toBe("/connect/otter");
   expect(by.fathom.state).toBe("ready"); expect(by.fathom.action).toBeUndefined(); expect(by.fathom.key?.post).toBe("/api/connectors/fathom/key");
   expect(by.link.state).toBe("ready"); expect(by.link.link?.get).toBe("/api/connectors/link");
-  expect(by["apple-notes"].state).toBe("shortcut"); expect(by["apple-notes"].action?.href).toBe("/my-shortcut");
+  expect(by["apple-notes"].state).toBe("ready"); expect(by["apple-notes"].mac?.get).toBe("/api/notes-sync/line"); expect(by["apple-notes"].action?.href).toBe("/my-shortcut");
+  connectors.notesSeen("sam"); expect(connectors.all(me).find((c) => c.id === "apple-notes")!.state).toBe("on");
   expect(by.drive.state).toBe("needs-you"); expect(by.drive.needs).toBe("A Google setup step, done by the owner"); expect(by.drive.action).toBeUndefined(); expect(by.drive.pick).toBeUndefined();
   expect(by.photos.state).toBe("shortcut"); expect(by.voice.action?.href).toBe("/guide");
   expect(by.metricool.state).toBe("needs-you"); expect(by.metricool.action).toBeUndefined(); // no button that leads nowhere

@@ -46,6 +46,8 @@ export type Connector = { id: string; name: string; what: string; direction: "in
   pick?: boolean;
   // How to use it, in a few numbered steps (shown above the button).
   steps?: string[];
+  // Apple Notes from a Mac: steps and a one-line command to copy (`get` answers { line }).
+  mac?: { get: string; steps: string[] };
   // A box to paste a meeting's transcript into (Granola's free plan gives Recall only summaries).
   paste?: boolean };
 type With = (fn: (req: Request, p: Person) => Promise<Response>) => (req: Request) => Promise<Response>;
@@ -304,10 +306,12 @@ export async function docTabs(fetcher: typeof fetch, auth: Record<string, string
 }
 
 // ── The list ─────────────────────────────────────────────────────────────────
-/** The Mac script's own record, when this Recall runs on the same Mac. On a server it can't be seen, and that's said. */
-function appleNotesLast(): string | undefined {
-  try { return JSON.parse(readFileSync(join(Bun.env.RECALL_KEYS_DIR ?? join(Bun.env.HOME ?? "", ".gbrain/serve"), "apple-notes-sync.json"), "utf8")).last_sync || undefined; } catch { return undefined; }
-}
+/** When this person's Mac last sent a note (server.ts records it on every Apple Notes save). */
+type Notes = { last?: string; saved?: number };
+export function notesSeen(pid: string) { files.patch<Notes>(pid, "apple-notes", (x) => { x.last = new Date().toISOString(); x.saved = (x.saved ?? 0) + 1; }); }
+const appleNotesLast = (pid: string) => files.read<Notes>(pid, "apple-notes").last;
+/** The one line a person pastes into their Mac's Terminal to connect Apple Notes (its address carries a save key). */
+export const notesLine = (saveUrl: string) => `curl -fsSL '${saveUrl.replace(/\/api\/save$/, "/notes-sync.sh")}' | bash`;
 
 /** Every connector, as it stands for this person. Reads files only: nothing is sent to any service, and nothing throws. */
 export function all(person: { id: string }, opts: { keyBoxes?: string[] } = {}): Connector[] {
@@ -337,15 +341,20 @@ export function all(person: { id: string }, opts: { keyBoxes?: string[] } = {}):
       "In Zapier, make a Zap: when your notetaker has a new meeting, use Webhooks by Zapier to POST to this link.",
       "Send the fields title, notes (or summary), transcript and app. Recall saves it like any other meeting.",
     ] } });
-  const notesLast = safe(appleNotesLast, undefined);
+  const notesLast = safe(() => appleNotesLast(person.id), undefined);
   // Apple Notes has no web API. A person adds the notes they choose (Max, 3 Dec 2026: no bulk sync): in Notes, Share,
   // then Save to Recall. The shortcut sends a note's words as text, so its links stay inside it.
-  out.push({ id: "apple-notes", name: "Apple Notes", what: "Open a note, tap Share, then Save to Recall. Works on iPhone, iPad and Mac. Recall gets only the notes you share.", direction: "in",
-    state: notesLast ? "on" : "shortcut", ...(notesLast ? { last: notesLast } : {}), action: { label: "Add Save to Recall", href: "/my-shortcut" },
-    // What "Add Save to Recall" leads to is Apple's own screen for adding a shortcut, which looks like a detour unless it's said.
-    steps: ["Tap Add Save to Recall below. Apple's Shortcuts app opens: tap Add Shortcut. That's the only setup, once per iPhone or iPad.",
-      "In Notes, open a note and tap Share. If the top says Collaborate, tap it and choose Send Copy.",
-      "Tap Save to Recall in the list. The note is saved and sorted; nothing to type."] });
+  // Apple Notes can only be read on a Mac (iCloud brings the iPhone's and iPad's notes there): one line in Terminal
+  // connects it, and from then on the past 90 days and every new or edited note arrive on their own. Without a Mac,
+  // the share sheet is the way: Share, Send Copy, Save to Recall.
+  out.push({ id: "apple-notes", name: "Apple Notes", direction: "in",
+    what: notesLast ? "Your Mac sends your notes on its own: new and edited ones every 15 minutes, except a folder named Private." : "Connect from a Mac and your notes from the past 90 days come in, then every new or edited note, on their own. A folder named Private is never read.",
+    state: notesLast ? "on" : "ready", ...(notesLast ? { last: notesLast } : {}),
+    mac: { get: "/api/notes-sync/line", steps: ["On a Mac signed in to the same iCloud as your iPhone (so it has all your notes), open Terminal.",
+      "Copy the line below, paste it into Terminal and press Return. If the Mac asks to let it use Notes, choose Allow.",
+      "That's all: your notes from the past 90 days start arriving, then new and edited ones every 15 minutes."] },
+    steps: ["No Mac? In Notes, open a note, tap Share (choose Send Copy if it says Collaborate), then Save to Recall. Add Save to Recall once from the button below."],
+    action: { label: "Add Save to Recall (iPhone, iPad)", href: "/my-shortcut" } });
   const d = safe(() => driveStatus(person.id), { connected: false, saved: 0, syncing: false } as ReturnType<typeof driveStatus>);
   out.push({ id: "drive", name: "Google Drive", what: "Pick the Docs, PDFs and pictures you want Recall to have, whenever you like. Recall reads only what you pick.", direction: "in",
     ...(!safe(pickerConfig, null) ? { state: "needs-you", needs: PICK_NEEDS, ...box("googlepicker", "Add the Google Picker key") }
@@ -368,7 +377,7 @@ export function all(person: { id: string }, opts: { keyBoxes?: string[] } = {}):
 // ── Routes ───────────────────────────────────────────────────────────────────
 // deps.save puts a file into the person's library the way every other save does (server.ts: queueSave).
 // deps.keyBoxes names the keys the Keys page has a box for; a "needs you" card only links there when its box exists.
-export function connectorRoutes(withPerson: With, deps: { save: Saver; keyBoxes?: string[] }) {
+export function connectorRoutes(withPerson: With, deps: { save: Saver; keyBoxes?: string[]; notesUrl?: (p: Person) => Promise<string> }) {
   const back = (q: string) => Response.redirect(`${PUBLIC_URL}/connectors?${q}`, 302);
   return {
     "/api/connectors/all": { GET: withPerson(async (_req, p) => json(all(p, { keyBoxes: deps.keyBoxes }))) },
@@ -394,6 +403,7 @@ export function connectorRoutes(withPerson: With, deps: { save: Saver; keyBoxes?
     // Living files: a one-time code from the picker page becomes a lasting sign-in; later the page just asks for a token.
     "/api/drive/code": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); try { return json({ token: await pickCode(p, String(b.code ?? "")) }); } catch (e) { return json({ error: String((e as Error).message ?? e).slice(0, 200) }, 400); } }) },
     "/api/drive/token": { GET: withPerson(async (_req, p) => json({ token: await pickToken(p) })) },
+    "/api/notes-sync/line": { GET: withPerson(async (_req, p) => { if (!deps.notesUrl) return json({ error: "Not available here." }, 404); return json({ line: notesLine(await deps.notesUrl(p)) }); }) },
     "/api/connectors/drive/disconnect": { POST: withPerson(async (_req, p) => { driveDisconnect(p.id); return json({ ok: true }); }) },
 
     "/connect/canva": withPerson(async (_req, p) => {
