@@ -1091,14 +1091,15 @@ function meetingRow(m) {
   return `<button class="mtg" data-mtg="${esc(m.id)}"><span class="mtg-day">${esc(mtgDay(m.date))}</span><span class="mtg-main"><b>${esc(m.title)}</b>${meta ? `<small>${esc(meta)}</small>` : ''}${(m.topics || []).length ? `<span class="mtg-tags">${m.topics.map(t => `<i>${esc(t)}</i>`).join('')}</span>` : ''}</span></button>`;
 }
 async function drawLatestMeetings(b) {
+  teamMeetingRows = null; // the company home always shows the newest
   const rows = await loadTeamMeetings(); const st = b.querySelector('#projstage'); if (!st || !inTeam() || !rows.length || b.querySelector('#mtgstage')) return;
   st.insertAdjacentHTML('beforebegin', `<div class="stage" id="mtgstage"><div class="stage-label sl-row"><span>Meetings</span><button class="sl-act" id="mtgall">All ${rows.length}</button></div><div class="mtgs">${rows.slice(0, 3).map(meetingRow).join('')}</div></div>`);
   $('#mtgall').onclick = () => openTeamMeetings();
   b.querySelectorAll('#mtgstage [data-mtg]').forEach(x => x.onclick = () => openTeamMeeting(x.dataset.mtg, () => { $('#browse').innerHTML = ''; homeSig = ''; loadShelves(); }));
 }
 async function openTeamMeetings(filter = {}) {
-  ++openSeq; view = 'meetings'; const b = $('#browse'); b.hidden = false;
-  const rows = await loadTeamMeetings();
+  const my = ++openSeq; view = 'meetings'; const b = $('#browse'); b.hidden = false;
+  const rows = await loadTeamMeetings(); if (my !== openSeq) return;
   const count = (k) => { const m = new Map(); for (const r of rows) for (const v of r[k] || []) m.set(v, (m.get(v) || 0) + 1); return [...m].sort((a, c) => c[1] - a[1]).slice(0, 14).map(([v]) => v); };
   const shown = rows.filter(r => (!filter.who || (r.attendees || []).includes(filter.who)) && (!filter.topic || (r.topics || []).includes(filter.topic)));
   const chip = (k, v) => `<button class="mtg-chip${filter[k] === v ? ' on' : ''}" data-k="${k}" data-v="${esc(v)}">${esc(v)}</button>`;
