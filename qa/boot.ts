@@ -64,6 +64,23 @@ for (let i = 0; ; i++) {
   await Bun.sleep(200);
 }
 
+// Company meetings (the True Nature side's Meetings view), written before the saves so the page list read while
+// filing already holds them: one fully labelled, one very long, one with no labels yet,
+// and one empty record, each switched on for the company. Made-up names only.
+if (!EMPTY) {
+  const dir = join(DATA, "libraries/qa/projects"); mkdirSync(dir, { recursive: true });
+  const q = (xs: string[]) => `[${xs.map((x) => JSON.stringify(x)).join(", ")}]`;
+  const mtg = (slug: string, title: string, date: string, o: { attendees?: string[]; topics?: string[]; body: string; project?: string }) => writeFileSync(join(dir, `${slug}.md`),
+    `---\ntitle: ${JSON.stringify(title)}\nshelf: projects\nkind: document\nsaved: ${date}\ntags: ["meeting"]\n${o.project ? `project: ${o.project}\n` : ""}company: true\ncompany_why: meeting\n` +
+    `${o.attendees ? `attendees: ${q(o.attendees)}\ntopics: ${q(o.topics ?? [])}\n` : ""}---\n\n> ${title}.\n\n${o.body}\n\n## Why I saved this\n\nMeeting from Fathom: ${title} (${date}).\n`);
+  mtg("qa-meeting-launch", "Northwind Studio launch sync", "2026-12-15", { project: "northwind-studio", attendees: ["Sam Rivera", "Jo Park", "QA"], topics: ["launch date", "budget"],
+    body: "## Who was there\n\nSam Rivera, Jo Park, QA\n\n## Subjects\n\nlaunch date · budget\n\n## Decisions\n\n- Launch moves to February\n\n## Action items\n\n- **Jo Park:** Send the new timeline (Friday)" });
+  mtg("qa-meeting-long", "Riverside School quarterly planning with every partner organisation and the parent council, part one of two", "2026-12-12", { project: "riverside-school",
+    attendees: ["Alexandra Montgomery-Fairweather", "Bartholomew Okonkwo-Lindqvist", "Sam Rivera", "Jo Park", "Pat Lee", "Lee Chen", "Robin Diaz", "Kai Moana", "Noa Levi", "Ari Stone", "Mo Green", "Bea Hill"],
+    topics: ["curriculum redesign for the spring term", "land days", "budget", "parent council", "transport"], body: "## Transcript\n\n" + "Pat: We walked through every week of the spring term and who leads each land day. ".repeat(80) });
+  mtg("qa-meeting-unlabelled", "Fitness check-in", "2026-12-10", { project: "fitness", body: "## Notes\n\nA short check-in about the running plan." });
+  mtg("qa-meeting-empty", "Untitled meeting", "2026-12-09", { body: "" });
+}
 // Sample saves, sent the way the page sends them, so filing runs for real (fake model decides where they go).
 // Ones that name a project file there; the rest are unsure and become Clarify cards.
 if (!EMPTY) {
