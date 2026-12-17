@@ -52,6 +52,16 @@
   .acct-menu .am-name { font-weight:600; color:var(--fg) } .acct-menu small { color:var(--muted); font-size:.8rem }
   .stage-label.sl-row { display:flex; align-items:center; justify-content:space-between; gap:13px } .stage-label.sl-row > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
   .stage-label .sl-act { all:unset; flex:none; min-height:32px; padding:0 5px; cursor:pointer; color:var(--accent); font-weight:600; text-transform:none; letter-spacing:0 }
+  /* Company meetings: a row per meeting (day, title, who and project, subjects) and filter chips. */
+  .mtgs { display:grid; gap:8px }
+  .mtg { all:unset; box-sizing:border-box; display:grid; grid-template-columns:64px minmax(0,1fr); gap:13px; padding:13px; border:1px solid var(--line); border-radius:13px; cursor:pointer; min-height:44px }
+  .mtg:focus-visible { outline:2px solid var(--accent); outline-offset:2px } @media (hover:hover) { .mtg:hover { border-color:var(--accent) } }
+  .mtg-day { color:var(--muted); font-size:.85rem; padding-top:2px } .mtg-main { display:grid; gap:3px; min-width:0 } .mtg-main b { font-weight:600; color:var(--fg) }
+  .mtg-main small { color:var(--muted); font-size:.85rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .mtg-tags { display:flex; flex-wrap:wrap; gap:5px; margin-top:3px } .mtg-tags i { font-style:normal; font-size:.78rem; padding:2px 8px; border-radius:999px; background:var(--accent-soft); color:var(--fg) }
+  .mtg-filter { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:0 0 10px } .mtg-filter span { color:var(--muted); font-size:.8rem; min-width:56px }
+  .mtg-chip { font:inherit; font-size:.85rem; padding:6px 12px; min-height:32px; border-radius:999px; border:1px solid var(--line); background:none; color:var(--fg); cursor:pointer }
+  .mtg-chip.on { background:var(--accent); color:var(--on-accent); border-color:var(--accent) }
   /* The Company Brain switch (item view and Clarify cards): one tap shares, one tap takes it back. */
   .cbrain { display:flex; align-items:center; gap:13px; margin:0 0 13px; padding:10px 13px; border:1px solid var(--line); border-radius:13px; cursor:pointer; min-height:44px; box-sizing:border-box }
   .cbrain input { position:absolute; opacity:0; width:1px; height:1px }
@@ -1068,6 +1078,46 @@ function companyHome(b, quiet) {
   const st = $('#projstage');
   wireDock(st, (id, p) => openProject(id, true, p));
   $('#spinvite').onclick = () => openInvite(teamBoard);
+  drawLatestMeetings(b);
+}
+// Meetings (Max, 17 Dec 2026): the company Recall's main job. The latest three lead the company home; "All meetings"
+// opens every team meeting, newest first, with who was there, its subjects and project, filtered by a person or a subject.
+let teamMeetingRows = null;
+async function loadTeamMeetings() { if (!teamMeetingRows) teamMeetingRows = await fetch('/api/team/meetings?limit=500').then(r => r.json()).then(d => d.meetings || []).catch(() => []); return teamMeetingRows; }
+const mtgDay = (d) => { const t = Date.parse(d + 'T12:00:00'); return isNaN(t) ? d : new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); };
+function meetingRow(m) {
+  const who = (m.attendees || []).slice(0, 4).join(', ') + ((m.attendees || []).length > 4 ? ` +${m.attendees.length - 4}` : '');
+  const meta = [who && `With ${who}`, m.project].filter(Boolean).join(' · ');
+  return `<button class="mtg" data-mtg="${esc(m.id)}"><span class="mtg-day">${esc(mtgDay(m.date))}</span><span class="mtg-main"><b>${esc(m.title)}</b>${meta ? `<small>${esc(meta)}</small>` : ''}${(m.topics || []).length ? `<span class="mtg-tags">${m.topics.map(t => `<i>${esc(t)}</i>`).join('')}</span>` : ''}</span></button>`;
+}
+async function drawLatestMeetings(b) {
+  const rows = await loadTeamMeetings(); const st = b.querySelector('#projstage'); if (!st || !inTeam() || !rows.length || b.querySelector('#mtgstage')) return;
+  st.insertAdjacentHTML('beforebegin', `<div class="stage" id="mtgstage"><div class="stage-label sl-row"><span>Meetings</span><button class="sl-act" id="mtgall">All ${rows.length}</button></div><div class="mtgs">${rows.slice(0, 3).map(meetingRow).join('')}</div></div>`);
+  $('#mtgall').onclick = () => openTeamMeetings();
+  b.querySelectorAll('#mtgstage [data-mtg]').forEach(x => x.onclick = () => openTeamMeeting(x.dataset.mtg, () => { $('#browse').innerHTML = ''; homeSig = ''; loadShelves(); }));
+}
+async function openTeamMeetings(filter = {}) {
+  ++openSeq; view = 'meetings'; const b = $('#browse'); b.hidden = false;
+  const rows = await loadTeamMeetings();
+  const count = (k) => { const m = new Map(); for (const r of rows) for (const v of r[k] || []) m.set(v, (m.get(v) || 0) + 1); return [...m].sort((a, c) => c[1] - a[1]).slice(0, 14).map(([v]) => v); };
+  const shown = rows.filter(r => (!filter.who || (r.attendees || []).includes(filter.who)) && (!filter.topic || (r.topics || []).includes(filter.topic)));
+  const chip = (k, v) => `<button class="mtg-chip${filter[k] === v ? ' on' : ''}" data-k="${k}" data-v="${esc(v)}">${esc(v)}</button>`;
+  b.innerHTML = `<div class="crumb"><button id="back">← ${esc(teamName)}</button></div><h2 style="margin:0 0 8px">Meetings</h2>
+    <p class="muted" style="margin:0 0 13px">${shown.length} of ${rows.length}${filter.who ? ` with ${esc(filter.who)}` : ''}${filter.topic ? ` about ${esc(filter.topic)}` : ''}</p>
+    ${count('attendees').length ? `<div class="mtg-filter"><span>Who</span>${count('attendees').map(v => chip('who', v)).join('')}</div>` : ''}
+    ${count('topics').length ? `<div class="mtg-filter"><span>Subject</span>${count('topics').map(v => chip('topic', v)).join('')}</div>` : ''}
+    <div class="mtgs">${shown.map(meetingRow).join('') || '<div class="status">No meetings match.</div>'}</div>`;
+  $('#back').onclick = () => { b.innerHTML = ''; homeSig = ''; loadShelves(); };
+  b.querySelectorAll('.mtg-chip').forEach(x => x.onclick = () => openTeamMeetings({ ...filter, [x.dataset.k]: filter[x.dataset.k] === x.dataset.v ? undefined : x.dataset.v }));
+  b.querySelectorAll('[data-mtg]').forEach(x => x.onclick = () => openTeamMeeting(x.dataset.mtg, () => openTeamMeetings(filter)));
+  window.scrollTo(0, 0);
+}
+async function openTeamMeeting(id, back) {
+  const my = ++openSeq; view = 'item'; const b = $('#browse'); b.hidden = false; b.innerHTML = '<div class="status">Opening…</div>';
+  const d = await fetch('/api/team/item?id=' + encodeURIComponent(id)).then(r => r.ok ? r.json() : null).catch(() => null); if (my !== openSeq) return;
+  if (!d) { b.innerHTML = '<div class="crumb"><button id="back">← Back</button></div><div class="err">That meeting isn\'t on the company side any more.</div>'; $('#back').onclick = back; return; }
+  b.innerHTML = `<div class="crumb"><button id="back">← Back</button></div><h2 style="margin:0 0 5px">${esc(d.title)}</h2><p class="muted" style="margin:0 0 13px">Recorded by ${esc(d.by || '')}${d.saved ? ' · ' + esc(d.saved) : ''}</p><div class="reader">${md(d.markdown.replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, ''))}</div>`;
+  $('#back').onclick = back; window.scrollTo(0, 0);
 }
 function busyHome() { return !!boardEl || document.body.classList.contains('carrying') || !!document.querySelector('.dock.hovering') || !$('#recentbar').hidden; }
 // The recent-saves strip under the search box: opens when you click into the empty box; tiles drag onto projects.
@@ -1146,7 +1196,7 @@ function closeAcct() { $('#acct-menu').hidden = true; $('#acct-btn').setAttribut
     if ((want === 'team') !== inTeam()) {
       space = want; try { localStorage.setItem('cl-space', space); } catch {}
       if (boardEl) closeBoard();
-      qbox.value = ''; grow(); $('#results').innerHTML = ''; hideRecent(); teamItemsRows = null; homeSig = '';
+      qbox.value = ''; grow(); $('#results').innerHTML = ''; hideRecent(); teamItemsRows = null; teamMeetingRows = null; homeSig = '';
     }
     show('find'); drawSpace(); // either choice opens Find on that side
   });
@@ -1229,7 +1279,7 @@ async function refreshTeam() {
   if (document.hidden || $('#find').hidden || view !== 'home' || document.body.classList.contains('carrying') || qbox.value.trim()) return;
   const rows = await fetch('/api/team').then(r => r.json()).then(d => d.projects || []).catch(() => null);
   if (!rows || JSON.stringify(rows) === teamSig) return;
-  const had = teamRows.length; teamSig = JSON.stringify(rows); teamRows = rows; teamItemsRows = null;
+  const had = teamRows.length; teamSig = JSON.stringify(rows); teamRows = rows; teamItemsRows = null; teamMeetingRows = null;
   if (inTeam()) { if (!boardEl) companyHome($('#browse'), true); return; }
   if (boardEl) { if (boardFrom === TEAM && boardLevel === 'team') teamLevel(); return; }
   const old = document.querySelector(`.panel[data-dock="${TEAM}"]`);
