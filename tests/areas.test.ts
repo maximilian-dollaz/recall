@@ -51,3 +51,12 @@ test("a project two levels down counts up to its area; placing demotes an old ar
   expect(r.placed).toBe(true); expect(r.mp).toBe("fitness");
   expect(r.deep).toContain("deep");
 });
+
+test("a whole note taken out of its project by hand doesn't slip back in through its old pieces", async () => {
+  const projects = await import("../app/projects.ts");
+  writeFileSync(join(ME, "projects/long.md"), `---\ntitle: long\nsaved: 2026-12-01\nunplaced: 2026-12-17T00:00:00Z\n---\n> x\n`);
+  for (const i of [1, 2]) writeFileSync(join(ME, `projects/long-p${i}.md`), `---\ntitle: long ${i}\nproject: faith\npiece_of: projects/long\nsaved: 2026-12-01\n---\n> x\n`);
+  projects.invalidate(ME);
+  const it = projects.scanPages(ME).find((x) => x.id === "projects/long")!;
+  expect(it.project).toBeUndefined(); expect(it.unplaced).toBe(true);
+});
