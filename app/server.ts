@@ -32,6 +32,7 @@ import { join_ as joinDoor, joinPage, sessionEmail, page as doorPage, mintHandof
 import { teamEntry, googleSignIn, signInPage, privacyPage } from "./google.ts";
 import * as boards from "./board.ts";
 import * as company from "./company.ts";
+import * as labels from "./meeting-labels.ts";
 import { libraries } from "./identity.ts";
 import { boardRoutes, boardDoor } from "./boards-routes.ts";
 import { findRoutes } from "./recent.ts";
@@ -397,7 +398,9 @@ async function process(job: Job, person: Person) {
     // itself ("Save to Company Brain"), or a meeting (company.ts). The care rule already made distress private.
     const toCompany = job.company ? "hand" as const : job.personal ? undefined : company.decide({ notes, body: whole, meeting: !!job.source?.startsWith("meeting:"), title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
-    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
+    let md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
+    // A meeting is labelled for the team: who was there, subjects, decisions, action items (meeting-labels.ts).
+    if (job.source?.startsWith("meeting:") && !care && toCompany && toCompany !== "kept-out") { const l = await labels.labelMeeting(finalTitle, `${notes}\n\n${whole}`, labels.named(whole)); if (l) md = labels.withLabels(md, l); }
     // Apple Notes are the person's own thinking: in their library (Find and their own agents read it), never on the team
     // board by itself, even when sorted into a shared project. The note's own words ("save to Company Brain") or the
     // switch on the item still put it there.

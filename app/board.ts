@@ -338,7 +338,7 @@ export async function teamSearch(catalog: Catalog, q: string, limit = 15, boardI
   const hits: { post: Post; score: number }[] = [];
   for (const post of c.all.values()) {
     if (post.pending || c.dupes.has(post.id)) continue;
-    const it = post.item; const head = [it.title, post.notes, it.summary, (it.tags ?? []).join(" "), it.project ? names.get(it.project) : "", post.who].join(" ").toLowerCase();
+    const it = post.item; const head = [it.title, post.notes, it.summary, (it.tags ?? []).join(" "), (it.attendees ?? []).join(" "), (it.topics ?? []).join(" "), it.project ? names.get(it.project) : "", post.who].join(" ").toLowerCase();
     const body = head + " " + pageText(c, post.id).toLowerCase();
     if (!words.every((w) => body.includes(w))) continue;
     hits.push({ post, score: words.filter((w) => it.title.toLowerCase().includes(w)).length * 10 + words.filter((w) => head.includes(w)).length });
@@ -353,10 +353,15 @@ export async function teamItemText(catalog: Catalog, id: string, boardId = defau
   return { id, title: post.title, by: post.who, saved: post.saved, project: post.item.project, tags: post.item.tags ?? [], url: post.item.url, markdown: md.replace(/^---[\s\S]*?\n---\n?/, "") };
 }
 /** The board's meetings, newest first (one copy of each call). */
+/** The day a meeting happened: the date its notetaker gave ("… (2026-12-15)."), else the day it was saved. */
+export const meetingDate = (p: Post) => /\((\d{4}-\d{2}-\d{2})\)\.?\s*$/m.exec(p.notes ?? "")?.[1] ?? p.saved;
+/** The board's meetings, newest first (one copy of each call), with their labels: who, subjects, project. */
 export async function teamMeetings(catalog: Catalog, limit = 10, boardId = defaultId()) {
   const c = await collect(catalog, boardId);
-  return [...c.all.values()].filter((p) => !p.pending && !c.dupes.has(p.id) && company.isMeeting(p.item)).sort((a, b) => (meetingKey(b.item)?.split("|")[1] ?? b.saved).localeCompare(meetingKey(a.item)?.split("|")[1] ?? a.saved))
-    .slice(0, limit).map((p) => ({ id: p.id, title: p.title, date: meetingKey(p.item)?.split("|")[1] ?? p.saved, recorded_by: p.who, line: p.item.summary || undefined }));
+  const names = new Map(panelsOf(catalog, boardId, c.byProject).map((p) => [p.id, p.name]));
+  return [...c.all.values()].filter((p) => !p.pending && !c.dupes.has(p.id) && company.isMeeting(p.item)).sort((a, b) => meetingDate(b).localeCompare(meetingDate(a)))
+    .slice(0, limit).map((p) => ({ id: p.id, title: p.title, date: meetingDate(p), recorded_by: p.who, line: p.item.summary || undefined,
+      attendees: p.item.attendees ?? [], topics: p.item.topics ?? [], project: p.item.project ? names.get(p.item.project) ?? p.item.project : undefined }));
 }
 
 /** The board's panels: its shared projects, then any project that has only single items sent to the Company Brain
