@@ -52,6 +52,22 @@
   .acct-menu .am-name { font-weight:600; color:var(--fg) } .acct-menu small { color:var(--muted); font-size:.8rem }
   .stage-label.sl-row { display:flex; align-items:center; justify-content:space-between; gap:13px } .stage-label.sl-row > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
   .stage-label .sl-act { all:unset; flex:none; min-height:32px; padding:0 5px; cursor:pointer; color:var(--accent); font-weight:600; text-transform:none; letter-spacing:0 }
+  .mtg-box { border:1px solid var(--line); border-radius:13px; padding:13px; margin:0 0 10px; display:grid; gap:5px } .mtg-box small { color:var(--muted); font-size:.8rem } .mtg-box ul { margin:0; padding-left:18px }
+  .mtg-people { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:0 0 10px } .mtg-people > span { color:var(--muted); font-size:.8rem; width:100% }
+  .mtg-chip i { font-style:normal; opacity:.7; font-size:.78rem } .mtg-chip[disabled] { opacity:.55; cursor:default }
+  .mtg-lines p { margin:0 0 8px } .mtg-lines small { color:var(--muted) }
+  .mcard .mdate { display:inline-block; font-size:.75rem; padding:2px 8px; border-radius:999px; background:var(--accent-soft); color:var(--fg); margin-bottom:5px; width:max-content }
+  /* Company meetings: a row per meeting (day, title, who and project, subjects) and filter chips. */
+  .mtgs { display:grid; gap:8px }
+  #browse .mcrumb button { min-height:44px !important; display:inline-flex !important; align-items:center } /* a thumb's tap on a phone */
+  .mtg { all:unset; box-sizing:border-box; display:grid; grid-template-columns:64px minmax(0,1fr); gap:13px; padding:13px; border:1px solid var(--line); border-radius:13px; cursor:pointer; min-height:44px }
+  .mtg:focus-visible { outline:2px solid var(--accent); outline-offset:2px } @media (hover:hover) { .mtg:hover { border-color:var(--accent) } }
+  .mtg-day { color:var(--muted); font-size:.85rem; padding-top:2px } .mtg-main { display:grid; gap:3px; min-width:0 } .mtg-main b { font-weight:600; color:var(--fg) }
+  .mtg-main small { color:var(--muted); font-size:.85rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .mtg-tags { display:flex; flex-wrap:wrap; gap:5px; margin-top:3px } .mtg-tags i { font-style:normal; font-size:.78rem; padding:2px 8px; border-radius:999px; background:var(--accent-soft); color:var(--fg) }
+  .mtg-filter { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:0 0 10px } .mtg-filter span { color:var(--muted); font-size:.8rem; min-width:56px }
+  .mtg-chip { font:inherit; font-size:.85rem; padding:6px 12px; min-height:32px; border-radius:999px; border:1px solid var(--line); background:none; color:var(--fg); cursor:pointer }
+  .mtg-chip.on { background:var(--accent); color:var(--on-accent); border-color:var(--accent) }
   /* The Company Brain switch (item view and Clarify cards): one tap shares, one tap takes it back. */
   .cbrain { display:flex; align-items:center; gap:13px; margin:0 0 13px; padding:10px 13px; border:1px solid var(--line); border-radius:13px; cursor:pointer; min-height:44px; box-sizing:border-box }
   .cbrain input { position:absolute; opacity:0; width:1px; height:1px }
@@ -1087,6 +1103,37 @@ function companyHome(b, quiet) {
   wireDock(st, (id, p) => openProject(id, true, p));
   $('#spinvite').onclick = () => openInvite(teamBoard);
 }
+// Meetings live inside their project (Max, 18 Dec 2026): a project's Meetings section, each with its date; a meeting
+// opens on its next step, your action items and who said what.
+const mtgDay = (d) => { const t = Date.parse(d + 'T12:00:00'); return isNaN(t) ? d : new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); };
+async function openTeamMeeting(id, back) {
+  const my = ++openSeq; view = 'item'; const b = $('#browse'); b.hidden = false; b.innerHTML = '<div class="status">Opening…</div>';
+  const d = await fetch('/api/team/item?id=' + encodeURIComponent(id)).then(r => r.ok ? r.json() : null).catch(() => null); if (my !== openSeq) return;
+  if (!d) { b.innerHTML = '<div class="crumb mcrumb"><button id="back">← Back</button></div><div class="err">That meeting isn\'t on the company side any more.</div>'; $('#back').onclick = back; return; }
+  // Why people come back to a meeting (Max, 18 Dec 2026): the next step, their own action items, and something a
+  // particular person said. Those lead; the whole meeting follows.
+  const mdText = d.markdown.replace(/\r\n?/g, '\n');
+  const section = (h) => mdText.match(new RegExp(`\\n## ${h}\\n\\n([\\s\\S]*?)(?=\\n## |$)`))?.[1]?.trim() || '';
+  const next = section('Next step');
+  const firstName = (n) => (n || '').trim().split(/\s+/)[0].toLowerCase();
+  const mine = section('Action items').split('\n').map(l => l.replace(/^-\s*/, '')).filter(l => { const w = l.match(/^\*\*(.+?):\*\*/)?.[1]; return w && me.name && firstName(w) === firstName(me.name); }).map(l => l.replace(/^\*\*.+?:\*\*\s*/, ''));
+  const lines = section('Transcript').split('\n').map(l => l.match(/^(?:\[([^\]]*)\]\s*)?([^:\n]{1,60}):\s(.+)$/)).filter(Boolean).map(m => ({ at: m[1] || '', who: m[2].trim(), text: m[3] }));
+  const people = [...new Set([...section('Who was there').split(/,\s*/).filter(Boolean), ...lines.map(l => l.who)])].filter(p => !/^(others?|them|me|you|unknown)$/i.test(p) && (!/^speaker\b/i.test(p) || lines.some(l => l.who === p))).slice(0, 16);
+  const says = (p) => lines.filter(l => firstName(l.who) === firstName(p) || l.who === p);
+  b.innerHTML = `<div class="crumb mcrumb"><button id="back">← Back</button></div><h2 style="margin:0 0 5px">${esc(d.title)}</h2><p class="muted" style="margin:0 0 13px">Recorded by ${esc(d.by || '')}${d.saved ? ' · ' + esc(d.saved) : ''}</p>
+    ${next ? `<div class="mtg-box"><small>Next step</small><b>${esc(next)}</b></div>` : ''}
+    ${mine.length ? `<div class="mtg-box"><small>Your action items</small><ul>${mine.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>` : ''}
+    ${people.length ? `<div class="mtg-people" role="group" aria-label="Who said what"><span>Who said what</span>${people.map(p => `<button class="mtg-chip" data-who="${esc(p)}"${says(p).length ? '' : ' disabled'}>${esc(p)}${says(p).length ? ` <i>${says(p).length}</i>` : ''}</button>`).join('')}</div>` : ''}
+    <div id="mtg-said" hidden></div>
+    <div class="reader" id="mtg-all">${md(mdText.replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, '').replace(/\n## Next step\n\n[\s\S]*?(?=\n## |$)/, '\n'))}</div>`;
+  // A name: only that person's lines, in order, with their time. Tap it again for the whole meeting.
+  b.querySelectorAll('[data-who]').forEach(x => x.onclick = () => {
+    const on = x.classList.toggle('on'); b.querySelectorAll('[data-who]').forEach(y => { if (y !== x) y.classList.remove('on'); });
+    const box = $('#mtg-said'), all = $('#mtg-all'); box.hidden = !on; all.hidden = on;
+    if (on) box.innerHTML = `<h3 style="margin:13px 0 8px">${esc(x.dataset.who)} said</h3><div class="mtg-lines">${says(x.dataset.who).map(l => `<p>${l.at ? `<small>${esc(l.at)}</small> ` : ''}${esc(l.text)}</p>`).join('')}</div>`;
+  });
+  $('#back').onclick = back; window.scrollTo(0, 0);
+}
 function busyHome() { return !!boardEl || document.body.classList.contains('carrying') || !!document.querySelector('.dock.hovering') || !$('#recentbar').hidden; }
 // The recent-saves strip under the search box: opens when you click into the empty box; tiles drag onto projects.
 function drawRecent() {
@@ -1316,7 +1363,7 @@ function wireDock(root, onPick, onDrop = null) {
 }
 // A project opens as a board that fills the screen: the panel you clicked grows into it. Everything saved for the
 // project sits in buckets by kind; the topics the librarian formed narrow every bucket at once.
-const isMeeting = (it) => it.kind === 'meeting' || (it.tags || []).includes('meeting');
+const isMeeting = (it) => it.kind === 'meeting' || (it.tags || []).includes('meeting') || /^Meeting from \S/.test(it.notes || '');
 const inBucket = (k, it) => k.kinds.includes(it.kind) && !(k.not && k.not(it)) && (!k.only || k.only(it));
 const BUCKETS = [
   // Voice notes and meetings each have their own section (Max, 16 Dec): a meeting is a recording tagged "meeting".
@@ -1453,6 +1500,11 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
     if (it.kind === 'image' || it.kind === 'video') return it.thumb ? `<button class="bd-pic${it.pending ? ' filing' : ''}" data-i="${esc(it.id)}"><img src="${thumb(it.thumb)}" alt="" loading="lazy">${it.kind === 'video' ? '<em>▶</em>' : ''}<span>${esc(it.title)}</span></button>` : '';
     const lead = it.kind === 'link' && it.thumb ? `<img class="lt" src="${thumb(it.thumb)}" alt="" loading="lazy">` : '';
     const top = it.kind === 'link' && it.url ? `<small class="host">${esc(host(it.url))}</small>` : '';
+    if (sectionOf(it) === 'meetings') { // a date tag, the title, who was there
+      const day = /\((\d{4}-\d{2}-\d{2})\)\.?\s*$/m.exec(it.notes || '')?.[1] || it.saved;
+      const who = (it.attendees || []).slice(0, 4).join(', ');
+      return `<button class="bd-card mcard" data-i="${esc(it.id)}"><small class="mdate">${esc(mtgDay(day))}</small><b>${esc(it.title)}</b>${who ? `<p>With ${esc(who)}</p>` : words ? `<p>${words}</p>` : ''}</button>`;
+    }
     return `<button class="bd-card" data-i="${esc(it.id)}">${lead}${top}<b><span class="ic">${KIND_ICON[it.kind] || '·'}</span>${esc(it.title)}</b>${words ? `<p>${words}</p>` : ''}</button>`;
   };
   // Each item in exactly one section: meetings first claim theirs, then the rest by kind; anything else is a note.
@@ -1491,6 +1543,8 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
     const it = byId.get(x.dataset.i);
     if (selecting) { if (el.querySelector('.bd-body').dataset.swallow) return; selIds.has(it.id) ? selIds.delete(it.id) : selIds.add(it.id); paintSel(el); return; }
     if (window.Visualize?.isOpen()) { Visualize.addItem(it.id, { title: it.title, kind: it.kind, thumb: it.thumb ? thumb(it.thumb) : undefined }); x.classList.add('added'); setTimeout(() => x.classList.remove('added'), 900); return; }
+    // A company meeting opens as a meeting: next step, your action items, who said what. Back returns to the project.
+    if (team && sectionOf(it) === 'meetings') { closeBoard(); openTeamMeeting(it.id, () => { $('#browse').innerHTML = ''; homeSig = ''; loadShelves(); setTimeout(() => openProject(id, true), 50); }); return; }
     boardItem(it, team, full, thumb);
   });
   el.querySelectorAll('[data-x]').forEach(x => x.onclick = (e) => { e.stopPropagation(); x.closest('.tile-wrap').classList.add('gone'); deleteItems([x.dataset.x], () => again(topic)); });

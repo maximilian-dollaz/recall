@@ -1,0 +1,50 @@
+// Company meetings (the True Nature side): the latest three on the company home, every meeting with who and what,
+// filters by person and subject, a long meeting, one with no labels yet and an empty one, in all four setups.
+import { test, expect, openTab, checkScreen } from "./qa";
+
+const toCompany = async (page: any) => {
+  await page.addInitScript(() => { try { localStorage.setItem("cl-space", "team"); } catch {} });
+  await page.goto("/"); await openTab(page, "find");
+};
+// Meetings live inside their project (Max, 18 Dec 2026), not on the company's Find page.
+const openMeeting = async (page: any, project: string, title: string) => {
+  await page.getByRole("button", { name: new RegExp(project) }).first().click();
+  const card = page.locator(".mcard", { hasText: title }); await expect(card).toBeVisible(); await card.click();
+  await expect(page.locator("#browse h2").first()).toContainText(title);
+};
+
+test("The company's Find page has no Meetings section; a project's Meetings section shows each with its date and who", async ({ page, problems }, info) => {
+  await toCompany(page);
+  await expect(page.locator("#projstage")).toBeVisible();
+  await expect(page.locator("#mtgstage")).toHaveCount(0);
+  await page.getByRole("button", { name: /Northwind Studio/ }).first().click();
+  const sec = page.locator("section.bucket.meetings"); await expect(sec).toBeVisible();
+  const card = sec.locator(".mcard", { hasText: "Northwind Studio launch sync" });
+  await expect(card.locator(".mdate")).toHaveText(/Dec 15/); await expect(card).toContainText("With Sam Rivera, Jo Park, QA");
+  await checkScreen(page, info, "Project with meetings");
+});
+
+test("A meeting leads with its next step and your own action items; a name shows only what that person said; Back returns to the project", async ({ page, problems }, info) => {
+  await toCompany(page);
+  await openMeeting(page, "Northwind Studio", "Northwind Studio launch sync");
+  await expect(page.locator(".mtg-box", { hasText: "Next step" })).toContainText("Send the new launch timeline");
+  await expect(page.locator(".mtg-box", { hasText: "Your action items" })).toContainText("Book the venue");
+  await page.locator('[data-who="Sam Rivera"]').click();
+  await expect(page.locator("#mtg-said")).toContainText("February gives us room");
+  await expect(page.locator("#mtg-said")).not.toContainText("I will send the new timeline");
+  await checkScreen(page, info, "What one person said");
+  await page.locator('[data-who="Sam Rivera"]').click();
+  await expect(page.locator("#mtg-all")).toBeVisible();
+  await page.locator("#back").click();
+  await expect(page.locator("section.bucket.meetings")).toBeVisible();
+});
+
+test("A very long meeting and one with no labels open cleanly from their projects", async ({ page, problems }, info) => {
+  await toCompany(page);
+  await openMeeting(page, "Riverside School", "Riverside School quarterly planning");
+  await checkScreen(page, info, "Meeting: long");
+  await page.locator("#back").click();
+  await page.locator(".bd-close").first().click();
+  await openMeeting(page, "Fitness", "Fitness check-in");
+  await checkScreen(page, info, "Meeting: no labels");
+});

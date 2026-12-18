@@ -61,7 +61,17 @@ export function skipped(title: string, r = rules()): boolean {
 
 // ── Which meetings are the company's ──────────────────────────────────────────
 /** What the company is: its projects (shared on the team board or marked team) and the names they go by. */
-export type Company = { projects: Set<string>; names: string[] };
+/** `teammates`: one entry per person on the team, every name they go by (an alias account's too). */
+export type Company = { projects: Set<string>; names: string[]; teammates?: string[][] };
+const first = (n: string) => low(n).replace(/[^a-z0-9 '-]+/g, " ").trim().split(" ")[0] ?? "";
+/** Teammates besides the person who saved it, among the people in a meeting (by first name). The saver is left out
+ *  under every name they go by; an email address is never a name. */
+export function withTeammates(attendees: string[], c: Company, saver?: string): string[] {
+  const groups = (c.teammates ?? []).map((g) => new Set(g.map(first).filter((n) => n.length > 1)));
+  const me = first(saver ?? ""); const mine = groups.find((g) => g.has(me)) ?? new Set([me]);
+  const others = new Set(groups.filter((g) => g !== mine).flatMap((g) => [...g]).filter((n) => !mine.has(n)));
+  return attendees.filter((a) => { if (a.includes("@")) return false; const f = first(a); return !!f && !mine.has(f) && others.has(f); });
+}
 /** An actual meeting: notes or a transcript with some substance, not an empty notetaker record. */
 export const substantive = (text: string) => text.replace(/^---\n[\s\S]*?\n---\n?/, "") // the page's own title, tags and summary don't count
   .replace(/\(no notes\)|notes unavailable/gi, "").replace(/^(#.*|>.*|Date:.*|With:.*|From .*|Meeting from .*|Saved by .*|- \S+\.(md|txt|json))$/gm, "").replace(/\s+/g, " ").trim().length >= 200;
@@ -74,9 +84,12 @@ export function aboutCompany(x: { project?: string; text: string; saver?: string
   return c.names.some((n) => n.includes(" ") && n !== "zero proof" && n.length >= 8 && t.includes(` ${n} `));
 }
 /** Whether a meeting goes in by the rules (no hand flip). Without the company's facts, nothing goes in by itself. */
-export function meetingIn(x: { title: string; text: string; project?: string; saver?: string; shelf?: string }, r: Rules, c?: Company): boolean {
+export function meetingIn(x: { title: string; text: string; project?: string; saver?: string; shelf?: string; attendees?: string[] }, r: Rules, c?: Company): boolean {
   if (x.shelf === "personal") return false; // the librarian read it as personal (a chat about eye drops in a "Frequency" slot)
-  return !!c && r.meetings && !skipped(x.title, r) && substantive(x.text) && aboutCompany(x, c);
+  if (!c || !r.meetings || skipped(x.title, r) || !substantive(x.text)) return false;
+  // Every real meeting two teammates were in reaches the whole team, whatever it was about (Max, 18 Dec 2026: the
+  // core problem is a meeting living in one person's recorder). Otherwise, a meeting about the company.
+  return withTeammates(x.attendees ?? [], c, x.saver).length > 0 || aboutCompany(x, c);
 }
 
 /** A save that isn't a meeting, for someone whose True Nature saves all go in: about the company, and not a picture. */
@@ -86,18 +99,18 @@ export function itemIn(x: { kind: string; text: string; project?: string; shelf?
 }
 /** The rules' answer for one item nobody switched by hand: a meeting by the meeting rule, anything else only for the
  *  people whose every True Nature save goes in. */
-export function judge(x: { person: string; kind: string; title: string; text: string; project?: string; shelf?: string; tags?: string[]; notes?: string }, r: Rules, c?: Company): boolean {
-  if (isMeeting(x)) return meetingIn({ title: x.title, text: x.text, project: x.project, shelf: x.shelf }, r, c);
+export function judge(x: { person: string; kind: string; title: string; text: string; project?: string; shelf?: string; tags?: string[]; notes?: string; attendees?: string[]; saver?: string }, r: Rules, c?: Company): boolean {
+  if (isMeeting(x)) return meetingIn({ title: x.title, text: x.text, project: x.project, shelf: x.shelf, attendees: x.attendees, saver: x.saver }, r, c);
   return !!r.everything?.includes(x.person) && itemIn(x, c);
 }
 
 /** At filing: should this go to the Company Brain, and why. `notes` is what the person said, `body` the thing itself.
  *  A meeting the rules keep out comes back "kept-out", so the page says so and nobody has to judge it again. */
-export function decide(x: { notes: string; body: string; meeting: boolean; title: string; private: boolean; project?: string; saver?: string; shelf?: string; person?: string; kind?: string }, r = rules(), c?: Company): Why | "kept-out" | null {
+export function decide(x: { notes: string; body: string; meeting: boolean; title: string; private: boolean; project?: string; saver?: string; shelf?: string; person?: string; kind?: string; attendees?: string[] }, r = rules(), c?: Company): Why | "kept-out" | null {
   if (x.private) return null;
   if (asks(x.notes, r)) return "said";
   if (asks(x.body.slice(0, 200_000), r)) return "text";
-  if (x.meeting) return meetingIn({ title: x.title, text: `${x.notes}\n${x.body}`, project: x.project, saver: x.saver, shelf: x.shelf }, r, c) ? "meeting" : "kept-out";
+  if (x.meeting) return meetingIn({ title: x.title, text: `${x.notes}\n${x.body}`, project: x.project, saver: x.saver, shelf: x.shelf, attendees: x.attendees }, r, c) ? "meeting" : "kept-out";
   if (x.person && r.everything?.includes(x.person) && itemIn({ kind: x.kind ?? "", text: `${x.title}\n${x.notes}\n${x.body.slice(0, 20_000)}`, project: x.project, shelf: x.shelf }, c)) return "about";
   return null;
 }
