@@ -71,7 +71,7 @@ export function withLabels(md: string, l: Labels): string {
   let rest = md.slice(m[0].length);
   if (labelled(md)) for (const h of ["Next step", "Who was there", "Subjects", "Decisions", "Action items"]) rest = rest.replace(new RegExp(`\\n## ${h}\\n[\\s\\S]*?(?=\\n## |$)`), "");
   // Every line a known speaker said carries their name ("[00:12] Speaker B: …" → "[00:12] Pat Lee: …").
-  for (const [label, name] of sp) rest = rest.replace(new RegExp(`^((?:\\[[^\\]\\n]*\\]\\s*)?)${label.replace(/\s+/g, "\\s*")}:`, "gim"), `$1${name}:`);
+  for (const [label, name] of sp) rest = rest.replace(new RegExp(`^((?:\\[[^\\]\\n]*\\]\\s*)?)${label.replace(/\s+/g, "\\s*")}:`, "gim"), (_m, pre) => `${pre}${name}:`);
   const block = [
     l.nextStep ? `## Next step\n\n${l.nextStep}` : "",
     l.attendees.length ? `## Who was there\n\n${l.attendees.join(", ")}` : "",

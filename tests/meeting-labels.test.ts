@@ -44,3 +44,8 @@ test("speakers the meeting makes clear get their names on every line; the next s
   expect(md).toContain('next_step: "Send the new timeline"'); expect(md).toContain('speakers: {"Speaker A": "Pat Lee"}');
   expect(L.withLabels(md, l).match(/## Next step/g)!.length).toBe(1);
 });
+
+test("a name with $ in it is written as it is", () => {
+  const md = L.withLabels(page + "\n## Transcript\n\nSpeaker A: hi\n", { attendees: [], topics: [], decisions: [], actions: [], speakers: { "Speaker A": "P$&t" } });
+  expect(md).toContain("P$&t: hi");
+});

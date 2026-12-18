@@ -97,8 +97,10 @@ test("for someone whose every True Nature save goes in: notes, voice notes and d
 });
 
 test("a real meeting two teammates were in reaches the team, whatever it was about; a personal one doesn't", () => {
-  const T = { ...C, teammates: ["Pat", "Lee", "Sam"] };
+  const T = { ...C, teammates: [["Pat", "Patrick"], ["Lee"], ["Sam"]] };
   expect(withTeammates(["Pat Lee", "Sam Doe", "A Client"], T, "Pat")).toEqual(["Sam Doe"]);
+  expect(withTeammates(["Patrick Lee", "A Client"], T, "Pat")).toEqual([]);           // the saver's other name
+  expect(withTeammates(["sam@client.example", "A Client"], T, "Pat")).toEqual([]);    // an email is not a name
   expect(meetingIn({ title: "Coffee", text: talk, attendees: ["Pat Lee", "Sam Doe"], saver: "Pat" }, R(), T)).toBe(true);
   expect(meetingIn({ title: "Coffee", text: talk, attendees: ["Pat Lee", "A Client"], saver: "Pat" }, R(), T)).toBe(false); // only the saver
   expect(meetingIn({ title: "Coffee", text: talk, attendees: ["Pat Lee", "Sam Doe"], saver: "Pat", shelf: "personal" }, R(), T)).toBe(false);

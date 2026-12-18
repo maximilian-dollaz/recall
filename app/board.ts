@@ -312,9 +312,11 @@ export function companyFacts(catalog: Catalog): company.Company {
   const ids = new Set(teamProjects(catalog, defaultId()).map((p) => p.id));
   const norm = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const names = projectsOf(catalog).filter((p) => ids.has(p.id)).flatMap((p) => [p.name, ...(p.aliases ?? [])]).map(norm).filter((n) => n.length >= 4);
-  // The team: everyone on the board, by the names they signed in with ("Pat", "Lee").
+  // The team: everyone on the board, each person once with every name they signed in with ("Pat", "Patrick").
   const b = getBoard(defaultId()); const main = mainIds(); const members = new Set(Object.keys(b?.members ?? {}).map((id) => main.get(id) ?? id));
-  const teammates = [...new Set(Object.values(peopleNow().people).filter((r) => members.has(main.get(r.id) ?? r.id)).map((r) => r.name))];
+  const byPerson = new Map<string, Set<string>>();
+  for (const r of Object.values(peopleNow().people)) { const pid = main.get(r.id) ?? r.id; if (!members.has(pid)) continue; if (!byPerson.has(pid)) byPerson.set(pid, new Set()); byPerson.get(pid)!.add(r.name); }
+  const teammates = [...byPerson.values()].map((s) => [...s]);
   return { projects: ids, names: [...new Set(names)], teammates };
 }
 /** The same call, whoever recorded it: "Meeting from Fathom: Weekly sync (2026-12-15)." → "weekly sync|2026-12-15".

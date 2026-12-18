@@ -61,12 +61,16 @@ export function skipped(title: string, r = rules()): boolean {
 
 // ── Which meetings are the company's ──────────────────────────────────────────
 /** What the company is: its projects (shared on the team board or marked team) and the names they go by. */
-export type Company = { projects: Set<string>; names: string[]; teammates?: string[] };
+/** `teammates`: one entry per person on the team, every name they go by (an alias account's too). */
+export type Company = { projects: Set<string>; names: string[]; teammates?: string[][] };
 const first = (n: string) => low(n).replace(/[^a-z0-9 '-]+/g, " ").trim().split(" ")[0] ?? "";
-/** Teammates besides the person who saved it, among the people in a meeting (by first name). */
+/** Teammates besides the person who saved it, among the people in a meeting (by first name). The saver is left out
+ *  under every name they go by; an email address is never a name. */
 export function withTeammates(attendees: string[], c: Company, saver?: string): string[] {
-  const me = first(saver ?? ""); const team = new Set((c.teammates ?? []).map(first).filter((n) => n.length > 1));
-  return attendees.filter((a) => { const f = first(a); return f && f !== me && team.has(f); });
+  const groups = (c.teammates ?? []).map((g) => new Set(g.map(first).filter((n) => n.length > 1)));
+  const me = first(saver ?? ""); const mine = groups.find((g) => g.has(me)) ?? new Set([me]);
+  const others = new Set(groups.filter((g) => g !== mine).flatMap((g) => [...g]).filter((n) => !mine.has(n)));
+  return attendees.filter((a) => { if (a.includes("@")) return false; const f = first(a); return !!f && !mine.has(f) && others.has(f); });
 }
 /** An actual meeting: notes or a transcript with some substance, not an empty notetaker record. */
 export const substantive = (text: string) => text.replace(/^---\n[\s\S]*?\n---\n?/, "") // the page's own title, tags and summary don't count

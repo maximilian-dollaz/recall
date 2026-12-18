@@ -1150,7 +1150,7 @@ async function openTeamMeeting(id, back) {
   const firstName = (n) => (n || '').trim().split(/\s+/)[0].toLowerCase();
   const mine = section('Action items').split('\n').map(l => l.replace(/^-\s*/, '')).filter(l => { const w = l.match(/^\*\*(.+?):\*\*/)?.[1]; return w && me.name && firstName(w) === firstName(me.name); }).map(l => l.replace(/^\*\*.+?:\*\*\s*/, ''));
   const lines = section('Transcript').split('\n').map(l => l.match(/^(?:\[([^\]]*)\]\s*)?([^:\n]{1,60}):\s(.+)$/)).filter(Boolean).map(m => ({ at: m[1] || '', who: m[2].trim(), text: m[3] }));
-  const people = [...new Set([...section('Who was there').split(/,\s*/).filter(Boolean), ...lines.map(l => l.who)])].filter(p => !/^speaker\b/i.test(p) || lines.some(l => l.who === p)).slice(0, 16);
+  const people = [...new Set([...section('Who was there').split(/,\s*/).filter(Boolean), ...lines.map(l => l.who)])].filter(p => !/^(others?|them|me|you|unknown)$/i.test(p) && (!/^speaker\b/i.test(p) || lines.some(l => l.who === p))).slice(0, 16);
   const says = (p) => lines.filter(l => firstName(l.who) === firstName(p) || l.who === p);
   b.innerHTML = `<div class="crumb mcrumb"><button id="back">← Back</button></div><h2 style="margin:0 0 5px">${esc(d.title)}</h2><p class="muted" style="margin:0 0 13px">Recorded by ${esc(d.by || '')}${d.saved ? ' · ' + esc(d.saved) : ''}</p>
     ${next ? `<div class="mtg-box"><small>Next step</small><b>${esc(next)}</b></div>` : ''}
