@@ -49,8 +49,17 @@ For speakers: name a label only when the meeting makes it clear (they introduce 
 
 Meeting: ${title}
 
-${body}`;
-  try { return parse(await chat([{ role: "user", content: prompt }], { json: true, max_tokens: 1100 })); } catch (e) { console.error(`[labels] ${title.slice(0, 60)}: ${String(e).slice(0, 160)}`); return null; }
+${body}${clues(text, body)}`;
+  try { return parse(await chat([{ role: "user", content: prompt }], { json: true, max_tokens: 1800 })); } catch (e) { console.error(`[labels] ${title.slice(0, 60)}: ${String(e).slice(0, 160)}`); return null; }
+}
+
+/** Who-is-who clues from the whole transcript, not just the part read above: every line where a name is said, with
+ *  the line before and after it (who answers to a name), so a long meeting's speakers can still be named. */
+export function clues(text: string, already: string, max = 6000): string {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n"); const take = new Set<number>();
+  lines.forEach((l, i) => { if (/^(?:\[[^\]]*\]\s*)?Speaker\s*[A-Z0-9]{1,3}:/i.test(l) && /\b[A-Z][a-z]{2,}\b/.test(l.replace(/^[^:]*:/, "").replace(/^\s*\S+/, ""))) for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < lines.length) take.add(j); });
+  let out = ""; for (const i of [...take].sort((a, b) => a - b)) { const l = lines[i].slice(0, 300); if (already.includes(l)) continue; if (out.length + l.length > max) break; out += l + "\n"; }
+  return out ? `\n\nMore lines from later in the meeting where names come up (for naming speakers only):\n${out}` : "";
 }
 
 /** The people a notetaker named on the page ("With: Pat Lee, Sam Doe"). */
