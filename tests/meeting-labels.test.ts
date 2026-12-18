@@ -31,3 +31,16 @@ test("labelling twice replaces the labels, never stacks them", () => {
   expect(twice.match(/^topics:/gm)!.length).toBe(1); expect(twice).toContain('topics: ["fundraising"]');
   expect(twice).not.toContain("## Decisions");
 });
+
+test("speakers the meeting makes clear get their names on every line; the next step leads the page", () => {
+  const l = L.parse('{"attendees": ["Pat Lee", "Sam Doe"], "topics": [], "decisions": [], "actions": [], "next_step": "Send the new timeline", "speakers": {"Speaker A": "Pat Lee", "Speaker B": "unknown", "Host": "Sam"}}')!;
+  expect(l.speakers).toEqual({ "Speaker A": "Pat Lee" }); // unsure and non-label keys are dropped
+  expect(l.nextStep).toBe("Send the new timeline");
+  const pageWithTranscript = page + "\n## Transcript\n\n[00:01] Speaker A: website first.\nSpeaker B: agreed.\n[00:03] Speaker A: then the reel.\n";
+  const md = L.withLabels(pageWithTranscript, l);
+  expect(md).toContain("[00:01] Pat Lee: website first."); expect(md).toContain("[00:03] Pat Lee: then the reel.");
+  expect(md).toContain("Speaker B: agreed."); // nobody guessed
+  expect(md.indexOf("## Next step")).toBeLessThan(md.indexOf("## Who was there"));
+  expect(md).toContain('next_step: "Send the new timeline"'); expect(md).toContain('speakers: {"Speaker A": "Pat Lee"}');
+  expect(L.withLabels(md, l).match(/## Next step/g)!.length).toBe(1);
+});

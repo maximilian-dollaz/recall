@@ -52,6 +52,10 @@
   .acct-menu .am-name { font-weight:600; color:var(--fg) } .acct-menu small { color:var(--muted); font-size:.8rem }
   .stage-label.sl-row { display:flex; align-items:center; justify-content:space-between; gap:13px } .stage-label.sl-row > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
   .stage-label .sl-act { all:unset; flex:none; min-height:32px; padding:0 5px; cursor:pointer; color:var(--accent); font-weight:600; text-transform:none; letter-spacing:0 }
+  .mtg-box { border:1px solid var(--line); border-radius:13px; padding:13px; margin:0 0 10px; display:grid; gap:5px } .mtg-box small { color:var(--muted); font-size:.8rem } .mtg-box ul { margin:0; padding-left:18px }
+  .mtg-people { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:0 0 10px } .mtg-people > span { color:var(--muted); font-size:.8rem; width:100% }
+  .mtg-chip i { font-style:normal; opacity:.7; font-size:.78rem } .mtg-chip[disabled] { opacity:.55; cursor:default }
+  .mtg-lines p { margin:0 0 8px } .mtg-lines small { color:var(--muted) }
   /* Company meetings: a row per meeting (day, title, who and project, subjects) and filter chips. */
   .mtgs { display:grid; gap:8px }
   #browse .mcrumb button { min-height:44px !important; display:inline-flex !important; align-items:center } /* a thumb's tap on a phone */
@@ -1138,7 +1142,28 @@ async function openTeamMeeting(id, back) {
   const my = ++openSeq; view = 'item'; const b = $('#browse'); b.hidden = false; b.innerHTML = '<div class="status">Opening…</div>';
   const d = await fetch('/api/team/item?id=' + encodeURIComponent(id)).then(r => r.ok ? r.json() : null).catch(() => null); if (my !== openSeq) return;
   if (!d) { b.innerHTML = '<div class="crumb mcrumb"><button id="back">← Back</button></div><div class="err">That meeting isn\'t on the company side any more.</div>'; $('#back').onclick = back; return; }
-  b.innerHTML = `<div class="crumb mcrumb"><button id="back">← Back</button></div><h2 style="margin:0 0 5px">${esc(d.title)}</h2><p class="muted" style="margin:0 0 13px">Recorded by ${esc(d.by || '')}${d.saved ? ' · ' + esc(d.saved) : ''}</p><div class="reader">${md(d.markdown.replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, ''))}</div>`;
+  // Why people come back to a meeting (Max, 18 Dec 2026): the next step, their own action items, and something a
+  // particular person said. Those lead; the whole meeting follows.
+  const mdText = d.markdown.replace(/\r\n?/g, '\n');
+  const section = (h) => mdText.match(new RegExp(`\\n## ${h}\\n\\n([\\s\\S]*?)(?=\\n## |$)`))?.[1]?.trim() || '';
+  const next = section('Next step');
+  const firstName = (n) => (n || '').trim().split(/\s+/)[0].toLowerCase();
+  const mine = section('Action items').split('\n').map(l => l.replace(/^-\s*/, '')).filter(l => { const w = l.match(/^\*\*(.+?):\*\*/)?.[1]; return w && me.name && firstName(w) === firstName(me.name); }).map(l => l.replace(/^\*\*.+?:\*\*\s*/, ''));
+  const lines = section('Transcript').split('\n').map(l => l.match(/^(?:\[([^\]]*)\]\s*)?([^:\n]{1,60}):\s(.+)$/)).filter(Boolean).map(m => ({ at: m[1] || '', who: m[2].trim(), text: m[3] }));
+  const people = [...new Set([...section('Who was there').split(/,\s*/).filter(Boolean), ...lines.map(l => l.who)])].filter(p => !/^speaker\b/i.test(p) || lines.some(l => l.who === p)).slice(0, 16);
+  const says = (p) => lines.filter(l => firstName(l.who) === firstName(p) || l.who === p);
+  b.innerHTML = `<div class="crumb mcrumb"><button id="back">← Back</button></div><h2 style="margin:0 0 5px">${esc(d.title)}</h2><p class="muted" style="margin:0 0 13px">Recorded by ${esc(d.by || '')}${d.saved ? ' · ' + esc(d.saved) : ''}</p>
+    ${next ? `<div class="mtg-box"><small>Next step</small><b>${esc(next)}</b></div>` : ''}
+    ${mine.length ? `<div class="mtg-box"><small>Your action items</small><ul>${mine.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>` : ''}
+    ${people.length ? `<div class="mtg-people" role="group" aria-label="Who said what"><span>Who said what</span>${people.map(p => `<button class="mtg-chip" data-who="${esc(p)}"${says(p).length ? '' : ' disabled'}>${esc(p)}${says(p).length ? ` <i>${says(p).length}</i>` : ''}</button>`).join('')}</div>` : ''}
+    <div id="mtg-said" hidden></div>
+    <div class="reader" id="mtg-all">${md(mdText.replace(/## Why I saved this\n\n[\s\S]*?(?=\n\n## |\s*$)/, '').replace(/\n## Next step\n\n[\s\S]*?(?=\n## |$)/, '\n'))}</div>`;
+  // A name: only that person's lines, in order, with their time. Tap it again for the whole meeting.
+  b.querySelectorAll('[data-who]').forEach(x => x.onclick = () => {
+    const on = x.classList.toggle('on'); b.querySelectorAll('[data-who]').forEach(y => { if (y !== x) y.classList.remove('on'); });
+    const box = $('#mtg-said'), all = $('#mtg-all'); box.hidden = !on; all.hidden = on;
+    if (on) box.innerHTML = `<h3 style="margin:13px 0 8px">${esc(x.dataset.who)} said</h3><div class="mtg-lines">${says(x.dataset.who).map(l => `<p>${l.at ? `<small>${esc(l.at)}</small> ` : ''}${esc(l.text)}</p>`).join('')}</div>`;
+  });
   $('#back').onclick = back; window.scrollTo(0, 0);
 }
 function busyHome() { return !!boardEl || document.body.classList.contains('carrying') || !!document.querySelector('.dock.hovering') || !$('#recentbar').hidden; }

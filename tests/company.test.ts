@@ -8,7 +8,7 @@ import type { Rules, Flip } from "../app/company.ts";
 // company.ts knows the data folder: point it at a scratch one first, so no later test file finds the real library set.
 const temp = (p?: string) => !!p && (p.startsWith(tmpdir()) || p.startsWith("/var/folders/") || p.startsWith("/tmp/"));
 if (!temp(Bun.env.RECALL_DATA)) Bun.env.RECALL_DATA = mkdtempSync(join(tmpdir(), "recall-company-"));
-const { asks, decide, isOn, mark, read, skipped, suggest, meetingIn, aboutCompany, substantive, judge, itemIn } = await import("../app/company.ts");
+const { asks, decide, isOn, mark, read, skipped, suggest, meetingIn, aboutCompany, substantive, judge, itemIn, withTeammates } = await import("../app/company.ts");
 
 const R = (x: Partial<Rules> = {}): Rules => ({ meetings: true, phrases: [], skipMeetings: [], declined: [], flips: [], ...x });
 
@@ -94,4 +94,13 @@ test("for someone whose every True Nature save goes in: notes, voice notes and d
   expect(itemIn({ kind: "document", text: "True Nature deck", shelf: "personal" }, C)).toBe(false);
   expect(judge({ person: "max", kind: "note", title: "x", text: "True Nature plan" }, r, C)).toBe(true);
   expect(judge({ person: "max", kind: "video", title: "x", text: "True Nature plan" }, r, C)).toBe(false);
+});
+
+test("a real meeting two teammates were in reaches the team, whatever it was about; a personal one doesn't", () => {
+  const T = { ...C, teammates: ["Pat", "Lee", "Sam"] };
+  expect(withTeammates(["Pat Lee", "Sam Doe", "A Client"], T, "Pat")).toEqual(["Sam Doe"]);
+  expect(meetingIn({ title: "Coffee", text: talk, attendees: ["Pat Lee", "Sam Doe"], saver: "Pat" }, R(), T)).toBe(true);
+  expect(meetingIn({ title: "Coffee", text: talk, attendees: ["Pat Lee", "A Client"], saver: "Pat" }, R(), T)).toBe(false); // only the saver
+  expect(meetingIn({ title: "Coffee", text: talk, attendees: ["Pat Lee", "Sam Doe"], saver: "Pat", shelf: "personal" }, R(), T)).toBe(false);
+  expect(meetingIn({ title: "Coffee", text: "short", attendees: ["Pat Lee", "Sam Doe"], saver: "Pat" }, R(), T)).toBe(false); // not a real meeting
 });

@@ -6,13 +6,17 @@
 //   topics     3 to 5 subjects, short and reusable ("launch order", "fundraising") (frontmatter list, "## Subjects")
 //   decisions  what was agreed ("## Decisions")
 //   actions    who does what, by when if said ("## Action items")
+//   next step  the one most important thing the group does next ("## Next step", first on the page)
+//   speakers   "Speaker A" → a real name, only where the meeting makes it clear (introductions, names said aloud, the
+//              invite, who recorded it); every such line of the transcript then carries the name (Max, 18 Dec 2026:
+//              "exactly which words came from which person")
 // Only what the meeting itself says: an empty list beats a guess. The Meetings view on the company side, search and
 // agents (company_meetings) all read these.
 
 import { chat, onComputer } from "./librarian.ts";
 
 export type Action = { who: string; what: string; when?: string };
-export type Labels = { attendees: string[]; topics: string[]; decisions: string[]; actions: Action[] };
+export type Labels = { attendees: string[]; topics: string[]; decisions: string[]; actions: Action[]; nextStep?: string; speakers?: Record<string, string> };
 
 const clean = (s: unknown, max = 120) => String(s ?? "").replace(/\s+/g, " ").replace(/^[-*•\d.)\s]+/, "").trim().slice(0, max);
 const list = (v: unknown, max: number, len = 120) => [...new Set((Array.isArray(v) ? v : []).map((x) => clean(x, len)).filter(Boolean))].slice(0, max);
@@ -23,22 +27,30 @@ export function parse(raw: string): Labels | null {
   if (!j || typeof j !== "object") return null;
   const actions = (Array.isArray(j.actions) ? j.actions : []).map((a: any) => ({ who: clean(a?.who, 60), what: clean(a?.what, 200), ...(clean(a?.when, 40) ? { when: clean(a?.when, 40) } : {}) }))
     .filter((a: Action) => a.what).slice(0, 12);
-  return { attendees: list(j.attendees, 12, 60), topics: list(j.topics, 5, 40).map((t) => t.toLowerCase()), decisions: list(j.decisions, 8, 200), actions };
+  const speakers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(j.speakers && typeof j.speakers === "object" ? j.speakers : {})) {
+    const label = clean(k, 30), name = clean(v, 60);
+    if (/^speaker\s*[a-z0-9]{1,3}$/i.test(label) && name && !/^speaker\b|unknown|unclear/i.test(name)) speakers[label] = name;
+  }
+  const nextStep = clean(j.next_step, 240);
+  return { attendees: list(j.attendees, 12, 60), topics: list(j.topics, 5, 40).map((t) => t.toLowerCase()), decisions: list(j.decisions, 8, 200), actions,
+    ...(nextStep ? { nextStep } : {}), ...(Object.keys(speakers).length ? { speakers } : {}) };
 }
 
 /** Read one meeting and label it. `known` are names the notetaker already gave (its "With:" line). Null when the
  *  model can't be reached or answers badly: the meeting is filed without labels and can be labelled later. */
-export async function labelMeeting(title: string, text: string, known: string[] = []): Promise<Labels | null> {
+export async function labelMeeting(title: string, text: string, known: string[] = [], recorder?: string): Promise<Labels | null> {
   // A computer's model reads about 8k tokens: a shorter slice keeps the instructions in view.
   const body = text.replace(/\r\n?/g, "\n").replace(/^---\n[\s\S]*?\n---\n?/, "").slice(0, onComputer() ? 14_000 : 24_000);
   const prompt = `You label a meeting for a team's shared memory. Read it and answer with JSON only:
-{"attendees": [names of the people in the meeting], "topics": [3 to 5 short subjects, 1 to 3 words each, lowercase, reusable across meetings], "decisions": [what was agreed, one line each], "actions": [{"who": a name, "what": the task, "when": a date or time if one was said}]}
-Rules: only what the meeting itself says. Use full names when the meeting gives them. No guesses: an empty list is fine. Speaker labels like "Speaker 2" are not names.${known.length ? `\nThe notetaker lists these people: ${known.join(", ")}.` : ""}
+{"attendees": [names of the people in the meeting], "topics": [3 to 5 short subjects, 1 to 3 words each, lowercase, reusable across meetings], "decisions": [what was agreed, one line each], "actions": [{"who": a name, "what": the task, "when": a date or time if one was said}], "next_step": "the one most important next step for the group, one line", "speakers": {"Speaker A": "the real name of the person behind that label"}}
+Rules: only what the meeting itself says. Use full names when the meeting gives them. No guesses: an empty list is fine. Speaker labels like "Speaker 2" are not names.
+For speakers: name a label only when the meeting makes it clear (they introduce themselves, someone addresses them by name and they answer, or only one listed person fits). Leave out any label you are unsure of.${known.length ? `\nThe notetaker lists these people: ${known.join(", ")}.` : ""}${recorder ? `\nIt was recorded by ${recorder}, who was in it.` : ""}
 
 Meeting: ${title}
 
 ${body}`;
-  try { return parse(await chat([{ role: "user", content: prompt }], { json: true, max_tokens: 900 })); } catch (e) { console.error(`[labels] ${title.slice(0, 60)}: ${String(e).slice(0, 160)}`); return null; }
+  try { return parse(await chat([{ role: "user", content: prompt }], { json: true, max_tokens: 1100 })); } catch (e) { console.error(`[labels] ${title.slice(0, 60)}: ${String(e).slice(0, 160)}`); return null; }
 }
 
 /** The people a notetaker named on the page ("With: Pat Lee, Sam Doe"). */
@@ -51,13 +63,17 @@ export const labelled = (md: string) => /^attendees:/m.test(md.replace(/\r\n?/g,
 export function withLabels(md: string, l: Labels): string {
   md = md.replace(/\r\n?/g, "\n");
   const m = md.match(/^---\n([\s\S]*?)\n---\n?/); if (!m) return md;
-  const fm = m[1].replace(/^(attendees|topics):.*(\n[ \t]*-.*)*\n?/gm, "").replace(/\n+$/, "");
+  const fm = m[1].replace(/^(attendees|topics|next_step|speakers):.*(\n[ \t]*-.*|\n[ \t]+\S.*)*\n?/gm, "").replace(/\n+$/, "");
   const q = (xs: string[]) => `[${xs.map((x) => JSON.stringify(x)).join(", ")}]`;
-  const head = `---\n${fm}\nattendees: ${q(l.attendees)}\ntopics: ${q(l.topics)}\n---\n`;
+  const sp = Object.entries(l.speakers ?? {});
+  const head = `---\n${fm}\nattendees: ${q(l.attendees)}\ntopics: ${q(l.topics)}\n${l.nextStep ? `next_step: ${JSON.stringify(l.nextStep)}\n` : ""}${sp.length ? `speakers: {${sp.map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(", ")}}\n` : ""}---\n`;
   // A page labelled before is relabelled: its old blocks go first.
   let rest = md.slice(m[0].length);
-  if (labelled(md)) for (const h of ["Who was there", "Subjects", "Decisions", "Action items"]) rest = rest.replace(new RegExp(`\\n## ${h}\\n[\\s\\S]*?(?=\\n## |$)`), "");
+  if (labelled(md)) for (const h of ["Next step", "Who was there", "Subjects", "Decisions", "Action items"]) rest = rest.replace(new RegExp(`\\n## ${h}\\n[\\s\\S]*?(?=\\n## |$)`), "");
+  // Every line a known speaker said carries their name ("[00:12] Speaker B: …" → "[00:12] Pat Lee: …").
+  for (const [label, name] of sp) rest = rest.replace(new RegExp(`^((?:\\[[^\\]\\n]*\\]\\s*)?)${label.replace(/\s+/g, "\\s*")}:`, "gim"), `$1${name}:`);
   const block = [
+    l.nextStep ? `## Next step\n\n${l.nextStep}` : "",
     l.attendees.length ? `## Who was there\n\n${l.attendees.join(", ")}` : "",
     l.topics.length ? `## Subjects\n\n${l.topics.join(" · ")}` : "",
     l.decisions.length ? `## Decisions\n\n${l.decisions.map((d) => `- ${d}`).join("\n")}` : "",

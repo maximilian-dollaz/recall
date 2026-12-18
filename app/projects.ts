@@ -10,7 +10,7 @@ import { updateCatalog, type Catalog } from "./librarian.ts";
 import * as store from "./store.ts";
 
 export type Project = { id: string; name: string; aliases?: string[]; team?: boolean; area?: boolean; parent?: string };
-export type ProjectItem = { id: string; title: string; kind: string; thumb?: string; summary: string; saved: string; project?: string; url?: string; files: string[]; notes?: string; key?: string; by?: string; tags: string[]; batch?: string; placed?: string; saved_at?: string; company?: boolean; companyWhy?: string; attendees?: string[]; topics?: string[]; personal?: boolean ; thought?: string; of?: string; inherited?: boolean; unplaced?: boolean };
+export type ProjectItem = { id: string; title: string; kind: string; thumb?: string; summary: string; saved: string; project?: string; url?: string; files: string[]; notes?: string; key?: string; by?: string; tags: string[]; batch?: string; placed?: string; saved_at?: string; company?: boolean; companyWhy?: string; attendees?: string[]; topics?: string[]; nextStep?: string; personal?: boolean ; thought?: string; of?: string; inherited?: boolean; unplaced?: boolean };
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "project";
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\b(the|a|an|our|my)\b/g, " ").replace(/\s+/g, " ").trim();
@@ -118,7 +118,7 @@ function parsePage(path: string, slug: string): ProjectItem | null {
     thought: fm.thought ? String(fm.thought) : undefined, // the kind of thought (thoughts.ts)
     personal: fm.personal === true ? true : undefined, // the person's own voice notes and reflections: never on a board
     companyWhy: fm.company_why ? String(fm.company_why) : undefined,
-    attendees: Array.isArray(fm.attendees) ? fm.attendees.map(String) : undefined, topics: Array.isArray(fm.topics) ? fm.topics.map(String) : undefined, // meeting labels (meeting-labels.ts)
+    attendees: Array.isArray(fm.attendees) ? fm.attendees.map(String) : undefined, topics: Array.isArray(fm.topics) ? fm.topics.map(String) : undefined, nextStep: fm.next_step ? String(fm.next_step) : undefined, // meeting labels (meeting-labels.ts)
   };
 }
 

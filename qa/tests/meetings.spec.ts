@@ -60,3 +60,17 @@ test("A very long meeting, one with no labels and an empty one all open cleanly"
     await expect(page.locator("#browse h2", { hasText: "Meetings" })).toBeVisible();
   }
 });
+
+test("A meeting leads with its next step and your own action items; a name shows only what that person said", async ({ page, problems }, info) => {
+  await toCompany(page);
+  await page.locator("#mtgall").click();
+  await page.locator(".mtg", { hasText: "Northwind Studio launch sync" }).click();
+  await expect(page.locator(".mtg-box", { hasText: "Next step" })).toContainText("Send the new launch timeline");
+  await expect(page.locator(".mtg-box", { hasText: "Your action items" })).toContainText("Book the venue");
+  await page.locator('[data-who="Sam Rivera"]').click();
+  await expect(page.locator("#mtg-said")).toContainText("February gives us room");
+  await expect(page.locator("#mtg-said")).not.toContainText("I will send the new timeline");
+  await checkScreen(page, info, "What one person said");
+  await page.locator('[data-who="Sam Rivera"]').click();
+  await expect(page.locator("#mtg-all")).toBeVisible();
+});

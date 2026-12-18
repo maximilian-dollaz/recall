@@ -25,6 +25,7 @@ import { read, update, writeNow } from "./store.ts";
 import type { Catalog } from "./librarian.ts";
 import { TEAM_ID, TEAM_NAME } from "./config.ts";
 import * as company from "./company.ts";
+import { named } from "./meeting-labels.ts";
 
 export type Post = { id: string; person: string; who: string; notes: string; title: string; files: string[]; saved: string; batch: string; pending: boolean; item: ProjectItem };
 
@@ -264,8 +265,9 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
       // Unswitched: a meeting is judged from its page; any other save only from what's already known (title, note,
       // summary, project), so a board load never reads a whole library.
       const meeting = company.isMeeting(it);
-      if (brain && company.isOn(it, rules, () => company.judge({ person: person.id, kind: it.kind, title: it.title, tags: it.tags, notes: it.notes, project: it.project, shelf: it.id.split("/")[0],
-        text: meeting ? readPage(lib.dir, it.id) : [it.title, it.notes, it.summary].filter(Boolean).join("\n") }, rules, facts))) to = new Set([...(to ?? []), it.project ?? LOOSE]);
+      if (brain && company.isOn(it, rules, () => { const text = meeting ? readPage(lib.dir, it.id) : [it.title, it.notes, it.summary].filter(Boolean).join("\n");
+        return company.judge({ person: person.id, kind: it.kind, title: it.title, tags: it.tags, notes: it.notes, project: it.project, shelf: it.id.split("/")[0], text,
+          attendees: it.attendees ?? (meeting ? named(text) : []), saver: person.name }, rules, facts); })) to = new Set([...(to ?? []), it.project ?? LOOSE]);
       if (!to) continue;
       const id = `${lib.id}:${it.id}`;
       // A meeting is weighed before hiding, so hiding the copy that stays doesn't bring another copy back to agents.
@@ -310,7 +312,10 @@ export function companyFacts(catalog: Catalog): company.Company {
   const ids = new Set(teamProjects(catalog, defaultId()).map((p) => p.id));
   const norm = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const names = projectsOf(catalog).filter((p) => ids.has(p.id)).flatMap((p) => [p.name, ...(p.aliases ?? [])]).map(norm).filter((n) => n.length >= 4);
-  return { projects: ids, names: [...new Set(names)] };
+  // The team: everyone on the board, by the names they signed in with ("Pat", "Lee").
+  const b = getBoard(defaultId()); const main = mainIds(); const members = new Set(Object.keys(b?.members ?? {}).map((id) => main.get(id) ?? id));
+  const teammates = [...new Set(Object.values(peopleNow().people).filter((r) => members.has(main.get(r.id) ?? r.id)).map((r) => r.name))];
+  return { projects: ids, names: [...new Set(names)], teammates };
 }
 /** The same call, whoever recorded it: "Meeting from Fathom: Weekly sync (2026-12-15)." → "weekly sync|2026-12-15".
  *  No date, no key: two meetings are never merged on a title alone. */
@@ -361,7 +366,7 @@ export async function teamMeetings(catalog: Catalog, limit = 10, boardId = defau
   const names = new Map(panelsOf(catalog, boardId, c.byProject).map((p) => [p.id, p.name]));
   return [...c.all.values()].filter((p) => !p.pending && !c.dupes.has(p.id) && company.isMeeting(p.item)).sort((a, b) => meetingDate(b).localeCompare(meetingDate(a)))
     .slice(0, limit).map((p) => ({ id: p.id, title: p.title, date: meetingDate(p), recorded_by: p.who, line: p.item.summary || undefined,
-      attendees: p.item.attendees ?? [], topics: p.item.topics ?? [], project: p.item.project ? names.get(p.item.project) ?? p.item.project : undefined }));
+      attendees: p.item.attendees ?? [], topics: p.item.topics ?? [], next_step: p.item.nextStep || undefined, project: p.item.project ? names.get(p.item.project) ?? p.item.project : undefined }));
 }
 
 /** The board's panels: its shared projects, then any project that has only single items sent to the Company Brain
