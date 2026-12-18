@@ -56,6 +56,7 @@
   .mtg-people { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:0 0 10px } .mtg-people > span { color:var(--muted); font-size:.8rem; width:100% }
   .mtg-chip i { font-style:normal; opacity:.7; font-size:.78rem } .mtg-chip[disabled] { opacity:.55; cursor:default }
   .mtg-lines p { margin:0 0 8px } .mtg-lines small { color:var(--muted) }
+  .mcard .mdate { display:inline-block; font-size:.75rem; padding:2px 8px; border-radius:999px; background:var(--accent-soft); color:var(--fg); margin-bottom:5px; width:max-content }
   /* Company meetings: a row per meeting (day, title, who and project, subjects) and filter chips. */
   .mtgs { display:grid; gap:8px }
   #browse .mcrumb button { min-height:44px !important; display:inline-flex !important; align-items:center } /* a thumb's tap on a phone */
@@ -1101,43 +1102,10 @@ function companyHome(b, quiet) {
   const st = $('#projstage');
   wireDock(st, (id, p) => openProject(id, true, p));
   $('#spinvite').onclick = () => openInvite(teamBoard);
-  drawLatestMeetings(b);
 }
-// Meetings (Max, 17 Dec 2026): the company Recall's main job. The latest three lead the company home; "All meetings"
-// opens every team meeting, newest first, with who was there, its subjects and project, filtered by a person or a subject.
-let teamMeetingRows = null;
-async function loadTeamMeetings() { if (!teamMeetingRows) teamMeetingRows = await fetch('/api/team/meetings?limit=500').then(r => r.json()).then(d => d.meetings || []).catch(() => []); return teamMeetingRows; }
+// Meetings live inside their project (Max, 18 Dec 2026): a project's Meetings section, each with its date; a meeting
+// opens on its next step, your action items and who said what.
 const mtgDay = (d) => { const t = Date.parse(d + 'T12:00:00'); return isNaN(t) ? d : new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); };
-function meetingRow(m) {
-  const who = (m.attendees || []).slice(0, 4).join(', ') + ((m.attendees || []).length > 4 ? ` +${m.attendees.length - 4}` : '');
-  const meta = [who && `With ${who}`, m.project].filter(Boolean).join(' · ');
-  return `<button class="mtg" data-mtg="${esc(m.id)}"><span class="mtg-day">${esc(mtgDay(m.date))}</span><span class="mtg-main"><b>${esc(m.title)}</b>${meta ? `<small>${esc(meta)}</small>` : ''}${(m.topics || []).length ? `<span class="mtg-tags">${m.topics.map(t => `<i>${esc(t)}</i>`).join('')}</span>` : ''}</span></button>`;
-}
-async function drawLatestMeetings(b) {
-  teamMeetingRows = null; // the company home always shows the newest
-  const rows = await loadTeamMeetings(); if (!inTeam() || !rows.length || b.querySelector('#mtgstage') || view !== 'home') return;
-  // Above the projects; with no projects yet, at the top on its own.
-  const st = b.querySelector('#projstage'); const at = st ? (h) => st.insertAdjacentHTML('beforebegin', h) : (h) => b.insertAdjacentHTML('afterbegin', h);
-  at(`<div class="stage" id="mtgstage"><div class="stage-label sl-row"><span>Meetings</span><button class="sl-act" id="mtgall">All ${rows.length}</button></div><div class="mtgs">${rows.slice(0, 3).map(meetingRow).join('')}</div></div>`);
-  $('#mtgall').onclick = () => openTeamMeetings();
-  b.querySelectorAll('#mtgstage [data-mtg]').forEach(x => x.onclick = () => openTeamMeeting(x.dataset.mtg, () => { $('#browse').innerHTML = ''; homeSig = ''; loadShelves(); }));
-}
-async function openTeamMeetings(filter = {}) {
-  const my = ++openSeq; view = 'meetings'; const b = $('#browse'); b.hidden = false;
-  const rows = await loadTeamMeetings(); if (my !== openSeq) return;
-  const count = (k) => { const m = new Map(); for (const r of rows) for (const v of r[k] || []) m.set(v, (m.get(v) || 0) + 1); return [...m].sort((a, c) => c[1] - a[1]).slice(0, 14).map(([v]) => v); };
-  const shown = rows.filter(r => (!filter.who || (r.attendees || []).includes(filter.who)) && (!filter.topic || (r.topics || []).includes(filter.topic)));
-  const chip = (k, v) => `<button class="mtg-chip${filter[k] === v ? ' on' : ''}" data-k="${k}" data-v="${esc(v)}">${esc(v)}</button>`;
-  b.innerHTML = `<div class="crumb mcrumb"><button id="back">← ${esc(teamName)}</button></div><h2 style="margin:0 0 8px">Meetings</h2>
-    <p class="muted" style="margin:0 0 13px">${shown.length} of ${rows.length}${filter.who ? ` with ${esc(filter.who)}` : ''}${filter.topic ? ` about ${esc(filter.topic)}` : ''}</p>
-    ${count('attendees').length ? `<div class="mtg-filter"><span>Who</span>${count('attendees').map(v => chip('who', v)).join('')}</div>` : ''}
-    ${count('topics').length ? `<div class="mtg-filter"><span>Subject</span>${count('topics').map(v => chip('topic', v)).join('')}</div>` : ''}
-    <div class="mtgs">${shown.map(meetingRow).join('') || '<div class="status">No meetings match.</div>'}</div>`;
-  $('#back').onclick = () => { b.innerHTML = ''; homeSig = ''; loadShelves(); };
-  b.querySelectorAll('.mtg-chip').forEach(x => x.onclick = () => openTeamMeetings({ ...filter, [x.dataset.k]: filter[x.dataset.k] === x.dataset.v ? undefined : x.dataset.v }));
-  b.querySelectorAll('[data-mtg]').forEach(x => x.onclick = () => openTeamMeeting(x.dataset.mtg, () => openTeamMeetings(filter)));
-  window.scrollTo(0, 0);
-}
 async function openTeamMeeting(id, back) {
   const my = ++openSeq; view = 'item'; const b = $('#browse'); b.hidden = false; b.innerHTML = '<div class="status">Opening…</div>';
   const d = await fetch('/api/team/item?id=' + encodeURIComponent(id)).then(r => r.ok ? r.json() : null).catch(() => null); if (my !== openSeq) return;
@@ -1243,7 +1211,7 @@ function closeAcct() { $('#acct-menu').hidden = true; $('#acct-btn').setAttribut
     if ((want === 'team') !== inTeam()) {
       space = want; try { localStorage.setItem('cl-space', space); } catch {}
       if (boardEl) closeBoard();
-      qbox.value = ''; grow(); $('#results').innerHTML = ''; hideRecent(); teamItemsRows = null; teamMeetingRows = null; homeSig = '';
+      qbox.value = ''; grow(); $('#results').innerHTML = ''; hideRecent(); teamItemsRows = null; homeSig = '';
     }
     show('find'); drawSpace(); // either choice opens Find on that side
   });
@@ -1326,7 +1294,7 @@ async function refreshTeam() {
   if (document.hidden || $('#find').hidden || view !== 'home' || document.body.classList.contains('carrying') || qbox.value.trim()) return;
   const rows = await fetch('/api/team').then(r => r.json()).then(d => d.projects || []).catch(() => null);
   if (!rows || JSON.stringify(rows) === teamSig) return;
-  const had = teamRows.length; teamSig = JSON.stringify(rows); teamRows = rows; teamItemsRows = null; teamMeetingRows = null;
+  const had = teamRows.length; teamSig = JSON.stringify(rows); teamRows = rows; teamItemsRows = null;
   if (inTeam()) { if (!boardEl) companyHome($('#browse'), true); return; }
   if (boardEl) { if (boardFrom === TEAM && boardLevel === 'team') teamLevel(); return; }
   const old = document.querySelector(`.panel[data-dock="${TEAM}"]`);
@@ -1395,7 +1363,7 @@ function wireDock(root, onPick, onDrop = null) {
 }
 // A project opens as a board that fills the screen: the panel you clicked grows into it. Everything saved for the
 // project sits in buckets by kind; the topics the librarian formed narrow every bucket at once.
-const isMeeting = (it) => it.kind === 'meeting' || (it.tags || []).includes('meeting');
+const isMeeting = (it) => it.kind === 'meeting' || (it.tags || []).includes('meeting') || /^Meeting from \S/.test(it.notes || '');
 const inBucket = (k, it) => k.kinds.includes(it.kind) && !(k.not && k.not(it)) && (!k.only || k.only(it));
 const BUCKETS = [
   // Voice notes and meetings each have their own section (Max, 16 Dec): a meeting is a recording tagged "meeting".
@@ -1532,6 +1500,11 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
     if (it.kind === 'image' || it.kind === 'video') return it.thumb ? `<button class="bd-pic${it.pending ? ' filing' : ''}" data-i="${esc(it.id)}"><img src="${thumb(it.thumb)}" alt="" loading="lazy">${it.kind === 'video' ? '<em>▶</em>' : ''}<span>${esc(it.title)}</span></button>` : '';
     const lead = it.kind === 'link' && it.thumb ? `<img class="lt" src="${thumb(it.thumb)}" alt="" loading="lazy">` : '';
     const top = it.kind === 'link' && it.url ? `<small class="host">${esc(host(it.url))}</small>` : '';
+    if (sectionOf(it) === 'meetings') { // a date tag, the title, who was there
+      const day = /\((\d{4}-\d{2}-\d{2})\)\.?\s*$/m.exec(it.notes || '')?.[1] || it.saved;
+      const who = (it.attendees || []).slice(0, 4).join(', ');
+      return `<button class="bd-card mcard" data-i="${esc(it.id)}"><small class="mdate">${esc(mtgDay(day))}</small><b>${esc(it.title)}</b>${who ? `<p>With ${esc(who)}</p>` : words ? `<p>${words}</p>` : ''}</button>`;
+    }
     return `<button class="bd-card" data-i="${esc(it.id)}">${lead}${top}<b><span class="ic">${KIND_ICON[it.kind] || '·'}</span>${esc(it.title)}</b>${words ? `<p>${words}</p>` : ''}</button>`;
   };
   // Each item in exactly one section: meetings first claim theirs, then the rest by kind; anything else is a note.
@@ -1570,6 +1543,8 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
     const it = byId.get(x.dataset.i);
     if (selecting) { if (el.querySelector('.bd-body').dataset.swallow) return; selIds.has(it.id) ? selIds.delete(it.id) : selIds.add(it.id); paintSel(el); return; }
     if (window.Visualize?.isOpen()) { Visualize.addItem(it.id, { title: it.title, kind: it.kind, thumb: it.thumb ? thumb(it.thumb) : undefined }); x.classList.add('added'); setTimeout(() => x.classList.remove('added'), 900); return; }
+    // A company meeting opens as a meeting: next step, your action items, who said what. Back returns to the project.
+    if (team && sectionOf(it) === 'meetings') { closeBoard(); openTeamMeeting(it.id, () => { $('#browse').innerHTML = ''; homeSig = ''; loadShelves(); setTimeout(() => openProject(id, true), 50); }); return; }
     boardItem(it, team, full, thumb);
   });
   el.querySelectorAll('[data-x]').forEach(x => x.onclick = (e) => { e.stopPropagation(); x.closest('.tile-wrap').classList.add('gone'); deleteItems([x.dataset.x], () => again(topic)); });
