@@ -48,6 +48,18 @@ const TOOLS = [
   }, required: ["answer", "items"], additionalProperties: false } },
 ];
 
+// Smaller models sometimes write a tool call out as text. Read show_results back out of it when they do.
+const looksLikeMarkup = (t: string) => /<\/?(parameter|invoke|function_calls|antml:)/i.test(t) || /\bshow_results\b/.test(t);
+export function typedShow(t: string): { answer: string; items: { id: string; why?: string }[] } | null {
+  if (!looksLikeMarkup(t)) return null;
+  const param = (n: string) => t.match(new RegExp(`<(?:antml:)?parameter name="${n}">([\\s\\S]*?)</(?:antml:)?parameter>`))?.[1]?.trim();
+  const answer = param("answer"); const raw = param("items");
+  if (!answer && !raw) return null;
+  let items: { id: string; why?: string }[] = [];
+  try { const v = JSON.parse(raw ?? "[]"); if (Array.isArray(v)) items = v.filter((x) => x && typeof x.id === "string"); } catch {}
+  return { answer: answer ?? "Here's what I found.", items };
+}
+
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + `\n[… ${s.length - n} more characters]` : s);
 
 /** One conversational find. `say` gets progress steps and the final result as they happen. */
@@ -90,6 +102,7 @@ export async function converse(turns: Turn[], deps: Deps, say: (e: Event) => voi
     say({ done: true, answer: answer.trim(), items: [...new Map(items.map((i) => [i.id, i])).values()] });
   };
 
+  let searched = false, retried = false; // a find always looks before it answers; a garbled finish gets one more try
   say({ step: "Thinking where to look" });
   for (let step = 0; step < MAX_STEPS; step++) {
     const last = step === MAX_STEPS - 1;
@@ -108,11 +121,22 @@ export async function converse(turns: Turn[], deps: Deps, say: (e: Event) => voi
     messages.push({ role: "assistant", content });
     const calls = content.filter((c) => c.type === "tool_use");
     const show = calls.find((c) => c.name === "show_results");
-    if (show) return finish(String(show.input?.answer ?? ""), Array.isArray(show.input?.items) ? show.input.items : []);
-    if (!calls.length) { // answered in words: show those, with what it looked at
-      const text = content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
-      return finish(text || "I couldn't find it.", [...seen.values()].slice(0, 6).map((h) => ({ id: h.id, why: "" })));
+    if (show && !searched && !last) { // it may only show what it found this time, so it looks first
+      searched = true;
+      messages.push({ role: "user", content: calls.map((c) => ({ type: "tool_result", tool_use_id: c.id, content: "Not yet: search the library with the tools first (only items found with them can be shown), then call show_results.", is_error: true })) });
+      continue;
     }
+    if (show) return finish(String(show.input?.answer ?? ""), Array.isArray(show.input?.items) ? show.input.items : []);
+    if (!calls.length) {
+      const text = content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+      if (!searched && !last) { searched = true; messages.push({ role: "user", content: "Search the library with the tools before you answer; don't answer from memory. Then call show_results." }); continue; }
+      const typed = typedShow(text); // show_results written out as text instead of called
+      if (typed) return finish(typed.answer, typed.items);
+      if (looksLikeMarkup(text) && !retried && !last) { retried = true; messages.push({ role: "user", content: "That came out as text. Call the show_results tool itself." }); continue; }
+      // answered in words: show those, with what it looked at
+      return finish(looksLikeMarkup(text) ? "Here's what I found." : text || "I couldn't find it.", [...seen.values()].slice(0, 6).map((h) => ({ id: h.id, why: "" })));
+    }
+    searched = true;
     const results = await Promise.all(calls.map(async (c) => {
       try { return { type: "tool_result", tool_use_id: c.id, content: await run(c.name, c.input ?? {}) }; }
       catch (e) { return { type: "tool_result", tool_use_id: c.id, content: `Failed: ${(e as Error).message}`, is_error: true }; }

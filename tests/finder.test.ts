@@ -1,0 +1,59 @@
+// Find's chat (finder.ts) with a scripted model: it must search before it answers, and a show_results written out as
+// text (smaller models do this) still shows the items instead of raw markup.
+import { test, expect, beforeAll } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.RECALL_DATA ??= mkdtempSync(join(tmpdir(), "recall-finder-"));
+process.env.FINDER_API_URL = "http://finder.test";
+let finder: typeof import("../app/finder.ts");
+beforeAll(async () => { finder = await import("../app/finder.ts"); });
+
+const deps = {
+  search: async (q: string) => [{ id: "notes/oats", title: "Overnight oats", snippet: `about ${q}` }],
+  read: async () => null, projects: async () => [], projectItems: async () => [],
+};
+function script(replies: any[]) {
+  const sent: any[] = []; const real = globalThis.fetch;
+  globalThis.fetch = (async (_u: any, init: any) => { sent.push(JSON.parse(init.body)); return Response.json({ stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 }, content: replies.shift() }); }) as any;
+  return { sent, restore: () => { globalThis.fetch = real; } };
+}
+async function ask(q: string) { const ev: any[] = []; await finder.converse([{ role: "user", content: q }], deps as any, (e) => ev.push(e)); return ev.find((e) => e.done || e.error); }
+
+test("an answer from memory is sent back to search first", async () => {
+  const s = script([
+    [{ type: "text", text: "You like oats." }],
+    [{ type: "tool_use", id: "t1", name: "search_library", input: { query: "breakfast" } }],
+    [{ type: "tool_use", id: "t2", name: "show_results", input: { answer: "Your oats recipe.", items: [{ id: "notes/oats", why: "breakfast" }] } }],
+  ]);
+  try {
+    const done = await ask("what do I eat for breakfast");
+    expect(done.answer).toBe("Your oats recipe."); expect(done.items.map((i: any) => i.id)).toEqual(["notes/oats"]);
+    expect(JSON.stringify(s.sent[1].messages)).toContain("don't answer from memory");
+  } finally { s.restore(); }
+});
+
+test("show_results written out as text still shows the items, never the markup", async () => {
+  const typed = `<parameter name="answer">Your oats recipe.</parameter>\n<parameter name="items">[{"id":"notes/oats","why":"breakfast"}]</parameter>`;
+  const s = script([
+    [{ type: "tool_use", id: "t1", name: "search_library", input: { query: "oats" } }],
+    [{ type: "text", text: typed }],
+  ]);
+  try {
+    const done = await ask("oats");
+    expect(done.answer).toBe("Your oats recipe."); expect(done.items.map((i: any) => i.id)).toEqual(["notes/oats"]);
+  } finally { s.restore(); }
+});
+
+test("garbled markup it can't read gets one more try, then a plain line", async () => {
+  const s = script([
+    [{ type: "tool_use", id: "t1", name: "search_library", input: { query: "oats" } }],
+    [{ type: "text", text: "<invoke name=\"show_results\">" }],
+    [{ type: "text", text: "<invoke name=\"show_results\">" }],
+  ]);
+  try {
+    const done = await ask("oats");
+    expect(done.answer).not.toContain("<"); expect(done.items.map((i: any) => i.id)).toEqual(["notes/oats"]);
+  } finally { s.restore(); }
+});
