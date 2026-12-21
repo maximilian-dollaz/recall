@@ -263,7 +263,7 @@ async function save(req: Request, person: Person) {
   // An AI chat (Max, 20 Dec): a conversation with Claude, ChatGPT or Grok Bot kept whole, so the next agent starts where
   // he is instead of being told again. Always private (never the meeting path, never the Company Brain); its own section.
   const chatApp = form.get("chat") === "1" && !pastedMeeting ? String(form.get("chat_app") ?? "").replace(/[^\w .'-]/g, "").trim().slice(0, 40) || "an AI" : "";
-  if (chatApp && !/^AI chat with /i.test(notes)) notes = [notes, `AI chat with ${chatApp}${pageTitle ? `: ${pageTitle}` : ""}.`].filter(Boolean).join("\n\n"); // their words lead the tile
+  if (chatApp && !/^AI chat with /i.test(notes)) notes = [notes, `AI chat with ${chatApp}.`].filter(Boolean).join("\n\n"); // their words lead the tile
   // A connector's save (Apple Notes sends intake=1): filed and sorted like any other save (the New tab is gone).
   if (form.get("intake") === "1" && notes) {
     const title = (notes.split("\n")[0] ?? "Note").replace(/^From Apple Notes:\s*/i, "").replace(/[/\\:*?"<>|]+/g, "-").slice(0, 80) || "Note";
@@ -319,7 +319,7 @@ async function process(job: Job, person: Person) {
   for (const p of job.files) {
     const e = await extractFile(p, job.notes);
     kind = e.kind; if (e.title) title = e.title; if ((e as any).taken && !taken) taken = (e as any).taken;
-    if (e.text) body += (body ? "\n\n" : "") + `### ${nameFor(p)}\n\n${e.text}`;
+    if (e.text) body += (body ? "\n\n" : "") + (job.chat ? e.text : `### ${nameFor(p)}\n\n${e.text}`); // a chat reads as the chat, not as a file
   }
   if (job.url && !SIGNED_IN.test(job.url) && await publicUrl(job.url)) { const e = await extractUrl(job.url).catch(() => null); if (e) { kind = "link"; title = e.title ?? title; body += (body ? "\n\n" : "") + e.text; } }
   // A sign-in wall's title ("Instagram: Log in") or none: the title the person's browser showed.
@@ -354,7 +354,12 @@ async function process(job: Job, person: Person) {
     console.log(`[held] ${person.id}: ${job.id} waits for Private or Shareable`);
     return;
   }
-  if (job.chat) filing.tags = [...new Set(["ai-chat", ...filing.tags])];
+  if (job.chat) {
+    filing.tags = [...new Set(["ai-chat", ...filing.tags])];
+    // The tile leads with the first thing that mattered (their first realization), not the chat's opening line.
+    const first = body.match(/^#{1,4} *What mattered\b.*\n+\s*(?:[-*•]|\d+[.)])\s+(.+)$/mi)?.[1]?.replace(/\*\*/g, "").trim();
+    if (first) filing.key = first.slice(0, 240);
+  }
   const shelf = catalog.shelves.find((s) => s.id === filing.shelf)!;
   const finalTitle = job.title && (SIGNED_IN.test(job.url) || job.personal) ? job.title : title && filing.confidence < 0.6 ? title : filing.title;
   // An update of a living file keeps its page (same address, links and project); anything else gets a new one.

@@ -25,10 +25,14 @@ test("an AI chat lands in its project's AI chats section, private, and catch-up 
   await expect(section.locator("h3")).toContainText("AI chats");
   await expect(section.locator(".bd-card", { hasText: title })).toBeVisible();
   await expect(page.locator("section.bucket.notes .bd-card, section.bucket.documents .bd-card", { hasText: title })).toHaveCount(0);
+  const card = section.locator(".bd-card", { hasText: title });
+  await expect(card, "the card says who the chat was with").toContainText("with Grok Bot");
+  await expect(card, "the card leads with the first thing that mattered").toContainText("I train best before sunrise");
   await checkScreen(page, info, "Project: AI chats");
   await section.locator(".bd-card", { hasText: title }).click();
   const item = page.getByRole("dialog", { name: new RegExp(title) });
   await expect(item).toBeVisible();
   await expect(item).toContainText("rest days are part of the plan");
+  await expect(item.locator("h3", { hasText: title }), "no file-name heading above the chat").toHaveCount(0);
   await checkScreen(page, info, "AI chat open");
 });

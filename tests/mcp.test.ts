@@ -119,11 +119,13 @@ test("a pasted meeting is sent as a meeting: title, date and app ride along with
 
 test("an AI chat is saved private with its app, title and day; catch_up returns what mattered", async () => {
   calls.length = 0;
-  const body = "## What mattered\n- I learn by teaching\n\n**Me:** hi\n\n**Claude:** hello";
+  const body = "## What mattered\n- I learn by teaching\n\n**Me:** hi\n**Claude:** hello";
   out(await mcp.callTool("save_to_recall", { note: "My meta learning chat", content: body, chat: { app: "Claude", title: "Meta learning framework", date: "2026-12-01" } }, inner));
   const f = calls.find((c) => c.path === "/api/save")!.form!;
   expect(f.get("chat")).toBe("1"); expect(f.get("chat_app")).toBe("Claude"); expect(f.get("title")).toBe("Meta learning framework"); expect(f.get("date")).toBe("2026-12-01");
   expect(f.get("meeting")).toBe(null);
+  const saved = await (f.get("files") as File).text();
+  expect(saved).toContain("**Me:** hi\n\n**Claude:** hello"); // turns stay their own paragraphs
   // A meeting wins over a chat flag (it has its own path); a chat with no app is credited to the calling agent.
   calls.length = 0;
   out(await mcp.callTool("save_to_recall", { note: "x", chat: { app: "" } }, inner, "ChatGPT"));

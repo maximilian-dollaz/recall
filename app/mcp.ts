@@ -166,7 +166,9 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
       const url = str(args.url, 2000); if (/^https?:\/\//i.test(url)) f.append("url", url);
       if (args.personal === true) f.set("personal", "1");
       const day = str(args.date, 10); if (/^\d{4}-\d{2}-\d{2}$/.test(day)) f.set("date", day);
-      const content = String(args.content ?? "").slice(0, 2_000_000);
+      let content = String(args.content ?? "").slice(0, 2_000_000);
+      // A chat's turns ("**Me:**", "**Claude:**") each start their own paragraph, so they never run together.
+      if (args.chat && typeof args.chat === "object") content = content.replace(/\n(?=\*\*[^*\n]{1,40}:\*\*)/g, "\n\n").replace(/\n{3,}/g, "\n\n");
       if (content.trim()) {
         const chatTitle = args.chat && typeof args.chat === "object" ? str((args.chat as Record<string, unknown>).title, 120) : "";
         const title = str(args.title, 120) || chatTitle || note.split("\n")[0];

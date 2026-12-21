@@ -1455,7 +1455,7 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
     const words = esc(keyLine(it) || '');
     if (it.kind === 'image' || it.kind === 'video') return it.thumb ? `<button class="bd-pic${it.pending ? ' filing' : ''}" data-i="${esc(it.id)}"><img src="${thumb(it.thumb)}" alt="" loading="lazy">${it.kind === 'video' ? '<em>▶</em>' : ''}<span>${esc(it.title)}</span></button>` : '';
     const lead = it.kind === 'link' && it.thumb ? `<img class="lt" src="${thumb(it.thumb)}" alt="" loading="lazy">` : '';
-    const top = it.kind === 'link' && it.url ? `<small class="host">${esc(host(it.url))}</small>` : '';
+    const top = it.kind === 'link' && it.url ? `<small class="host">${esc(host(it.url))}</small>` : isChat(it) && it.with ? `<small class="host">with ${esc(it.with)}</small>` : '';
     return `<button class="bd-card" data-i="${esc(it.id)}">${lead}${top}<b><span class="ic">${KIND_ICON[it.kind] || '·'}</span>${esc(it.title)}</b>${words ? `<p>${words}</p>` : ''}</button>`;
   };
   // Each item in exactly one section: meetings first claim theirs, then the rest by kind; anything else is a note.
