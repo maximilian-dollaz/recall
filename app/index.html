@@ -968,16 +968,14 @@ function convoHtml() {
     if (t.role === 'user' || !cur) { cur = []; pairs.push(cur); }
     if (t.role === 'user') { cur.push(`<div class="cv-you">${esc(t.content)}</div>`); return; }
     const items = convo.shown[i] || [];
-    cur.push(meHtml(t, i, items));
+    cur.push(meHtml(t, i, items, i === convo.turns.length - 1 && !convo.busy));
   });
-  const lastT = convo.turns[convo.turns.length - 1];
   if (convo.busy && cur) cur.push(`<p class="cv-step" role="status">${esc(convo.step || 'Looking')}…</p>`);
-  else if (lastT?.role === 'assistant' && !lastT.error && cur) cur.push('<div class="cv-more"><button class="cv-keep" type="button" data-keep>Not it, keep looking</button></div>');
   pairs.reverse().forEach(p => parts.push(`<div class="cv-pair">${p.join('')}</div>`));
   return parts.join('');
 }
-function meHtml(t, i, items) { // one answer from Find and the items it showed
-  return (`<div class="cv-me" data-turn="${i}">${t.error ? `<p class="cv-err">${esc(t.error)} <button class="linkbtn cv-retry" type="button">Try again</button></p>` : `<div class="cv-answer">${md(t.answer || '')}</div>`}${items.length ? `<div class="cv-items">${items.map(it => `<div class="cv-it" data-id="${esc(it.id)}"><button class="cv-pic" type="button" data-open aria-label="Open ${esc(it.title)}">${it.thumb ? `<img src="${myThumb(it.thumb)}" alt="" loading="lazy">` : (KIND_ICON[it.kind] || '·')}</button><button class="cv-t" type="button" data-open><b>${esc(it.title)}</b><span>${esc([it.why || caption(it.snippet), KIND_WORD[it.kind], it.saved ? plainDate(it.saved) : ''].filter(Boolean).join(' · '))}</span></button><div class="cv-acts"><button type="button" data-open>Open</button><button type="button" data-send>Send</button><button type="button" data-copy>Copy for AI</button></div></div>`).join('')}</div>${items.length > 1 ? `<div class="cv-all"><button type="button" data-copyall>Copy all ${items.length} for AI</button></div>` : ''}` : ''}</div>`);
+function meHtml(t, i, items, newest) { // one answer from Find and the items it showed; the newest offers "keep looking" right under its words
+  return (`<div class="cv-me" data-turn="${i}">${t.error ? `<p class="cv-err">${esc(t.error)} <button class="linkbtn cv-retry" type="button">Try again</button></p>` : `<div class="cv-answer">${md(t.answer || '')}</div>${newest ? '<div class="cv-more"><button class="cv-keep" type="button" data-keep>Not it, keep looking</button></div>' : ''}`}${items.length ? `<div class="cv-items">${items.map(it => `<div class="cv-it" data-id="${esc(it.id)}"><button class="cv-pic" type="button" data-open aria-label="Open ${esc(it.title)}">${it.thumb ? `<img src="${myThumb(it.thumb)}" alt="" loading="lazy">` : (KIND_ICON[it.kind] || '·')}</button><button class="cv-t" type="button" data-open><b>${esc(it.title)}</b><span>${esc([it.why || caption(it.snippet), KIND_WORD[it.kind], it.saved ? plainDate(it.saved) : ''].filter(Boolean).join(' · '))}</span></button><div class="cv-acts"><button type="button" data-open>Open</button><button type="button" data-send>Send</button><button type="button" data-copy>Copy for AI</button></div></div>`).join('')}</div>${items.length > 1 ? `<div class="cv-all"><button type="button" data-copyall>Copy all ${items.length} for AI</button></div>` : ''}` : ''}</div>`);
 }
 function drawConvo() {
   const c = $('#convo'); c.hidden = false; qbox.hidden = false; $('#find').classList.add('talking'); $('#browse').hidden = true; $('#results').innerHTML = ''; hideRecent();

@@ -116,3 +116,20 @@ test("a long conversation keeps its first question and the latest turns, startin
   expect(kept.length).toBeLessThanOrEqual(40);
   for (let i = 1; i < kept.length; i++) expect(kept[i].role).not.toBe(kept[i - 1].role);
 });
+
+test("keep looking: search puts new finds first, marks what was shown, and can dig deeper", async () => {
+  let asked: any[] = [];
+  const d = { ...deps, search: async (q: string, deeper?: boolean) => { asked.push(deeper); return [{ id: "notes/old", title: "Old", kind: "voice" }, { id: "notes/new", title: "New", kind: "note" }]; } };
+  const s = script([
+    [{ type: "tool_use", id: "t1", name: "search_library", input: { query: "oats", deeper: true } }],
+    [{ type: "tool_use", id: "t2", name: "show_results", input: { items: [{ id: "notes/new", why: "new" }], answer: "One more." } }],
+  ]);
+  try {
+    const ev: any[] = [];
+    await finder.converse([{ role: "user", content: "oats" }, { role: "assistant", content: "Here.\nShown: 1. [notes/old] Old" }, { role: "user", content: "Not it. Keep looking" }], d as any, (e) => ev.push(e));
+    expect(asked).toEqual([true]);
+    const result = s.sent[1].messages.at(-1).content[0].content as string;
+    expect(result.indexOf("notes/new")).toBeLessThan(result.indexOf("notes/old"));
+    expect(result).toContain("[notes/old] Old (voice note) [already shown]");
+  } finally { s.restore(); }
+});

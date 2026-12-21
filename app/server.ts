@@ -725,15 +725,15 @@ async function browse(person: Person, shelfId?: string) {
 
 const FILLER = new Set(["a","an","the","that","this","those","these","my","our","your","his","her","its","of","to","for","in","on","at","about","with","from","and","or","is","was","it","i","we","you","me","us","what","which","where","when","why","how","had","have","has","did","do","thing","things","stuff","something","note","notes","voice","memo","photo","photos","picture","pic","pics","image","screenshot","video","link","call","chat","conversation","recording","saved","save","find","show","get","pull","up","again","one","ones","took","sent","shared","around","like","kind","sort"]);
 
-async function find(person: Person, q: string) {
+async function find(person: Person, q: string, depth = 1) { // depth > 1 digs further (Find's "keep looking")
   const r = recent.get(person.id) ?? []; r.push(q); if (r.length > 20) r.shift(); recent.set(person.id, r);
   const scope = gb.scopeFor(person.source);
   const words = q.toLowerCase().replace(/[’']s\b/g, "").replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter((w) => w.length > 1 && !FILLER.has(w));
   const stripped = words.join(" ") || q;
   const [sem, kw, tagHits] = await Promise.all([
-    gb.search(scope, q, 12).catch(() => []),
-    gb.keyword(scope, stripped, 8).catch(() => []),
-    Promise.all(words.slice(0, 6).map((w) => gb.listPages(scope, { tag: w, limit: 10 }).catch(() => []))),
+    gb.search(scope, q, 12 * depth).catch(() => []),
+    gb.keyword(scope, stripped, 8 * depth).catch(() => []),
+    Promise.all(words.slice(0, 6).map((w) => gb.listPages(scope, { tag: w, limit: 10 * depth }).catch(() => []))),
   ]);
   const tagCount = new Map<string, { n: number; rare: number; page: any }>();
   tagHits.forEach((rows) => { const rare = (rows as any[]).length <= 3 ? 1 : 0; for (const p of rows as any[]) { const e = tagCount.get(p.slug) ?? { n: 0, rare: 0, page: p }; e.n++; e.rare += rare; tagCount.set(p.slug, e); } });
@@ -1419,7 +1419,7 @@ const routed = Bun.serve({
       const turns = (Array.isArray(b.turns) ? b.turns : []).filter((t: any) => (t?.role === "user" || t?.role === "assistant") && typeof t.content === "string" && t.content.trim()).map((t: any) => ({ role: t.role, content: String(t.content).slice(0, 4000) }));
       const kindOf = (it: projects.ProjectItem) => it.kind;
       const deps: finder.Deps = {
-        search: async (q) => { const pages = new Map(projects.scanPages(p.dir).map((it) => [it.id, it])); return (await find(p, q)).results.map((r: any) => ({ ...r, kind: pages.get(r.id)?.kind, saved: r.saved ?? pages.get(r.id)?.saved })); },
+        search: async (q, deeper) => { const pages = new Map(projects.scanPages(p.dir).map((it) => [it.id, it])); return (await find(p, q, deeper ? 3 : 1)).results.map((r: any) => ({ ...r, kind: pages.get(r.id)?.kind, saved: r.saved ?? pages.get(r.id)?.saved })); },
         read: (id) => item(p, id),
         projects: async () => { const cat = await loadCatalog(); const items = projects.scanPages(p.dir); return projects.projectsFor(p.dir, cat).map((r: any) => ({ id: r.id, name: r.name, count: items.filter((i) => i.project === r.id).length })); },
         projectItems: async (id) => projects.scanPages(p.dir).filter((it) => it.project === id).slice(0, 80).map((it) => ({ id: it.id, title: it.title, snippet: it.summary, thumb: it.thumb, saved: it.saved, kind: kindOf(it), local: false })),

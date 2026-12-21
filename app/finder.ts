@@ -17,7 +17,7 @@ const MAX_STEPS = 8;
 
 export type Hit = { id: string; title: string; snippet?: string; thumb?: string; local?: boolean; saved?: string; kind?: string };
 export type Deps = {
-  search: (q: string) => Promise<Hit[]>;
+  search: (q: string, deeper?: boolean) => Promise<Hit[]>;
   read: (id: string) => Promise<{ title: string; markdown?: string; summary?: string; tags?: string[]; files?: string[]; url?: string; saved?: string; project?: string; projectName?: string } | null>;
   projects: () => Promise<{ id: string; name: string; count?: number }[]>;
   projectItems: (id: string) => Promise<Hit[]>;
@@ -34,13 +34,15 @@ How to search:
 - Read an item when you need to be sure it fits or to quote what it says. Don't guess what an item says from its title.
 - Browse a project when the question is about one.
 - Follow-ups refine the same hunt: "the other one", "only meetings", "older" refer to what you showed before.
+- When they ask for one kind ("only voice notes", "photos"), show only items of that kind (each search result says its kind).
+- Don't say there's nothing more until you've tried at least three different searches with deeper set, plus the likely project. Usually there is more: show it.
 - It's one continuous hunt. When they say it's not what they meant ("not that", "keep looking", "something else", "no, the one where…"), don't show those items again: think about what they likely mean instead, search new words, read candidates, look in other projects or kinds, and show only new finds. If you've truly run out, say what you tried and ask one short question that would help.
 - Never comment on or correct your earlier replies; just answer the newest ask.
 
 When you have it, call show_results once: a short answer in plain words (one to four sentences, quote their own words when that helps), then the items, best first, each with one line on why it fits. Show only items you actually found with the tools, by their exact id. If nothing fits, say so plainly and suggest what they could try; show_results with no items.`;
 
 const TOOLS = [
-  { name: "search_library", description: "Search the person's library by meaning and by keyword. Returns up to 20 items: id, title, a snippet, when saved.", input_schema: { type: "object", properties: { query: { type: "string", description: "What to look for: words, a name, a topic, a phrase they might have said." } }, required: ["query"], additionalProperties: false } },
+  { name: "search_library", description: "Search the person's library by meaning and by keyword. Returns up to 30 items: id, title, kind, when saved, a snippet; items already shown in this conversation are marked. Set deeper to dig past the top matches.", input_schema: { type: "object", properties: { query: { type: "string", description: "What to look for: words, a name, a topic, a phrase they might have said." }, deeper: { type: "boolean", description: "true to go further down the list of matches (for \"keep looking\")." } }, required: ["query"], additionalProperties: false } },
   { name: "read_item", description: "Read one item in full (its text, transcript, notes, tags, project).", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false } },
   { name: "list_projects", description: "The person's projects, with how many items each holds.", input_schema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "project_items", description: "Everything in one project: id, title, kind, when saved.", input_schema: { type: "object", properties: { project: { type: "string", description: "The project's id or name." } }, required: ["project"], additionalProperties: false } },
@@ -87,6 +89,8 @@ export function keepThread(turns: Turn[]): { role: "user" | "assistant"; content
   return tail;
 }
 
+const KIND: Record<string, string> = { image: "photo", document: "document", voice: "voice note", note: "note", link: "link", video: "video" };
+
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + `\n[… ${s.length - n} more characters]` : s);
 
 /** One conversational find. `say` gets progress steps and the final result as they happen. */
@@ -95,13 +99,16 @@ export async function converse(turns: Turn[], deps: Deps, say: (e: Event) => voi
   const seen = new Map<string, Hit>(); // everything the tools returned, by id: what may be shown
   const remember = (h: Hit) => { if (!h.local && !seen.has(h.id)) seen.set(h.id, h); };
   const messages: any[] = keepThread(turns);
+  // what earlier answers showed (their "Shown: … [id]" lines), so keep-looking can put new finds first
+  const shownBefore = new Set(turns.filter((t) => t.role === "assistant").flatMap((t) => [...t.content.matchAll(/\[([^\]\s]+)\]/g)].map((m) => m[1])));
   if (!messages.length || messages[0].role !== "user" || messages.at(-1).role !== "user") return say({ error: "Ask something to find." });
 
   const run = async (name: string, input: any): Promise<string> => {
     if (name === "search_library") {
       const q = String(input.query ?? "").slice(0, 200); say({ step: `Searching “${q}”` });
-      const hits = (await deps.search(q)).filter((h) => !h.local).slice(0, 20); hits.forEach(remember);
-      return hits.length ? hits.map((h) => `- [${h.id}] ${h.title}${h.saved ? ` (${h.saved})` : ""}${h.snippet ? `: ${h.snippet.replace(/\s+/g, " ").slice(0, 220)}` : ""}`).join("\n") : "Nothing found for that.";
+      const all = (await deps.search(q, !!input.deeper)).filter((h) => !h.local);
+      const hits = [...all.filter((h) => !shownBefore.has(h.id)), ...all.filter((h) => shownBefore.has(h.id))].slice(0, 30); hits.forEach(remember); // new finds first
+      return hits.length ? hits.map((h) => `- [${h.id}] ${h.title} (${[KIND[h.kind ?? ""] ?? h.kind, h.saved].filter(Boolean).join(", ") || "item"})${shownBefore.has(h.id) ? " [already shown]" : ""}${h.snippet ? `: ${h.snippet.replace(/\s+/g, " ").slice(0, 220)}` : ""}`).join("\n") : "Nothing found for that.";
     }
     if (name === "read_item") {
       const id = String(input.id ?? ""); if (id.startsWith("vault:")) return "That item is private to this device; it can't be read here.";
