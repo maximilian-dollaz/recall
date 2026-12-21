@@ -46,11 +46,31 @@ test("show_results written out as text still shows the items, never the markup",
   } finally { s.restore(); }
 });
 
-test("garbled markup it can't read gets one more try, then a plain line", async () => {
+test("Haiku's loose shapes from the Mac test read back as cards (no closing tag; <items><item> XML)", () => {
+  const a = finder.typedShow(`You decided to merge the funnels.</answer>\n<parameter name="items">[{"id":"notes/oats","why":"the decision"}]`);
+  expect(a).toEqual({ answer: "You decided to merge the funnels.", items: [{ id: "notes/oats", why: "the decision" }] });
+  const b = finder.typedShow(`Four voice notes about training.</answer><answer>items</answer><items><item><id>voice/run</id><why>morning run</why></item><item><id>voice/lift</id><why>lifting</why></item></items>`);
+  expect(b).toEqual({ answer: "Four voice notes about training.", items: [{ id: "voice/run", why: "morning run" }, { id: "voice/lift", why: "lifting" }] });
+});
+
+test("garbled markup with no items asks once for the result as JSON, and never shows markup", async () => {
   const s = script([
     [{ type: "tool_use", id: "t1", name: "search_library", input: { query: "oats" } }],
     [{ type: "text", text: "<invoke name=\"show_results\">" }],
+    [{ type: "text", text: JSON.stringify({ answer: "Your oats recipe.", items: [{ id: "notes/oats", why: "breakfast" }] }) }],
+  ]);
+  try {
+    const done = await ask("oats");
+    expect(done.answer).toBe("Your oats recipe."); expect(done.items.map((i: any) => i.id)).toEqual(["notes/oats"]);
+    expect(s.sent[2].output_config.format.type).toBe("json_schema");
+  } finally { s.restore(); }
+});
+
+test("if that JSON ask fails too, a plain line and what it found, no markup", async () => {
+  const s = script([
+    [{ type: "tool_use", id: "t1", name: "search_library", input: { query: "oats" } }],
     [{ type: "text", text: "<invoke name=\"show_results\">" }],
+    [{ type: "text", text: "not json" }],
   ]);
   try {
     const done = await ask("oats");

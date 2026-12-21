@@ -48,17 +48,30 @@ const TOOLS = [
   }, required: ["answer", "items"], additionalProperties: false } },
 ];
 
-// Smaller models sometimes write a tool call out as text. Read show_results back out of it when they do.
-const looksLikeMarkup = (t: string) => /<\/?(parameter|invoke|function_calls|antml:)/i.test(t) || /\bshow_results\b/.test(t);
+// Smaller models sometimes write show_results out as text, in loose shapes seen on Haiku (21 Dec 2026):
+// <parameter name="items">[json] with no closing tag, or <answer>…</answer><items><item><id>…</id><why>…</why></item></items>.
+// Read the answer and items back out of any of these, and never show the markup itself.
+const TAG = /<\/?(?:antml:)?(?:parameter|invoke|function_calls|answer|items|item|id|why)\b[^>]*>/i;
+export const looksLikeMarkup = (t: string) => TAG.test(t) || /\bshow_results\b/.test(t);
 export function typedShow(t: string): { answer: string; items: { id: string; why?: string }[] } | null {
   if (!looksLikeMarkup(t)) return null;
-  const param = (n: string) => t.match(new RegExp(`<(?:antml:)?parameter name="${n}">([\\s\\S]*?)</(?:antml:)?parameter>`))?.[1]?.trim();
-  const answer = param("answer"); const raw = param("items");
-  if (!answer && !raw) return null;
+  const strip = (x: string) => x.replace(/<[^>]+>/g, " ").replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+  const answerParam = t.match(/<(?:antml:)?parameter name="answer">([\s\S]*?)(?:<\/(?:antml:)?parameter>|<(?:antml:)?parameter\b|$)/)?.[1];
+  const answerTag = t.match(/<answer>([\s\S]*?)<\/answer>/)?.[1];
+  const before = t.slice(0, t.search(TAG) < 0 ? t.length : t.search(TAG)).replace(/show_results/g, "");
+  const answer = strip(answerParam ?? (before.trim() ? before : answerTag ?? ""));
   let items: { id: string; why?: string }[] = [];
-  try { const v = JSON.parse(raw ?? "[]"); if (Array.isArray(v)) items = v.filter((x) => x && typeof x.id === "string"); } catch {}
-  return { answer: answer ?? "Here's what I found.", items };
+  const rawItems = t.match(/<(?:antml:)?parameter name="items">([\s\S]*?)(?:<\/(?:antml:)?parameter>|$)/)?.[1] ?? t;
+  const arr = rawItems.slice(rawItems.indexOf("["), rawItems.lastIndexOf("]") + 1);
+  if (arr.startsWith("[")) { try { const v = JSON.parse(arr); if (Array.isArray(v)) items = v.filter((x) => x && typeof x.id === "string").map((x) => ({ id: x.id, why: typeof x.why === "string" ? x.why : "" })); } catch {} }
+  if (!items.length) for (const m of t.matchAll(/<item>([\s\S]*?)(?:<\/item>|$)/g)) {
+    const id = m[1].match(/<id>([\s\S]*?)<\/id>/)?.[1]?.trim(); const why = m[1].match(/<why>([\s\S]*?)<\/why>/)?.[1]?.trim();
+    if (id) items.push({ id, why: why ?? "" });
+  }
+  if (!answer && !items.length) return null;
+  return { answer: answer || "Here's what I found.", items };
 }
+const RESULT_SCHEMA = { type: "object", properties: { answer: { type: "string" }, items: { type: "array", items: { type: "object", properties: { id: { type: "string" }, why: { type: "string" } }, required: ["id", "why"], additionalProperties: false } } }, required: ["answer", "items"], additionalProperties: false };
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + `\n[… ${s.length - n} more characters]` : s);
 
@@ -102,20 +115,22 @@ export async function converse(turns: Turn[], deps: Deps, say: (e: Event) => voi
     say({ done: true, answer: answer.trim(), items: [...new Map(items.map((i) => [i.id, i])).values()] });
   };
 
-  let searched = false, retried = false; // a find always looks before it answers; a garbled finish gets one more try
+  let searched = false; // a find always looks before it answers
+  const call = async (body: any): Promise<any | null> => {
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(`${API}/v1/messages`, { method: "POST", signal: AbortSignal.timeout(120_000), headers: { "content-type": "application/json", "x-api-key": KEY, "anthropic-version": "2023-06-01" }, body: JSON.stringify(body) });
+      if ((res.status === 429 || res.status >= 500) && attempt < 2) { await Bun.sleep(1500 * (attempt + 1)); continue; }
+      if (!res.ok) { console.error(`[find] ${res.status}: ${(await res.text()).slice(0, 300)}`); return null; }
+      const d = await res.json(); await usage.record(FINDER_MODEL, d.usage); return d;
+    }
+  };
   say({ step: "Thinking where to look" });
   for (let step = 0; step < MAX_STEPS; step++) {
     const last = step === MAX_STEPS - 1;
     const body: any = { model: FINDER_MODEL, max_tokens: 16000, system: SYSTEM, tools: TOOLS, tool_choice: { type: "auto" }, messages, output_config: { effort: EFFORT } };
     if (last) messages.push({ role: "user", content: "Time to show what you have: call show_results now." });
-    let d: any;
-    for (let attempt = 0; ; attempt++) {
-      const res = await fetch(`${API}/v1/messages`, { method: "POST", signal: AbortSignal.timeout(120_000), headers: { "content-type": "application/json", "x-api-key": KEY, "anthropic-version": "2023-06-01" }, body: JSON.stringify(body) });
-      if ((res.status === 429 || res.status >= 500) && attempt < 2) { await Bun.sleep(1500 * (attempt + 1)); continue; }
-      if (!res.ok) { console.error(`[find] ${res.status}: ${(await res.text()).slice(0, 300)}`); return say({ error: "Find couldn't reach Claude just now. Try again." }); }
-      d = await res.json(); break;
-    }
-    await usage.record(FINDER_MODEL, d.usage);
+    const d = await call(body);
+    if (!d) return say({ error: "Find couldn't reach Claude just now. Try again." });
     if (d.stop_reason === "refusal") return say({ error: "Claude wouldn't search for that one." });
     const content: any[] = d.content ?? [];
     messages.push({ role: "assistant", content });
@@ -131,10 +146,14 @@ export async function converse(turns: Turn[], deps: Deps, say: (e: Event) => voi
       const text = content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
       if (!searched && !last) { searched = true; messages.push({ role: "user", content: "Search the library with the tools before you answer; don't answer from memory. Then call show_results." }); continue; }
       const typed = typedShow(text); // show_results written out as text instead of called
-      if (typed) return finish(typed.answer, typed.items);
-      if (looksLikeMarkup(text) && !retried && !last) { retried = true; messages.push({ role: "user", content: "That came out as text. Call the show_results tool itself." }); continue; }
-      // answered in words: show those, with what it looked at
-      return finish(looksLikeMarkup(text) ? "Here's what I found." : text || "I couldn't find it.", [...seen.values()].slice(0, 6).map((h) => ({ id: h.id, why: "" })));
+      if (typed?.items.length) return finish(typed.answer, typed.items);
+      // No usable result list: ask once more for just the result, as JSON that must fit the schema.
+      const fin = await call({ model: FINDER_MODEL, max_tokens: 4000, system: SYSTEM, tools: TOOLS, tool_choice: { type: "none" },
+        messages: [...messages, { role: "user", content: "Give the final result now: a short answer and the items you found (exact ids from the tools), best first." }],
+        output_config: { effort: EFFORT, format: { type: "json_schema", schema: RESULT_SCHEMA } } });
+      try { const v = JSON.parse((fin?.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("")); if (typeof v?.answer === "string" && Array.isArray(v.items)) return finish(v.answer, v.items); } catch {}
+      // answered in words: show those (never markup), with what it looked at
+      return finish(typed?.answer ?? (looksLikeMarkup(text) ? "Here's what I found." : text || "I couldn't find it."), [...seen.values()].slice(0, 6).map((h) => ({ id: h.id, why: "" })));
     }
     searched = true;
     const results = await Promise.all(calls.map(async (c) => {
