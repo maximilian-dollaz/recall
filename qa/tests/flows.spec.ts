@@ -240,6 +240,18 @@ test.describe("Find", () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^# .*overnight oats/i);
   });
 
+  test("where the browser blocks copying, Copy for AI opens the text selected to copy by hand", async ({ page, problems }) => {
+    await page.addInitScript(() => { Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("blocked")) } }); });
+    await seed(page, "Packing list for Fitness: trail shoes and water");
+    await page.goto("/"); await openTab(page, "find");
+    await page.locator("#q").fill("packing list"); await page.keyboard.press("Enter");
+    const row = page.locator("#convo .cv-it").filter({ hasText: /Packing list/i }).first();
+    await row.getByRole("button", { name: "Copy for AI" }).click();
+    await expect(page.locator("#copysheet textarea")).toHaveValue(/Packing list/i);
+    await page.locator("#copysheet").getByRole("button", { name: "Done" }).click();
+    await expect(page.locator("#copysheet")).toHaveCount(0);
+  });
+
   test("+ makes a project; tapping its name renames it", async ({ page, problems }) => {
     await page.goto("/"); await openTab(page, "find");
     const name = unique("QA Studio");

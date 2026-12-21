@@ -16,6 +16,8 @@
   .gear:focus-visible { outline:2px solid var(--accent, currentColor); outline-offset:3px }
   /* On a phone the sticky Save button sits at the bottom too: leave the gear its own corner. */
   @media (max-width:720px) { body.has-gear .savebar { padding-left:55px } }
+  /* The end of every page scrolls clear of the gear, so nothing stays under it. */
+  body.has-gear .wrap { padding-bottom:calc(89px + env(safe-area-inset-bottom, 0px)) }
   /* A project board scrolls on its own: room below its last tile so the gear never covers it (found by the QA suite). */
   @media (max-width:720px) { body.has-gear .bd-body { padding-bottom:calc(70px + env(safe-area-inset-bottom, 0px)) } }
   @media print { .gear { display:none } }

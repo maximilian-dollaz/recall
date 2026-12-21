@@ -984,7 +984,16 @@ async function itemText(it) {
   const d = await (await fetch('/api/item?id=' + encodeURIComponent(it.id))).json();
   return [`# ${d.title || it.title}`, [d.saved || it.saved, d.projectName].filter(Boolean).join(' · '), d.url || '', (d.markdown || d.summary || '').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n').trim()].filter(Boolean).join('\n\n');
 }
-async function copyText(text, ok) { try { await navigator.clipboard.writeText(text); toast(ok); } catch { toast("Couldn't copy here. Open it and copy from there."); } }
+// Where the browser won't let a page copy, the text opens selected in a sheet, to copy by hand.
+async function copyText(text, ok) {
+  try { await navigator.clipboard.writeText(text); toast(ok); return; } catch {}
+  let d = document.getElementById('copysheet'); if (d) d.remove();
+  d = document.createElement('dialog'); d.id = 'copysheet'; d.className = 'invite';
+  d.innerHTML = `<div class="inv-in"><h3>Copy this</h3><p class="muted">Press and hold, then Copy (or ⌘C on a computer).</p><textarea readonly style="width:100%;min-height:200px"></textarea><div class="inv-act"><button type="button" class="quiet">Done</button></div></div>`;
+  document.body.append(d); const ta = d.querySelector('textarea'); ta.value = text;
+  d.querySelector('button').onclick = () => d.close(); d.addEventListener('close', () => d.remove());
+  d.showModal(); ta.focus(); ta.select();
+}
 async function sendItem(it) {
   const text = await itemText(it).catch(() => it.title);
   if (navigator.share) {
