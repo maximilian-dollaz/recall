@@ -65,7 +65,7 @@ const json = (data: unknown, status = 400) => Response.json(data, { status });
 const recent = new Map<string, string[]>(); // per person: recent searches (for "when we work on X")
 
 // ── Pages ──────────────────────────────────────────────────────────────────
-function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why | "kept-out"; personal?: boolean; said_on?: string; thought?: string }) {
+function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why | "kept-out"; personal?: boolean; said_on?: string; thought?: string; chat_with?: string }) {
   const fm = [
     "---",
     `title: ${JSON.stringify(f.title)}`,
@@ -76,6 +76,7 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
     f.duplicate_of ? `duplicate_of: ${f.duplicate_of}` : null,
     f.company === "kept-out" ? "company: false\ncompany_why: rule" : f.company ? `company: true\ncompany_why: ${f.company}` : null, // the Company Brain switch (company.ts)
     f.personal ? "personal: true" : null, // only its owner sees it, whatever project it's in (board.ts)
+    f.chat_with ? `chat_with: ${JSON.stringify(f.chat_with)}` : null, // the AI an "AI chat" was with (Claude, ChatGPT, Grok Bot)
     `kind: ${f.kind}`,
     f.thought ? `thought: ${f.thought}` : null, // the kind of thought (thoughts.ts)
     `state: ${f.state ?? "idea"}`,
@@ -101,7 +102,8 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
 
 // ── Save: instant acknowledge, background filing ───────────────────────────
 type Job = { source?: string; id: string; person: string; notes: string; url: string; keepLocal: boolean; remind: string; remindWhen: string; who: string; files: string[]; created: string; attempts?: number; privacyDecided?: boolean; project?: string; batch?: string; title?: string; device?: "phone" | "computer"; company?: boolean; preview?: string; heldTitle?: string;
-  /** A newer version of something already filed (a picked Drive file that was edited): it takes that page's place. */ replaces?: string; personal?: boolean; dated?: string };
+  /** A newer version of something already filed (a picked Drive file that was edited): it takes that page's place. */ replaces?: string; personal?: boolean; dated?: string;
+  /** An AI chat (Claude, ChatGPT, Grok Bot) kept as context for other agents: the app it came from. Private, tagged "ai-chat". */ chat?: string };
 // Behind the person's Google sign-in: fetched from here, these are only ever the sign-in page.
 const SIGNED_IN = /^https:\/\/(docs|drive)\.google\.com\//i;
 
@@ -258,6 +260,10 @@ async function save(req: Request, person: Person) {
   const mApp = String(form.get("meeting_app") ?? "").replace(/[^\w .'-]/g, "").trim().slice(0, 40) || "a pasted transcript";
   const pastedMeeting = form.get("meeting") === "1" && !!mTitle && !keepLocal;
   if (pastedMeeting) notes = [`Meeting from ${mApp}: ${mTitle}${mDate ? ` (${mDate})` : ""}.`, notes].filter(Boolean).join("\n\n");
+  // An AI chat (Max, 20 Dec): a conversation with Claude, ChatGPT or Grok Bot kept whole, so the next agent starts where
+  // he is instead of being told again. Always private (never the meeting path, never the Company Brain); its own section.
+  const chatApp = form.get("chat") === "1" && !pastedMeeting ? String(form.get("chat_app") ?? "").replace(/[^\w .'-]/g, "").trim().slice(0, 40) || "an AI" : "";
+  if (chatApp && !/^AI chat with /i.test(notes)) notes = [notes, `AI chat with ${chatApp}.`].filter(Boolean).join("\n\n"); // their words lead the tile
   // A connector's save (Apple Notes sends intake=1): filed and sorted like any other save (the New tab is gone).
   if (form.get("intake") === "1" && notes) {
     const title = (notes.split("\n")[0] ?? "Note").replace(/^From Apple Notes:\s*/i, "").replace(/[/\\:*?"<>|]+/g, "-").slice(0, 80) || "Note";
@@ -291,7 +297,7 @@ async function save(req: Request, person: Person) {
   // Phone or computer: only matters with RECALL_USE_COMPUTERS on (librarian.ts engineFor); otherwise Claude reads every save. The shortcut's
   // key says so when it was made for a Mac; else the device name the shortcut sends ("Max's iPhone"); else the browser.
   const device: Job["device"] = (req.headers.get("x-recall-device") as Job["device"]) || (/iPhone|iPad|iPod/i.test(rawWho) ? "phone" : /\b(Mac|MacBook|iMac)\b/i.test(rawWho) ? "computer" : deviceKind(req.headers.get("user-agent") ?? "") as Job["device"]);
-  const job: Job = { id, person: person.id, device, notes, url, keepLocal, remind, remindWhen, who, files: saved, created: new Date().toISOString(), project: project ?? (named.length === 1 ? named[0].id : undefined), title: pageTitle || undefined, batch: batch ?? (links.length > 1 ? `${person.id}-${id}` : undefined), ...(personal ? { personal: true, privacyDecided: true } : {}), ...(dated ? { dated } : {}) };
+  const job: Job = { id, person: person.id, device, notes, url, keepLocal, remind, remindWhen, who, files: saved, created: new Date().toISOString(), project: project ?? (named.length === 1 ? named[0].id : undefined), title: pageTitle || undefined, batch: batch ?? (links.length > 1 ? `${person.id}-${id}` : undefined), ...(personal || chatApp ? { personal: true, privacyDecided: true } : {}), ...(dated ? { dated } : {}), ...(chatApp ? { chat: chatApp } : {}) };
   if (pastedMeeting) job.source = "meeting:pasted"; // filed as a meeting; a call that reads personal still asks Private or Shareable
   await Bun.write(join(inboxDir(person), `${id}.json`), JSON.stringify(job));
   // Every further link becomes its own save with the same words, shown together on the board.
@@ -313,7 +319,7 @@ async function process(job: Job, person: Person) {
   for (const p of job.files) {
     const e = await extractFile(p, job.notes);
     kind = e.kind; if (e.title) title = e.title; if ((e as any).taken && !taken) taken = (e as any).taken;
-    if (e.text) body += (body ? "\n\n" : "") + `### ${nameFor(p)}\n\n${e.text}`;
+    if (e.text) body += (body ? "\n\n" : "") + (job.chat ? e.text : `### ${nameFor(p)}\n\n${e.text}`); // a chat reads as the chat, not as a file
   }
   if (job.url && !SIGNED_IN.test(job.url) && await publicUrl(job.url)) { const e = await extractUrl(job.url).catch(() => null); if (e) { kind = "link"; title = e.title ?? title; body += (body ? "\n\n" : "") + e.text; } }
   // A sign-in wall's title ("Instagram: Log in") or none: the title the person's browser showed.
@@ -347,6 +353,12 @@ async function process(job: Job, person: Person) {
       question: "This looks personal. Keep it private, or okay to share?", options: [{ id: "private", label: "Private" }, { id: "shareable", label: "Shareable" }] });
     console.log(`[held] ${person.id}: ${job.id} waits for Private or Shareable`);
     return;
+  }
+  if (job.chat) {
+    filing.tags = [...new Set(["ai-chat", ...filing.tags])];
+    // The tile leads with the first thing that mattered (their first realization), not the chat's opening line.
+    const first = body.match(/^#{1,4} *What mattered\b.*\n+\s*(?:[-*•]|\d+[.)])\s+(.+)$/mi)?.[1]?.replace(/\*\*/g, "").trim();
+    if (first) filing.key = first.slice(0, 240);
   }
   const shelf = catalog.shelves.find((s) => s.id === filing.shelf)!;
   const finalTitle = job.title && (SIGNED_IN.test(job.url) || job.personal) ? job.title : title && filing.confidence < 0.6 ? title : filing.title;
@@ -397,7 +409,7 @@ async function process(job: Job, person: Person) {
     // itself ("Save to Company Brain"), or a meeting (company.ts). The care rule already made distress private.
     const toCompany = job.company ? "hand" as const : job.personal ? undefined : company.decide({ notes, body: whole, meeting: !!job.source?.startsWith("meeting:"), title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
-    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
+    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought, chat_with: job.chat });
     // Apple Notes are the person's own thinking: in their library (Find and their own agents read it), never on the team
     // board by itself, even when sorted into a shared project. The note's own words ("save to Company Brain") or the
     // switch on the item still put it there.
@@ -807,6 +819,26 @@ async function recentMeetings(person: Person, limit: number) {
     return { id: slug, title: fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^(["'])(.*)\1$/, "$2") || pg.title || slug,
       date: c.match(/^Date: (\d{4}-\d{2}-\d{2})/m)?.[1] ?? fm.match(/^saved: *'?([\d-]+)/m)?.[1] ?? "",
       with: c.match(/^With: (.+?)\s*$/m)?.[1], summary: c.replace(/^---[\s\S]*?\n---\n?/, "").match(/^> (.+)$/m)?.[1] };
+  }));
+  return rows.filter(Boolean).sort((a: any, b: any) => String(b.date).localeCompare(String(a.date))).slice(0, limit);
+}
+
+// The person's saved AI chats, newest first, each with its "What mattered" list (their realizations, then the replies
+// worth keeping), so a new agent catches up on where they are in one call instead of being told again (Max, 20 Dec).
+async function recentChats(person: Person, limit: number) {
+  const scope = gb.scopeFor(person.source);
+  const pages = await gb.listPages(scope, { tag: "ai-chat", limit: 100 }).catch(() => []) as any[];
+  const rows = await Promise.all([...new Set(pages.map((p) => String(p.slug)))].filter((s) => !s.includes("/piece-")).slice(0, 100).map(async (slug) => {
+    const pg = await gb.getPage(scope, slug).catch(() => null); if (!pg) return null;
+    const c: string = pg.content ?? pg.markdown ?? "";
+    const fm = c.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+    if (!/^tags:[\s\S]*?\bai-chat\b/m.test(fm) && !/\bai-chat\b/.test(fm)) return null;
+    const text = c.replace(/^---[\s\S]*?\n---\n?/, "");
+    const section = (name: string, max: number) => text.match(new RegExp(`^#{1,4} *${name}\\b.*\\n([\\s\\S]*?)(?=\\n#{1,4} |\\n\\*\\*Me:\\*\\*|(?![\\s\\S]))`, "mi"))?.[1]?.trim().slice(0, max) || undefined;
+    const mattered = section("What mattered", 2500), went = section("How it went", 2000), gist = section("Summary", 800);
+    return { id: slug, title: fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^(["'])(.*)\1$/, "$2") || pg.title || slug,
+      with: fm.match(/^chat_with: *"?([^"\n]*)"?$/m)?.[1]?.trim() || text.match(/AI chat with ([^:\n]+?)(?::|\.\s|\.?$)/m)?.[1]?.trim(), date: fm.match(/^said_on: *'?([\d-]+)/m)?.[1] ?? fm.match(/^saved: *'?([\d-]+)/m)?.[1] ?? "",
+      project: fm.match(/^project: *(.*)$/m)?.[1]?.trim() || undefined, summary: gist ?? text.match(/^> (.+)$/m)?.[1], ...(mattered ? { what_mattered: mattered } : {}), ...(went ? { how_it_went: went } : {}) };
   }));
   return rows.filter(Boolean).sort((a: any, b: any) => String(b.date).localeCompare(String(a.date))).slice(0, limit);
 }
@@ -1433,7 +1465,7 @@ const routed = Bun.serve({
       const projOf = (id?: string) => { if (!id) return null; const x = projects.projectsOf(cat0).find((q) => q.id === id); return x ? projects.fullName(cat0, x) : null; };
       const whereNow = (id: string) => { if (id.startsWith("pending:")) return { pending: true };
         const it = pages.get(id); if (!it) return null;
-        return { p: projOf(it.project), kind: it.kind, meeting: it.kind === "meeting" || (it.tags ?? []).includes("meeting") }; };
+        return { p: projOf(it.project), kind: it.kind, meeting: it.kind === "meeting" || (it.tags ?? []).includes("meeting"), chat: (it.tags ?? []).includes("ai-chat") }; };
       return json({ learning: teach.stats(p.dir), cues: (await cues.list(p.dir)).map((c) => ({ ...c, open: cueItems(c), ...(c.project ? { projectName: (() => { const all = projects.projectsOf(cat0); const x = all.find((q) => q.id === c.project); return x ? projects.fullName(cat0, x) : c.project; })() } : {}), ...(c.items ? { itemTitles: c.items.map((i) => titles.get(i) ?? i), itemSnips: c.items.map((i) => (pages.get(i)?.summary ?? "").slice(0, 160)) } : {}), where: cueItems(c).map(whereNow),
         ...(member && (c.kind === "privacy" || c.kind === "project" || c.kind === "check") ? { company: cueItems(c).every(on) } : {}) })) }, 200); }),
     "/api/cues/resolve": { POST: withPerson(async (req, p) => { const b = await req.json(); return resolveCue(p, String(b.id), String(b.option)); }) },
@@ -1575,6 +1607,7 @@ const routed = Bun.serve({
       DELETE: withPerson(async (_req, p) => { mcp.clearRoutine(p.id); return json({ connected: false }, 200); }),
     },
     "/api/grok-routine/test": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); const ok = await mcp.startRoutine(p.id, b.event && typeof b.event === "object" ? { ...b.event, test: true } : { event: "test", note: "Recall says hello." }); return json({ ok, ...mcp.routineStatus(p.id) }, ok ? 200 : 502); }) },
+    "/api/chats/recent": withPerson(async (req, p) => json({ chats: await recentChats(p, Math.min(30, Number(new URL(req.url).searchParams.get("limit")) || 10)) }, 200)),
     "/api/meetings/recent": withPerson(async (req, p) => json({ meetings: await recentMeetings(p, Math.min(30, Number(new URL(req.url).searchParams.get("limit")) || 10)) }, 200)),
     // What Claude has cost this month, per person (usage.ts). Owner only.
     "/api/usage": withPerson(async (req, p) => (await isOwner(p).catch(() => false)) ? json(usage.report(new URL(req.url).searchParams.get("month") || undefined), 200) : json({ error: "Only the owner sees costs." }, 403)),

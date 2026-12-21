@@ -401,6 +401,10 @@ body.carrying .panel:not(.teampanel) { border-color:var(--rim-strong); border-st
 .sh .cap { color:var(--fg-2) }
 .sh .moveto input { background:var(--field); border-color:var(--rim); color:var(--fg) }
 .sh .moveto span, .moveto span { color:var(--muted) }
+/* Move to… and "Now in" follow the theme (they were pale text meant for the dark sheet, unreadable on the light one). */
+.sh-move > summary, .sh-move .mvnow { color:var(--fg-2) } .sh-move .mvnow b { color:var(--fg) }
+.sh-move .mvbtn { color:var(--fg); border-color:var(--rim) }
+.sh .moveto button { background:var(--field); border-color:var(--rim); color:var(--fg) }
 @media (max-width:820px) {
   .bd-title h2 { font-size:var(--fs2) }
   .bd-actions { gap:var(--s3) }

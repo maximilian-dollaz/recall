@@ -74,6 +74,8 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { query: { type: "string", description: "What to look for, in plain words." } }, required: ["query"] }, annotations: { readOnlyHint: true } },
   { name: "read_item", description: "Read one item in full: its title, project, tags, and the whole text (a meeting's notes and transcript). Long items come in parts; pass the next_offset you got back to read on.",
     inputSchema: { type: "object", properties: { id: { type: "string", description: "The id from search_recall or recent_meetings." }, offset: { type: "number", description: "Where to start reading (characters). Leave out for the start." } }, required: ["id"] }, annotations: { readOnlyHint: true } },
+  { name: "catch_up", description: "Catch up on where the person is before you start: their AI chats saved to Recall (from Claude, ChatGPT, Grok Bot and others), newest first, each with a summary, what mattered (their own realizations, then the replies worth keeping) and how it went (their review of working with the agent, and what to do differently). Call it at the start of a conversation so they never have to re-explain where they are, and follow the lessons in how_it_went. Read a chat in full with read_item.",
+    inputSchema: { type: "object", properties: { limit: { type: "number", description: "How many chats (default 10, at most 30)." } } }, annotations: { readOnlyHint: true } },
   { name: "recent_meetings", description: "The person's most recent meetings in Recall (from Granola or Otter), newest first, with who was in them.",
     inputSchema: { type: "object", properties: { limit: { type: "number", description: "How many (default 10, at most 30)." } } }, annotations: { readOnlyHint: true } },
   { name: "search_company", description: "Search the company's shared Recall (the Company Brain): every teammate's meetings and the saves they shared with the company. Read-only. Returns ids, titles, who saved each and a line each. Read one in full with read_company_item.",
@@ -92,7 +94,9 @@ const TOOLS = [
       personal: { type: "boolean", description: "true for the person's own voice notes, journal entries and reflections: filed into their projects, never shown to their team or the Company Brain, and never held to ask Private or Shareable." },
       date: { type: "string", description: "The day it was said or written, as YYYY-MM-DD, when that was before today (an old voice note or transcript). It is filed on that day and brings back no reminders." },
       meeting: { type: "object", description: "Set this when content is a meeting's transcript or notes (pasted from a phone, a notetaker, an email). It is then filed as a meeting and shared with the person's company team like their recorded meetings.",
-        properties: { title: { type: "string", description: "The meeting's name, as in the calendar or notetaker." }, date: { type: "string", description: "The day it happened, YYYY-MM-DD." }, app: { type: "string", description: "Where it came from, like Granola, Otter, Fathom or Voice Memos." } }, required: ["title"] } }, required: ["note"] }, annotations: { readOnlyHint: false, destructiveHint: false } },
+        properties: { title: { type: "string", description: "The meeting's name, as in the calendar or notetaker." }, date: { type: "string", description: "The day it happened, YYYY-MM-DD." }, app: { type: "string", description: "Where it came from, like Granola, Otter, Fathom or Voice Memos." } }, required: ["title"] },
+      chat: { type: "object", description: "Set this to save a conversation with an AI (this chat, or one pasted from Claude, ChatGPT, Grok Bot or another agent), so later agents start where the person is. content is Markdown in this order: '## Summary' (3-5 lines: what the chat was for and where it landed); '## What mattered' (bullets: the person's realizations in their own words first, then the replies worth keeping); '## How it went' (the person's answer to the wrap-up review in their own words, then your honest review: what worked, what didn't, and what you or the next agent should do differently to serve them better); then the whole conversation, word for word, both sides, in order, with '**Me:**' and '**<agent>:**' turns. Never summarize the conversation in place of it; if it is too long for one call, save it in parts with the same title plus 'part 2', 'part 3'. Always private: never shared with their team or the Company Brain.",
+        properties: { app: { type: "string", description: "The AI it was with: Claude, ChatGPT, Grok Bot, Gemini..." }, title: { type: "string", description: "The chat's name as the app shows it." }, date: { type: "string", description: "The day it started, YYYY-MM-DD, if known." } }, required: ["app"] } }, required: ["note"] }, annotations: { readOnlyHint: false, destructiveHint: false } },
   { name: "waiting_on_me", description: "What Recall's own agents are waiting on the person for: each run's question and options, plus runs still working. Answer one with answer_agent.",
     inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
   { name: "start_agent", description: "Hand a piece of work to one of Recall's own agents (research, feasibility, drafts, finding people). It works on its own and stops at the first judgment call with one question for the person.",
@@ -119,6 +123,12 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
       const all = String(r.body.markdown ?? ""); const from = Math.max(0, Math.floor(Number(args.offset) || 0));
       const part = all.slice(from, from + PART); const next = from + PART < all.length ? from + PART : undefined;
       return text({ id, title: r.body.title, project: r.body.project, tags: r.body.tags, url: r.body.url || undefined, of: r.body.from, length: all.length, offset: from, ...(next ? { next_offset: next } : {}), text: part });
+    }
+    case "catch_up": {
+      const n = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 10)));
+      const r = await inner(`/api/chats/recent?limit=${n}`);
+      if (r.status !== 200) return text(`Couldn't read the saved chats (${r.status}).`, true);
+      return text(r.body?.chats?.length ? r.body.chats : "No AI chats saved to Recall yet. When the person wants one kept, save it with save_to_recall and chat set.");
     }
     case "recent_meetings": {
       const n = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 10)));
@@ -156,9 +166,12 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
       const url = str(args.url, 2000); if (/^https?:\/\//i.test(url)) f.append("url", url);
       if (args.personal === true) f.set("personal", "1");
       const day = str(args.date, 10); if (/^\d{4}-\d{2}-\d{2}$/.test(day)) f.set("date", day);
-      const content = String(args.content ?? "").slice(0, 2_000_000);
+      let content = String(args.content ?? "").slice(0, 2_000_000);
+      // A chat's turns ("**Me:**", "**Claude:**") each start their own paragraph, so they never run together.
+      if (args.chat && typeof args.chat === "object") content = content.replace(/\n(?=\*\*[^*\n]{1,40}:\*\*)/g, "\n\n").replace(/\n{3,}/g, "\n\n");
       if (content.trim()) {
-        const title = str(args.title, 120) || note.split("\n")[0];
+        const chatTitle = args.chat && typeof args.chat === "object" ? str((args.chat as Record<string, unknown>).title, 120) : "";
+        const title = str(args.title, 120) || chatTitle || note.split("\n")[0];
         const name = title.replace(/[/\\:*?"<>|#]+/g, "-").replace(/\s+/g, " ").slice(0, 80).trim() || "Saved from " + agent;
         const ext = args.format === "html" ? "html" : args.format === "text" ? "txt" : "md";
         f.append("files", new File([content], `${name}.${ext}`, { type: ext === "html" ? "text/html" : ext === "txt" ? "text/plain" : "text/markdown" }));
@@ -166,6 +179,12 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
       }
       const m = (args.meeting && typeof args.meeting === "object" ? args.meeting : null) as Record<string, unknown> | null;
       if (m && str(m.title, 160)) { f.set("meeting", "1"); f.set("meeting_title", str(m.title, 160)); f.set("meeting_date", str(m.date, 10)); f.set("meeting_app", str(m.app, 40)); }
+      const c = (args.chat && typeof args.chat === "object" ? args.chat : null) as Record<string, unknown> | null;
+      if (c && !(m && str(m.title, 160))) {
+        f.set("chat", "1"); f.set("chat_app", str(c.app, 40) || agent);
+        const ct = str(c.title, 120); if (ct && !f.get("title")) f.set("title", ct);
+        const cd = str(c.date, 10); if (/^\d{4}-\d{2}-\d{2}$/.test(cd) && !f.get("date")) f.set("date", cd);
+      }
       const r = await inner("/api/save", { method: "POST", form: f });
       if (r.status !== 200 || r.body?.error) return text(`Not saved: ${r.body?.error ?? r.status}`, true);
       return text({ saved: true, id: r.body?.id ? `pending:${r.body.id}` : undefined, note: "Recall's librarian is filing it now." });
@@ -197,6 +216,8 @@ export const INSTRUCTIONS = `Recall is this person's memory: everything they sav
 When they paste a meeting's transcript or notes and ask to save it, call save_to_recall with the whole text in content and meeting set (its title, date and app), so it is filed as a meeting.
 If they're on a company team, the Company Brain is the team's shared memory: everyone's meetings and what they chose to share. Use search_company, read_company_item and company_meetings for anything about the team, the company or what others are working on. It is read-only.
 When you finish something they may want to keep (an artifact, a document, a plan, a decision, a useful piece of code or research), ask once in a short line at the end: "Save this to Recall?" Don't ask again for the same thing, and don't ask for small talk or quick answers. On yes, call save_to_recall with the whole piece of work in content (word for word, never a summary), a title, and a one-line note on what it is and what it's for. Recall files it into the right project by itself, so don't ask where it should go.
+At the start of a conversation about their work, call catch_up to see where they are and the lessons in "How it went" from their recent chats, and work that way.
+When a substantial conversation seems to be wrapping up (not a quick question), ask one short review, like the end of a good meeting: "Before we close: how well did we do, and what should I do differently next time?" Their answer is their yes to keeping the chat: call save_to_recall with chat set (app, title, date) and the content laid out as that field describes, with their answer and your honest review under "How it went". Ask this once per conversation.
 Never say something was saved or answered unless the tool said so.`;
 
 /** One MCP request (Streamable HTTP, stateless: every request stands alone). */
