@@ -1026,7 +1026,7 @@ async function askFind(q) {
   if (convo.busy) return;
   const run = ++convo.run; convo.busy = true; convo.step = 'Thinking where to look';
   convo.turns.push({ role: 'user', content: q }); convo.shown.push(null);
-  qbox.value = ''; grow(); qbox.placeholder = 'Keep talking: narrow it, or say what it isn’t…';
+  qbox.value = ''; grow(); qbox.placeholder = 'Keep talking…';
   drawConvo();
   const at = convo.turns.length; // where the answer goes
   const body = { turns: convo.turns.map(t => ({ role: t.role, content: t.role === 'user' ? t.content : t.memo || t.answer || '' })).filter(t => t.content) };
