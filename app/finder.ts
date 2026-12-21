@@ -43,9 +43,9 @@ const TOOLS = [
   { name: "list_projects", description: "The person's projects, with how many items each holds.", input_schema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "project_items", description: "Everything in one project: id, title, kind, when saved.", input_schema: { type: "object", properties: { project: { type: "string", description: "The project's id or name." } }, required: ["project"], additionalProperties: false } },
   { name: "show_results", description: "Finish: show the person your answer and the items you found. Call once, last.", input_schema: { type: "object", properties: {
-    answer: { type: "string", description: "One to four plain sentences." },
-    items: { type: "array", items: { type: "object", properties: { id: { type: "string" }, why: { type: "string", description: "One short line on why it fits." } }, required: ["id", "why"], additionalProperties: false } },
-  }, required: ["answer", "items"], additionalProperties: false } },
+    items: { type: "array", description: "The items you found, best first, by their exact ids. Put them here, never inside answer.", items: { type: "object", properties: { id: { type: "string" }, why: { type: "string", description: "One short line on why it fits." } }, required: ["id", "why"], additionalProperties: false } },
+    answer: { type: "string", description: "One to four plain sentences, words only: no ids, lists or tags." },
+  }, required: ["items", "answer"], additionalProperties: false } },
 ];
 
 // Smaller models sometimes write show_results out as text, in loose shapes seen on Haiku (21 Dec 2026):
@@ -112,7 +112,7 @@ export async function converse(turns: Turn[], deps: Deps, say: (e: Event) => voi
 
   const finish = (answer: string, picks: { id: string; why?: string }[]) => {
     const items = picks.flatMap((p) => { const h = seen.get(p.id); return h ? [{ id: h.id, title: h.title, why: String(p.why ?? ""), snippet: h.snippet, thumb: h.thumb, kind: h.kind, saved: h.saved }] : []; });
-    say({ done: true, answer: answer.trim(), items: [...new Map(items.map((i) => [i.id, i])).values()] });
+    say({ done: true, answer: answer.replace(new RegExp(TAG.source, "gi"), " ").replace(/[ \t]{2,}/g, " ").trim(), items: [...new Map(items.map((i) => [i.id, i])).values()] });
   };
 
   let searched = false; // a find always looks before it answers
@@ -141,12 +141,16 @@ export async function converse(turns: Turn[], deps: Deps, say: (e: Event) => voi
       messages.push({ role: "user", content: calls.map((c) => ({ type: "tool_result", tool_use_id: c.id, content: "Not yet: search the library with the tools first (only items found with them can be shown), then call show_results.", is_error: true })) });
       continue;
     }
-    if (show) return finish(String(show.input?.answer ?? ""), Array.isArray(show.input?.items) ? show.input.items : []);
-    if (!calls.length) {
-      const text = content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
-      if (!searched && !last) { searched = true; messages.push({ role: "user", content: "Search the library with the tools before you answer; don't answer from memory. Then call show_results." }); continue; }
-      const typed = typedShow(text); // show_results written out as text instead of called
+    if (show || !calls.length) {
+      const text = show ? String(show.input?.answer ?? "") : content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+      const given = show && Array.isArray(show.input?.items) ? show.input.items.filter((x: any) => x && typeof x.id === "string") : [];
+      if (!show && !searched && !last) { searched = true; messages.push({ role: "user", content: "Search the library with the tools before you answer; don't answer from memory. Then call show_results." }); continue; }
+      // Haiku sometimes writes the item list into the text (or the answer) as markup: read it back out.
+      const typed = typedShow(text);
+      if (given.length) return finish(typed?.answer ?? text, given);
       if (typed?.items.length) return finish(typed.answer, typed.items);
+      if (show && !looksLikeMarkup(text)) return finish(text, []); // a clean "nothing fits"
+      if (show) messages.push({ role: "user", content: calls.map((c) => ({ type: "tool_result", tool_use_id: c.id, content: "Shown." })) });
       // No usable result list: ask once more for just the result, as JSON that must fit the schema.
       const fin = await call({ model: FINDER_MODEL, max_tokens: 4000, system: SYSTEM, tools: TOOLS, tool_choice: { type: "none" },
         messages: [...messages, { role: "user", content: "Give the final result now: a short answer and the items you found (exact ids from the tools), best first." }],

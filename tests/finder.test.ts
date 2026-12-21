@@ -53,6 +53,35 @@ test("Haiku's loose shapes from the Mac test read back as cards (no closing tag;
   expect(b).toEqual({ answer: "Four voice notes about training.", items: [{ id: "voice/run", why: "morning run" }, { id: "voice/lift", why: "lifting" }] });
 });
 
+test("show_results with the list stuffed into answer (seen on Haiku) still shows cards and clean words", async () => {
+  for (const answer of [
+    `Your oats recipe.</answer><answer></answer><items><item><id>notes/oats</id><why>breakfast</why></item></items>`,
+    `Your oats recipe.</answer>\n<parameter name="items">[{"id":"notes/oats","why":"breakfast"}]`,
+  ]) {
+    const s = script([
+      [{ type: "tool_use", id: "t1", name: "search_library", input: { query: "oats" } }],
+      [{ type: "tool_use", id: "t2", name: "show_results", input: { items: [], answer } }],
+    ]);
+    try {
+      const done = await ask("oats");
+      expect(done.answer).toBe("Your oats recipe."); expect(done.items.map((i: any) => i.id)).toEqual(["notes/oats"]);
+    } finally { s.restore(); }
+  }
+});
+
+test("show_results with markup but no readable list asks once for JSON", async () => {
+  const s = script([
+    [{ type: "tool_use", id: "t1", name: "search_library", input: { query: "oats" } }],
+    [{ type: "tool_use", id: "t2", name: "show_results", input: { items: [], answer: "<items>" } }],
+    [{ type: "text", text: JSON.stringify({ answer: "Your oats recipe.", items: [{ id: "notes/oats", why: "breakfast" }] }) }],
+  ]);
+  try {
+    const done = await ask("oats");
+    expect(done.answer).toBe("Your oats recipe."); expect(done.items.map((i: any) => i.id)).toEqual(["notes/oats"]);
+    const last = s.sent[2].messages.at(-2); expect(last.content[0].type).toBe("tool_result"); // the tool call was answered first
+  } finally { s.restore(); }
+});
+
 test("garbled markup with no items asks once for the result as JSON, and never shows markup", async () => {
   const s = script([
     [{ type: "tool_use", id: "t1", name: "search_library", input: { query: "oats" } }],
