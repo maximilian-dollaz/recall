@@ -7,19 +7,29 @@ import type { Page, Locator } from "@playwright/test";
 async function center(l: Locator) { let prev = ""; for (let i = 0; i < 20; i++) { const b = (await l.boundingBox())!; const k = `${b.x},${b.y},${b.width}`; if (k === prev) return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; prev = k; await l.page().waitForTimeout(80); } const b = (await l.boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }
 
 /** Lift `from` and drop it on whatever `to()` finds once the tray is up. Touch on phones (hold, then move), mouse on desktop. */
+
+/** A finger, in any browser: touch pointer events sent to whatever is under the point (CDP touch is Chromium-only,
+ *  and the app listens to pointer events, so this is what WebKit on an iPhone sends it too). */
+function finger(page: Page) {
+  const send = (type: string, x: number, y: number) => page.evaluate(([type, x, y]) => {
+    const t = document.elementFromPoint(x as number, y as number) ?? document.body;
+    t.dispatchEvent(new PointerEvent(type as string, { bubbles: true, cancelable: true, composed: true, pointerId: 7, pointerType: "touch", isPrimary: true, clientX: x as number, clientY: y as number, button: 0, buttons: type === "pointerup" ? 0 : 1 }));
+  }, [type, x, y] as const);
+  return { down: (x: number, y: number) => send("pointerdown", x, y), move: (x: number, y: number) => send("pointermove", x, y), up: (x: number, y: number) => send("pointerup", x, y) };
+}
+
 async function drag(page: Page, from: Locator, to: () => Locator, touch: boolean) {
   await from.scrollIntoViewIfNeeded(); // late in a run the project holds dozens of notes
   const a = await center(from);
   if (touch) {
-    const cdp = await page.context().newCDPSession(page);
-    const pt = (x: number, y: number) => [{ x, y, id: 1 }];
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: pt(a.x, a.y) });
+    const f = finger(page);
+    await f.down(a.x, a.y);
     await page.waitForTimeout(520);
-    await expect(page.locator(".droptray.up")).toBeVisible(); await page.waitForTimeout(320); // it has slid all the way up
+    await expect(page.locator(".droptray.up")).toBeVisible(); await page.waitForTimeout(320);
     const target = to(); await target.scrollIntoViewIfNeeded().catch(() => {}); const b = await center(target);
-    for (let i = 1; i <= 8; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: pt(a.x + (b.x - a.x) * i / 8, a.y + (b.y - a.y) * i / 8) });
+    for (let i = 1; i <= 8; i++) await f.move(a.x + (b.x - a.x) * i / 8, a.y + (b.y - a.y) * i / 8);
     await expect(target).toHaveClass(/drop-on/);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await f.up(b.x, b.y);
   } else {
     await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(a.x + 12, a.y + 12, { steps: 3 });
     await expect(page.locator(".droptray.up")).toBeVisible(); await page.waitForTimeout(320);
@@ -90,10 +100,10 @@ test.describe("Drag and drop in a project", () => {
 
   test("with a finger: hold over Back, then over a project, let go inside it", async ({ page, problems }, info) => {
     test.skip(!/iphone/.test(info.project.name), "touch");
-    const cdp = await page.context().newCDPSession(page); const pt = (x: number, y: number) => [{ x, y, id: 1 }];
-    const slide = async (from: { x: number; y: number }, to: { x: number; y: number }) => { for (let i = 1; i <= 8; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: pt(from.x + (to.x - from.x) * i / 8, from.y + (to.y - from.y) * i / 8) }); };
+    const f = finger(page); let at = { x: 0, y: 0 };
+    const slide = async (from: { x: number; y: number }, to: { x: number; y: number }) => { for (let i = 1; i <= 8; i++) await f.move(from.x + (to.x - from.x) * i / 8, from.y + (to.y - from.y) * i / 8); at = to; };
     await tile(page).scrollIntoViewIfNeeded(); const a = await center(tile(page));
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: pt(a.x, a.y) }); await page.waitForTimeout(520);
+    await f.down(a.x, a.y); await page.waitForTimeout(520);
     await expect(page.locator(".droptray.up")).toBeVisible();
     const back = await center(page.locator(".bd-close").first()); await slide(a, back);
     await expect(page.locator(".bd-title h2")).toHaveCount(0, { timeout: 4000 });
@@ -101,7 +111,7 @@ test.describe("Drag and drop in a project", () => {
     const p = await center(panel); await slide(back, p);
     await expect(page.locator(".bd-title h2")).toContainText("Northwind Studio", { timeout: 4000 });
     await page.waitForTimeout(700); const body = await center(page.locator(".bd-body")); await slide(p, body);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await f.up(at.x, at.y);
     await expect(page.locator(".toast")).toContainText("Moved to Northwind Studio");
   });
 
