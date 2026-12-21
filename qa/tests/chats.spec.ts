@@ -4,7 +4,8 @@ import { test, expect, openTab, checkScreen, stamp } from "./qa";
 
 test("an AI chat lands in its project's AI chats section, private, and catch-up reads what mattered", async ({ page, problems }, info) => {
   const title = `Morning training plan chat ${stamp()}`;
-  const chat = `## What mattered\n- I train best before sunrise\n- Claude: rest days are part of the plan\n\n**Me:** How should I plan my training for Fitness?\n\n**Claude:** Start with three mornings a week.\n`;
+  const chat = `## What mattered\n- I train best before sunrise\n- Claude: rest days are part of the plan\n\n**Me:** How should I plan my training for Fitness?\n\n**Claude:** Start with three mornings a week.\n` +
+    Array.from({ length: 12 }, (_, i) => `\n**Me:** And week ${i + 2}?\n\n**Claude:** Add a little more distance, and keep one easy day.\n`).join("");
   const r = await page.request.post("/api/save", { multipart: {
     notes: "My training chat, for Fitness", chat: "1", chat_app: "Grok Bot", title,
     files: { name: `${title}.md`, mimeType: "text/markdown", buffer: Buffer.from(chat) } } });
@@ -34,5 +35,13 @@ test("an AI chat lands in its project's AI chats section, private, and catch-up 
   await expect(item).toBeVisible();
   await expect(item).toContainText("rest days are part of the plan");
   await expect(item.locator("h3", { hasText: title }), "no file-name heading above the chat").toHaveCount(0);
+  // The first turn after the "What mattered" list is its own paragraph, not glued to the list.
+  await expect(item.locator(".sh-body p", { hasText: "How should I plan my training" })).toHaveCount(1);
+  await expect(item.locator(".sh-body ul", { hasText: "How should I plan" })).toHaveCount(0);
+  await expect(item.locator(".sh-links a", { hasText: ".md" }), "no file chip repeating the chat").toHaveCount(0);
+  // Scrolled to the end, Move to… is never under the gear.
+  await item.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  const mv = await item.locator(".mvbtn").boundingBox(), gear = await page.locator(".gear").boundingBox();
+  if (mv && gear) expect(mv.y > gear.y + gear.height || mv.y + mv.height < gear.y || mv.x > gear.x + gear.width || mv.x + mv.width < gear.x, "Move to… clear of the gear").toBe(true);
   await checkScreen(page, info, "AI chat open");
 });
