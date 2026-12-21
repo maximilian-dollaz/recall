@@ -39,7 +39,7 @@ writeFileSync(join(DATA, "library/people.json"), JSON.stringify({ owner: OWNER, 
 const env = {
   ...Bun.env, RECALL_DATA: DATA, RECALL_OWNER_EMAIL: OWNER, RECALL_OWNER_NAME: "QA",
   RECALL_PORT_GATE: String(PORT), RECALL_PORT_INNER: String(PORT + 1), RECALL_PORT_DOOR: String(PORT + 2),
-  OLLAMA_BASE_URL: `http://127.0.0.1:${MODEL}/v1`, LIBRARIAN_ENGINE: "local",
+  OLLAMA_BASE_URL: `http://127.0.0.1:${MODEL}/v1`, FINDER_API_URL: `http://127.0.0.1:${MODEL}`, LIBRARIAN_ENGINE: "local",
   GBRAIN_URL: `http://127.0.0.1:${BRAIN}/mcp`, GBRAIN_TEST_AUTH: "Bearer qa",
   ANTHROPIC_API_KEY: "", DEEPGRAM_API_KEY: "", XAI_API_KEY: "", RESEND_API_KEY: "",
   // On a Mac with Recall installed: act as the Linux server does (production), and never read this Mac's own keys

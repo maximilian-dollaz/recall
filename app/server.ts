@@ -21,6 +21,7 @@ import { addReminder, setState as setReminderState, renameReminder, removeRemind
 import { whoIs, setWelcomed, deviceKind, listPeople, type Person } from "./identity.ts";
 import { keysPage, saveServiceKey } from "./service-keys.ts";
 import * as projects from "./projects.ts";
+import * as finder from "./finder.ts";
 import { isSoulPath, soulProxy } from "./soul.ts";
 import * as topics from "./topics.ts";
 import * as cues from "./cues.ts";
@@ -1411,6 +1412,26 @@ const routed = Bun.serve({
     "/api/digest": withPerson(async (_req, p) => json(await digest(p), 200)),
     "/api/proposal": { POST: withPerson(async (req, p) => { const b = await req.json(); return decideProposal(p, b.name, b.action, b.description); }) },
     "/api/shelves": async () => json(await loadCatalog(), 200),
+    // Find as a conversation (finder.ts): the answer streams as lines of JSON, one per step, the last one the result.
+    "/api/find/chat": { POST: withPerson(async (req, p) => {
+      const b = await req.json().catch(() => ({})) as any;
+      const turns = (Array.isArray(b.turns) ? b.turns : []).filter((t: any) => (t?.role === "user" || t?.role === "assistant") && typeof t.content === "string" && t.content.trim()).map((t: any) => ({ role: t.role, content: String(t.content).slice(0, 4000) }));
+      const kindOf = (it: projects.ProjectItem) => it.kind;
+      const deps: finder.Deps = {
+        search: async (q) => { const pages = new Map(projects.scanPages(p.dir).map((it) => [it.id, it])); return (await find(p, q)).results.map((r: any) => ({ ...r, kind: pages.get(r.id)?.kind, saved: r.saved ?? pages.get(r.id)?.saved })); },
+        read: (id) => item(p, id),
+        projects: async () => { const cat = await loadCatalog(); const items = projects.scanPages(p.dir); return projects.projectsFor(p.dir, cat).map((r: any) => ({ id: r.id, name: r.name, count: items.filter((i) => i.project === r.id).length })); },
+        projectItems: async (id) => projects.scanPages(p.dir).filter((it) => it.project === id).slice(0, 80).map((it) => ({ id: it.id, title: it.title, snippet: it.summary, thumb: it.thumb, saved: it.saved, kind: kindOf(it), local: false })),
+      };
+      const enc = new TextEncoder();
+      const stream = new ReadableStream({ async start(ctl) {
+        const say = (e: finder.Event) => { try { ctl.enqueue(enc.encode(JSON.stringify(e) + "\n")); } catch {} };
+        const beat = setInterval(() => { try { ctl.enqueue(enc.encode("\n")); } catch {} }, 5000); // the connection drops after 10 s of silence
+        try { await usage.withPerson(p.id, () => finder.converse(turns, deps, say)); } catch (e) { console.error(`[find] ${(e as Error).message}`); say({ error: "Find stopped. Try again." }); }
+        clearInterval(beat); ctl.close();
+      } });
+      return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-cache", "x-accel-buffering": "no" } });
+    }) },
     "/api/index": withPerson(async (_req, p) => json({ items: await indexFor(p) }, 200)),
     "/api/projects": withPerson(async (_req, p) => { const cat = await loadCatalog(); return json({ projects: projects.projectsFor(p.dir, cat).map((r) => ({ ...r, shared: boards.isShared(r.id, p.id), area: !!projects.projectsOf(cat).find((q) => q.id === r.id)?.area, kids: projects.childrenOf(cat, r.id).map((k) => ({ id: k.id, name: k.name })),
       // Every place inside this one, at every level, by its full name (for Move to).

@@ -1,0 +1,123 @@
+// Find, as a conversation (Max, 21 Dec 2026): "it should basically be like talking with Claude and having Claude find
+// something". Its only job is finding: Claude searches the person's library the way a person would (try words, read
+// what looks close, try again), then shows what it found, with a few lines on why each one fits. A follow-up refines
+// the same hunt. Nothing is changed in the library from here.
+//
+// Like a root system: many thin searches spread out, and only what feeds the question is drawn back up.
+// Private (on-device) items never go to Claude, the same rule as agents (mcp.ts).
+
+import "./config.ts";
+import * as usage from "./usage.ts";
+
+const KEY = process.env.ANTHROPIC_API_KEY ?? "";
+const API = process.env.FINDER_API_URL ?? "https://api.anthropic.com"; // the QA twin points this at qa/fake-model.ts
+export const FINDER_MODEL = process.env.FINDER_MODEL ?? "claude-opus-5-5";
+const EFFORT = process.env.FINDER_EFFORT ?? "low"; // quick turns; raise if answers need more digging
+const MAX_STEPS = 8;
+
+export type Hit = { id: string; title: string; snippet?: string; thumb?: string; local?: boolean; saved?: string; kind?: string };
+export type Deps = {
+  search: (q: string) => Promise<Hit[]>;
+  read: (id: string) => Promise<{ title: string; markdown?: string; summary?: string; tags?: string[]; files?: string[]; url?: string; saved?: string; project?: string; projectName?: string } | null>;
+  projects: () => Promise<{ id: string; name: string; count?: number }[]>;
+  projectItems: (id: string) => Promise<Hit[]>;
+};
+export type Turn = { role: "user" | "assistant"; content: string };
+export type Found = { id: string; title: string; why: string; snippet?: string; thumb?: string; kind?: string; saved?: string };
+export type Event = { step: string } | { done: true; answer: string; items: Found[] } | { error: string };
+
+const SYSTEM = `You are Find, inside Recall: the person's own library of everything they saved (notes, voice notes, meeting transcripts, photos, links, documents), sorted into projects.
+Your only job is to find things in it for them and hand them back. You don't do other tasks, and you never change the library.
+
+How to search:
+- Search several ways before you answer: their words, then synonyms, people, places, project names, the likely title. A broad question needs several searches and usually several kinds of results (a meeting, a voice note, a photo, a doc).
+- Read an item when you need to be sure it fits or to quote what it says. Don't guess what an item says from its title.
+- Browse a project when the question is about one.
+- Follow-ups refine the same hunt: "the other one", "only meetings", "older" refer to what you showed before.
+
+When you have it, call show_results once: a short answer in plain words (one to four sentences, quote their own words when that helps), then the items, best first, each with one line on why it fits. Show only items you actually found with the tools, by their exact id. If nothing fits, say so plainly and suggest what they could try; show_results with no items.`;
+
+const TOOLS = [
+  { name: "search_library", description: "Search the person's library by meaning and by keyword. Returns up to 20 items: id, title, a snippet, when saved.", input_schema: { type: "object", properties: { query: { type: "string", description: "What to look for: words, a name, a topic, a phrase they might have said." } }, required: ["query"], additionalProperties: false } },
+  { name: "read_item", description: "Read one item in full (its text, transcript, notes, tags, project).", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false } },
+  { name: "list_projects", description: "The person's projects, with how many items each holds.", input_schema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "project_items", description: "Everything in one project: id, title, kind, when saved.", input_schema: { type: "object", properties: { project: { type: "string", description: "The project's id or name." } }, required: ["project"], additionalProperties: false } },
+  { name: "show_results", description: "Finish: show the person your answer and the items you found. Call once, last.", input_schema: { type: "object", properties: {
+    answer: { type: "string", description: "One to four plain sentences." },
+    items: { type: "array", items: { type: "object", properties: { id: { type: "string" }, why: { type: "string", description: "One short line on why it fits." } }, required: ["id", "why"], additionalProperties: false } },
+  }, required: ["answer", "items"], additionalProperties: false } },
+];
+
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + `\n[… ${s.length - n} more characters]` : s);
+
+/** One conversational find. `say` gets progress steps and the final result as they happen. */
+export async function converse(turns: Turn[], deps: Deps, say: (e: Event) => void): Promise<void> {
+  if (!KEY && !process.env.FINDER_API_URL) return say({ error: "Find needs a Claude key on this Recall." });
+  const seen = new Map<string, Hit>(); // everything the tools returned, by id: what may be shown
+  const remember = (h: Hit) => { if (!h.local && !seen.has(h.id)) seen.set(h.id, h); };
+  const messages: any[] = turns.slice(-12).map((t) => ({ role: t.role, content: t.content }));
+  if (!messages.length || messages[0].role !== "user") return say({ error: "Ask something to find." });
+
+  const run = async (name: string, input: any): Promise<string> => {
+    if (name === "search_library") {
+      const q = String(input.query ?? "").slice(0, 200); say({ step: `Searching “${q}”` });
+      const hits = (await deps.search(q)).filter((h) => !h.local).slice(0, 20); hits.forEach(remember);
+      return hits.length ? hits.map((h) => `- [${h.id}] ${h.title}${h.saved ? ` (${h.saved})` : ""}${h.snippet ? `: ${h.snippet.replace(/\s+/g, " ").slice(0, 220)}` : ""}`).join("\n") : "Nothing found for that.";
+    }
+    if (name === "read_item") {
+      const id = String(input.id ?? ""); if (id.startsWith("vault:")) return "That item is private to this device; it can't be read here.";
+      const it = await deps.read(id); if (!it) return "No item with that id.";
+      say({ step: `Reading “${it.title}”` });
+      remember({ id, title: it.title, snippet: it.summary, saved: it.saved });
+      return clip([`# ${it.title}`, it.saved ? `Saved ${it.saved}` : "", it.projectName ? `Project: ${it.projectName}` : "", it.tags?.length ? `Tags: ${it.tags.join(", ")}` : "", it.url ?? "", it.summary ?? "", it.markdown ?? ""].filter(Boolean).join("\n"), 12000);
+    }
+    if (name === "list_projects") {
+      say({ step: "Looking at your projects" });
+      return (await deps.projects()).map((p) => `- [${p.id}] ${p.name}${p.count != null ? ` (${p.count})` : ""}`).join("\n") || "No projects yet.";
+    }
+    if (name === "project_items") {
+      const want = String(input.project ?? "").toLowerCase(); const all = await deps.projects();
+      const p = all.find((x) => x.id === want || x.name.toLowerCase() === want) ?? all.find((x) => x.name.toLowerCase().includes(want)); if (!p) return "No project by that name.";
+      say({ step: `Opening ${p.name}` });
+      const items = (await deps.projectItems(p.id)).filter((h) => !h.local); items.forEach(remember);
+      return items.map((h) => `- [${h.id}] ${h.title}${h.kind ? ` (${h.kind}` : " ("}${h.saved ? `, ${h.saved}` : ""})${h.snippet ? `: ${h.snippet.replace(/\s+/g, " ").slice(0, 160)}` : ""}`).join("\n") || "That project is empty.";
+    }
+    return "Unknown tool.";
+  };
+
+  const finish = (answer: string, picks: { id: string; why?: string }[]) => {
+    const items = picks.flatMap((p) => { const h = seen.get(p.id); return h ? [{ id: h.id, title: h.title, why: String(p.why ?? ""), snippet: h.snippet, thumb: h.thumb, kind: h.kind, saved: h.saved }] : []; });
+    say({ done: true, answer: answer.trim(), items: [...new Map(items.map((i) => [i.id, i])).values()] });
+  };
+
+  say({ step: "Thinking where to look" });
+  for (let step = 0; step < MAX_STEPS; step++) {
+    const last = step === MAX_STEPS - 1;
+    const body: any = { model: FINDER_MODEL, max_tokens: 16000, system: SYSTEM, tools: TOOLS, tool_choice: { type: "auto" }, messages, output_config: { effort: EFFORT } };
+    if (last) messages.push({ role: "user", content: "Time to show what you have: call show_results now." });
+    let d: any;
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(`${API}/v1/messages`, { method: "POST", signal: AbortSignal.timeout(120_000), headers: { "content-type": "application/json", "x-api-key": KEY, "anthropic-version": "2023-06-01" }, body: JSON.stringify(body) });
+      if ((res.status === 429 || res.status >= 500) && attempt < 2) { await Bun.sleep(1500 * (attempt + 1)); continue; }
+      if (!res.ok) { console.error(`[find] ${res.status}: ${(await res.text()).slice(0, 300)}`); return say({ error: "Find couldn't reach Claude just now. Try again." }); }
+      d = await res.json(); break;
+    }
+    await usage.record(FINDER_MODEL, d.usage);
+    if (d.stop_reason === "refusal") return say({ error: "Claude wouldn't search for that one." });
+    const content: any[] = d.content ?? [];
+    messages.push({ role: "assistant", content });
+    const calls = content.filter((c) => c.type === "tool_use");
+    const show = calls.find((c) => c.name === "show_results");
+    if (show) return finish(String(show.input?.answer ?? ""), Array.isArray(show.input?.items) ? show.input.items : []);
+    if (!calls.length) { // answered in words: show those, with what it looked at
+      const text = content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+      return finish(text || "I couldn't find it.", [...seen.values()].slice(0, 6).map((h) => ({ id: h.id, why: "" })));
+    }
+    const results = await Promise.all(calls.map(async (c) => {
+      try { return { type: "tool_result", tool_use_id: c.id, content: await run(c.name, c.input ?? {}) }; }
+      catch (e) { return { type: "tool_result", tool_use_id: c.id, content: `Failed: ${(e as Error).message}`, is_error: true }; }
+    }));
+    messages.push({ role: "user", content: results });
+  }
+  finish("Here's what I found so far.", [...seen.values()].slice(0, 6).map((h) => ({ id: h.id, why: "" })));
+}

@@ -202,9 +202,42 @@ test.describe("Find", () => {
     await page.goto("/"); await openTab(page, "find");
     await page.locator("#q").fill("zzqxqzzv");
     await page.keyboard.press("Enter");
-    await page.waitForLoadState("networkidle");
-    await expect(page.locator("#results")).toContainText(/nothing|no match|not found|didn.t find|no results/i);
+    await expect(page.locator("#convo .cv-me").last()).toContainText(/nothing|no match|not found|didn.t find|no results/i, { timeout: 15_000 });
     await checkScreen(page, info, "Find: no results");
+  });
+
+  test("Enter asks Find: it answers, shows what it found, a follow-up keeps the thread, an item opens and Back returns", async ({ page, problems }, info) => {
+    await seed(page, "Sunrise hike plan for Fitness with the trail map");
+    await page.goto("/"); await openTab(page, "find");
+    await page.locator("#q").fill("sunrise hike");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#convo .cv-you")).toHaveText("sunrise hike");
+    const found = page.locator("#convo .cv-it").filter({ hasText: /Sunrise hike/ }).first();
+    await expect(found).toBeVisible({ timeout: 15_000 });
+    await checkScreen(page, info, "Find: a conversation");
+    await page.locator("#q").fill("the trail one");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#convo .cv-me")).toHaveCount(2, { timeout: 15_000 });
+    await expect(page.locator("#convo .cv-you")).toHaveCount(2);
+    await found.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(page.locator("#browse h2").first()).toHaveText(/Sunrise hike/);
+    await page.locator("#back").click();
+    await expect(page.locator("#convo .cv-me")).toHaveCount(2);
+    await page.locator("#convo .cv-new").click();
+    await expect(page.locator("#convo")).toBeHidden();
+    await expect(page.locator("#browse")).toBeVisible();
+  });
+
+  test("Copy for AI copies the whole item as text", async ({ page, context, problems, browserName }) => {
+    test.skip(browserName === "webkit", "WebKit has no clipboard permission to grant");
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await seed(page, "Recipe for Fitness: overnight oats with chia");
+    await page.goto("/"); await openTab(page, "find");
+    await page.locator("#q").fill("overnight oats"); await page.keyboard.press("Enter");
+    const row = page.locator("#convo .cv-it").filter({ hasText: /overnight oats/i }).first();
+    await row.getByRole("button", { name: "Copy for AI" }).click();
+    await expect(page.getByText(/Copied/).first()).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^# .*overnight oats/i);
   });
 
   test("+ makes a project; tapping its name renames it", async ({ page, problems }) => {

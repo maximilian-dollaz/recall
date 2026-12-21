@@ -433,6 +433,30 @@
   .cue .cfoot { display:flex; justify-content:flex-end; margin-top:8px }
   .cue .cdel { font:inherit; font-size:.88rem; padding:5px 13px; border-radius:10px; border:1px solid var(--line); background:none; color:var(--muted); cursor:pointer }
   @media (hover:hover) { .cue .cdel:hover { color:var(--fg); border-color:var(--muted) } }
+  /* Find as a conversation (finder.ts): your words on the right, Claude's answer and what it found under it. */
+  #convo { display:grid; gap:13px; margin-bottom:13px }
+  .cv-head { display:flex; justify-content:space-between; align-items:center; gap:8px }
+  .cv-head b { font-size:.85rem; color:var(--muted); font-weight:600; letter-spacing:.05em; text-transform:uppercase }
+  .cv-new { font:inherit; font-size:.9rem; min-height:36px; padding:0 13px; border-radius:999px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer }
+  .cv-you { justify-self:end; max-width:85%; padding:8px 13px; border-radius:13px 13px 3px 13px; background:var(--accent-soft); color:var(--fg); white-space:pre-wrap; overflow-wrap:anywhere }
+  .cv-me { display:grid; gap:8px }
+  .cv-answer { line-height:1.55 } .cv-answer p { margin:0 0 8px } .cv-answer p:last-child { margin:0 }
+  .cv-step { color:var(--muted); font-size:.92rem; display:flex; align-items:center; gap:8px }
+  .cv-step::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--accent); animation:cvPulse 1.2s ease-in-out infinite }
+  @keyframes cvPulse { 50% { opacity:.25; transform:scale(.7) } }
+  @media (prefers-reduced-motion: reduce) { .cv-step::before { animation:none } }
+  .cv-err { color:var(--danger) }
+  .cv-items { display:grid; gap:8px }
+  .cv-it { display:grid; grid-template-columns:55px minmax(0,1fr); gap:5px 13px; padding:8px; border:1px solid var(--line); border-radius:13px; background:var(--paper) }
+  .cv-it .cv-pic { all:unset; grid-row:span 2; width:55px; height:55px; border-radius:8px; overflow:hidden; background:var(--accent-soft); display:grid; place-items:center; color:var(--accent); font-size:1.3rem; cursor:pointer }
+  .cv-it .cv-pic img { width:100%; height:100%; object-fit:cover }
+  .cv-it .cv-t { all:unset; cursor:pointer; min-width:0 } .cv-it .cv-t b { display:block; overflow-wrap:anywhere; line-height:1.3 }
+  .cv-it .cv-t span { display:block; color:var(--muted); font-size:.88rem; margin-top:2px }
+  .cv-acts { display:flex; gap:5px; flex-wrap:wrap }
+  .cv-acts button { font:inherit; font-size:.85rem; min-height:32px; padding:0 13px; border-radius:999px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer }
+  .cv-all { display:flex; gap:8px; flex-wrap:wrap }
+  .cv-all button { font:inherit; font-size:.9rem; min-height:36px; padding:0 13px; border-radius:999px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer }
+  #find.talking #q { margin-top:0 }
 </style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -558,7 +582,8 @@
   </section>
 
   <section id="find" class="card" hidden>
-    <textarea id="q" rows="1" placeholder="Describe what you're looking for…" autocomplete="off" enterkeyhint="search"></textarea>
+    <div id="convo" hidden></div>
+    <textarea id="q" rows="1" placeholder="Ask for anything you saved…" autocomplete="off" enterkeyhint="search"></textarea>
     <div id="recentbar" hidden></div>
     <div id="results"></div>
     <div id="browse"></div>
@@ -911,7 +936,7 @@ let openSeq = 0; // bumped on every navigation, so a stale refresh never replace
 const qbox = $('#q');
 const grow = () => { qbox.style.height = 'auto'; qbox.style.height = Math.min(qbox.scrollHeight, 220) + 'px'; };
 addEventListener('resize', () => grow());
-qbox.oninput = () => { grow(); instant(); clearTimeout(t); t = setTimeout(doSearch, 350); };
+qbox.oninput = () => { grow(); if (convo.turns.length) return; instant(); clearTimeout(t); t = setTimeout(doSearch, 350); };
 // Recently saved opens only on a click in the search box, or after resting the pointer on it for a second.
 // (Not on focus: Find focuses the box by itself on desktop.) Opened by hover, it closes when the pointer leaves box and strip.
 let recentHover = null, recentByHover = false;
@@ -924,7 +949,97 @@ for (const el of [qbox, $('#recentbar')]) {
 }
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#recentbar, #q') && !document.body.classList.contains('carrying')) hideRecent(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#recentbar').hidden) hideRecent(); });
-qbox.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); clearTimeout(t); doSearch(); } };
+qbox.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); clearTimeout(t); const q = qbox.value.trim(); if (!q) return; if (inTeam() || isMoveCommand(q)) return doSearch(); askFind(q); } };
+// ----- Find as a conversation (Max, 21 Dec 2026) -----
+// Enter asks Claude, whose only job here is finding things in your library (finder.ts). It searches the way you would,
+// then shows the answer and what it found, each ready to open, send, or copy into another AI. Keep talking to narrow it.
+const convo = { turns: [], shown: [], busy: false, run: 0 };
+const KIND_WORD = { image: 'Photo', document: 'Document', voice: 'Voice note', note: 'Note', link: 'Link', video: 'Video' };
+function endConvo() { convo.turns = []; convo.shown = []; convo.run++; convo.busy = false; const c = $('#convo'); c.innerHTML = ''; c.hidden = true; $('#find').classList.remove('talking'); qbox.placeholder = "Ask for anything you saved…"; }
+function convoHtml() {
+  const parts = ['<div class="cv-head"><b>Find</b><button class="cv-new" type="button">New search</button></div>'];
+  convo.turns.forEach((t, i) => {
+    if (t.role === 'user') { parts.push(`<div class="cv-you">${esc(t.content)}</div>`); return; }
+    const items = convo.shown[i] || [];
+    parts.push(`<div class="cv-me" data-turn="${i}">${t.error ? `<p class="cv-err">${esc(t.error)} <button class="linkbtn cv-retry" type="button">Try again</button></p>` : `<div class="cv-answer">${md(t.answer || '')}</div>`}${items.length ? `<div class="cv-items">${items.map(it => `<div class="cv-it" data-id="${esc(it.id)}"><button class="cv-pic" type="button" data-open aria-label="Open ${esc(it.title)}">${it.thumb ? `<img src="${myThumb(it.thumb)}" alt="" loading="lazy">` : (KIND_ICON[it.kind] || '·')}</button><button class="cv-t" type="button" data-open><b>${esc(it.title)}</b><span>${esc([it.why || caption(it.snippet), KIND_WORD[it.kind], it.saved ? plainDate(it.saved) : ''].filter(Boolean).join(' · '))}</span></button><div class="cv-acts"><button type="button" data-open>Open</button><button type="button" data-send>Send</button><button type="button" data-copy>Copy for AI</button></div></div>`).join('')}</div>${items.length > 1 ? `<div class="cv-all"><button type="button" data-copyall>Copy all ${items.length} for AI</button></div>` : ''}` : ''}</div>`);
+  });
+  if (convo.busy) parts.push(`<p class="cv-step" role="status">${esc(convo.step || 'Looking')}…</p>`);
+  return parts.join('');
+}
+function drawConvo() {
+  const c = $('#convo'); c.hidden = false; qbox.hidden = false; $('#find').classList.add('talking'); $('#browse').hidden = true; $('#results').innerHTML = ''; hideRecent();
+  c.innerHTML = convoHtml();
+  c.querySelector('.cv-new').onclick = () => { endConvo(); qbox.value = ''; grow(); loadShelves(); qbox.focus(); };
+  c.querySelectorAll('.cv-retry').forEach(b => b.onclick = () => { const i = +b.closest('.cv-me').dataset.turn; const q = convo.turns[i - 1]?.content; convo.turns.splice(i - 1); convo.shown.splice(i - 1); if (q) askFind(q); });
+  c.querySelectorAll('.cv-it').forEach(row => {
+    const it = convo.shown.flat().find(x => x && x.id === row.dataset.id); if (!it) return;
+    row.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openFromConvo(it.id));
+    row.querySelector('[data-send]').onclick = () => sendItem(it);
+    row.querySelector('[data-copy]').onclick = async (e) => { const btn = e.currentTarget; btn.disabled = true; const t = await itemText(it).catch(() => ''); btn.disabled = false; copyText(t, 'Copied. Paste it into any AI.'); };
+  });
+  c.querySelectorAll('[data-copyall]').forEach(b => b.onclick = async () => { const i = +b.closest('.cv-me').dataset.turn; const items = convo.shown[i] || []; b.disabled = true; const texts = await Promise.all(items.map(it => itemText(it).catch(() => `# ${it.title}`))); b.disabled = false; const q = convo.turns[i - 1]?.content || ''; copyText([`Context from my Recall library${q ? ` (I was looking for: ${q})` : ''}.`, ...texts].join('\n\n---\n\n'), `Copied all ${items.length}. Paste them into any AI.`); });
+}
+// The whole text of an item, as plain text an AI can read: title, when, the person's words, the content.
+async function itemText(it) {
+  const d = await (await fetch('/api/item?id=' + encodeURIComponent(it.id))).json();
+  return [`# ${d.title || it.title}`, [d.saved || it.saved, d.projectName].filter(Boolean).join(' · '), d.url || '', (d.markdown || d.summary || '').replace(/\n## Attached\n\n(?:- [^\n]*\n?)*/, '\n').trim()].filter(Boolean).join('\n\n');
+}
+async function copyText(text, ok) { try { await navigator.clipboard.writeText(text); toast(ok); } catch { toast("Couldn't copy here. Open it and copy from there."); } }
+async function sendItem(it) {
+  const text = await itemText(it).catch(() => it.title);
+  if (navigator.share) {
+    try {
+      const files = [];
+      if (it.thumb && it.kind === 'image') { const blob = await (await fetch(myThumb(it.thumb))).blob(); const f = new File([blob], (it.title || 'photo').slice(0, 40) + '.jpg', { type: blob.type || 'image/jpeg' }); if (navigator.canShare?.({ files: [f] })) files.push(f); }
+      await navigator.share({ title: it.title, text, ...(files.length ? { files } : {}) }); return;
+    } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  copyText(text, 'Copied. Paste it wherever you want to send it.');
+}
+function openFromConvo(id) {
+  $('#convo').hidden = true; qbox.hidden = true;
+  backTo = () => { backTo = null; openSeq++; $('#browse').innerHTML = ''; $('#browse').hidden = true; qbox.hidden = false; drawConvo(); };
+  openItem(id);
+}
+async function askFind(q) {
+  if (convo.busy) return;
+  const run = ++convo.run; convo.busy = true; convo.step = 'Thinking where to look';
+  convo.turns.push({ role: 'user', content: q }); convo.shown.push(null);
+  qbox.value = ''; grow(); qbox.placeholder = 'Ask a follow-up, or narrow it down…';
+  drawConvo();
+  const at = convo.turns.length; // where the answer goes
+  const body = { turns: convo.turns.map(t => ({ role: t.role, content: t.role === 'user' ? t.content : t.memo || t.answer || '' })).filter(t => t.content) };
+  let result = null;
+  try {
+    const r = await fetch('/api/find/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok || !r.body) throw new Error('http ' + r.status);
+    const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true }); let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1); if (!line) continue;
+        let e; try { e = JSON.parse(line); } catch { continue; }
+        if (run !== convo.run) return;
+        if (e.step) { convo.step = e.step; const s = $('#convo .cv-step'); if (s) s.textContent = e.step + '…'; }
+        if (e.done || e.error) result = e;
+      }
+    }
+  } catch { result = { error: "Find couldn't connect. Check your connection." }; }
+  if (run !== convo.run) return;
+  convo.busy = false;
+  if (!result) result = { error: 'Find stopped before it finished.' };
+  if (result.error) { convo.turns.push({ role: 'assistant', error: result.error }); convo.shown.push([]); }
+  else {
+    // What Claude sees next turn: its answer, and the items it showed by id, so "the second one" makes sense.
+    const memo = [result.answer, result.items.length ? 'Shown: ' + result.items.map((it, i) => `${i + 1}. [${it.id}] ${it.title}`).join('; ') : ''].filter(Boolean).join('\n');
+    convo.turns.push({ role: 'assistant', answer: result.answer, memo }); convo.shown.push(result.items);
+  }
+  // an assistant turn that failed is left out of what Claude sees (no content), so the next ask still alternates
+  convo.turns = convo.turns.filter((t, i, a) => !(t.role === 'assistant' && t.error && i < a.length - 1));
+  drawConvo();
+  const me = [...$('#convo').querySelectorAll('.cv-me')].pop(); if (me && at) me.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
 async function loadIndex() {
   try { indexRows = (await (await fetch('/api/index')).json()).items; } catch { indexRows = []; }
   try { projectRows = (await (await fetch('/api/projects')).json()).projects || []; } catch {}
@@ -1050,6 +1165,8 @@ function wire(root) { root.querySelectorAll('.item').forEach(b => b.onclick = ()
 // A quiet refresh (while saves are being filed) redraws only what changed, in place: no blink, no jump to the top,
 // and never while something is being carried, a panel is under the pointer, or a board is open.
 async function loadShelves(quiet = false) {
+  if (convo.turns.length && !inTeam()) { if (!quiet || $('#browse').hidden) drawConvo(); return; } // a conversation in Find stays until New search
+  if (convo.turns.length) { $('#convo').hidden = true; $('#find').classList.remove('talking'); } // the company's Find has its own search
   const my = ++openSeq; view = 'home';
   const b = $('#browse'); b.hidden = false; if (!quiet && !b.querySelector('#projstage')) { b.innerHTML = `<div class="stage" aria-busy="true"><div class="stage-label">Your projects</div><div class="dock skel">${'<div class="panel empty"></div>'.repeat(Math.min(6, Math.max(3, projectRows.length || 4)))}</div></div>`; homeSig = ''; }
   const d = await (await fetch('/api/browse')).json(); if (my !== openSeq) return;
@@ -1147,7 +1264,7 @@ function drawSpace() {
   $('#who').textContent = ' · ' + (inTeam() && onFind ? teamName : (me.name || ''));
   $('#am-me').textContent = me.name || 'You'; $('#am-team').textContent = teamName;
   menu.querySelectorAll('[data-space]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.space === (inTeam() ? 'team' : 'me'))));
-  qbox.placeholder = inTeam() ? `Search ${teamName}…` : "Describe what you're looking for…";
+  qbox.placeholder = inTeam() ? `Search ${teamName}…` : "Ask for anything you saved…";
   document.body.classList.toggle('in-team', inTeam());
 }
 function openAcct() { if (!teamMember) return; $('#acct-menu').hidden = false; $('#acct-btn').setAttribute('aria-expanded', 'true'); }

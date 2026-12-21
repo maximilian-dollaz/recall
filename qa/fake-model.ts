@@ -39,6 +39,18 @@ Bun.serve({
     const body: any = req.method === "POST" ? await req.json().catch(() => ({})) : {};
     if (path === "/api/chat") return Response.json({ model: body.model ?? "fake", message: { role: "assistant", content: answer(body.messages ?? [], body.format === "json") }, done: true });
     if (path === "/api/embed") { const input = Array.isArray(body.input) ? body.input : [body.input ?? ""]; return Response.json({ embeddings: input.map((s: string) => vector(String(s))) }); }
+    // Claude's Messages API, for Find's conversation (finder.ts): search with the person's words, then show what came back.
+    if (path === "/v1/messages") {
+      const msgs: any[] = body.messages ?? [];
+      const results = msgs.flatMap((m) => Array.isArray(m.content) ? m.content.filter((c: any) => c.type === "tool_result") : []);
+      const last = msgs[msgs.length - 1];
+      const fresh = typeof last?.content === "string"; // a new question from the person
+      const usage = { input_tokens: 10, output_tokens: 10 };
+      if (fresh) return Response.json({ role: "assistant", stop_reason: "tool_use", usage, content: [{ type: "text", text: "" }, { type: "tool_use", id: `t${msgs.length}`, name: "search_library", input: { query: last.content } }] });
+      const text = String(results[results.length - 1]?.content ?? "");
+      const ids = [...text.matchAll(/^- \[([^\]]+)\]/gm)].map((m) => m[1]).slice(0, 3);
+      return Response.json({ role: "assistant", stop_reason: "tool_use", usage, content: [{ type: "tool_use", id: `s${msgs.length}`, name: "show_results", input: { answer: ids.length ? `Found ${ids.length} that fit.` : "Nothing in your library matches that yet.", items: ids.map((id) => ({ id, why: "It matches what you asked for." })) } }] });
+    }
     if (path === "/api/tags" || path === "/") return Response.json({ models: [{ name: "qwen3:8b" }, { name: "gemma3:4b" }, { name: "nomic-embed-text" }] });
     return new Response("not found", { status: 404 });
   },
