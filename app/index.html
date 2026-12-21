@@ -1317,22 +1317,25 @@ function wireDock(root, onPick, onDrop = null) {
 // A project opens as a board that fills the screen: the panel you clicked grows into it. Everything saved for the
 // project sits in buckets by kind; the topics the librarian formed narrow every bucket at once.
 const isMeeting = (it) => it.kind === 'meeting' || (it.tags || []).includes('meeting');
+// An AI chat (Claude, ChatGPT, Grok Bot) saved as context for agents: its own section (Max, 20 Dec).
+const isChat = (it) => (it.tags || []).includes('ai-chat') && !isMeeting(it);
 const inBucket = (k, it) => k.kinds.includes(it.kind) && !(k.not && k.not(it)) && (!k.only || k.only(it));
 const BUCKETS = [
   // Voice notes and meetings each have their own section (Max, 16 Dec): a meeting is a recording tagged "meeting".
   { id: 'voice', name: 'Voice notes', one: 'voice note', kinds: ['voice'], not: it => isMeeting(it) },
   { id: 'meetings', name: 'Meetings', one: 'meeting', kinds: ['meeting', 'voice', 'document', 'note'], only: it => isMeeting(it) },
-  { id: 'notes', name: 'Notes', one: 'note', kinds: ['note'] },
-  { id: 'documents', name: 'Documents', one: 'document', kinds: ['document'] },
+  { id: 'chats', name: 'AI chats', many: 'AI chats', one: 'AI chat', kinds: ['document', 'note', 'other'], only: it => isChat(it) },
+  { id: 'notes', name: 'Notes', one: 'note', kinds: ['note'], not: it => isChat(it) },
+  { id: 'documents', name: 'Documents', one: 'document', kinds: ['document'], not: it => isChat(it) },
   { id: 'pictures', name: 'Pictures', one: 'picture', kinds: ['image', 'video'] },
   { id: 'links', name: 'Links', one: 'link', kinds: ['link'] },
 ];
-const sectionOf = (it) => (isMeeting(it) && !['image', 'video', 'link'].includes(it.kind) ? 'meetings' : BUCKETS.find(k => k.id !== 'meetings' && inBucket(k, it))?.id) || 'notes';
+const sectionOf = (it) => (isMeeting(it) && !['image', 'video', 'link'].includes(it.kind) ? 'meetings' : isChat(it) && !['image', 'video', 'link'].includes(it.kind) ? 'chats' : BUCKETS.find(k => k.id !== 'meetings' && inBucket(k, it))?.id) || 'notes';
 // Where a save sits right now, for Clarify (Max, 16 Dec): "True Nature › True Nature Media · Voice notes", or "Not in any project · Notes".
 function whereNow(w) {
   if (!w) return '';
   if (w.pending) return 'Not filed yet: it waits on this answer';
-  const sec = BUCKETS.find(k => k.id === sectionOf({ kind: w.kind, tags: w.meeting ? ['meeting'] : [] }))?.name || 'Notes';
+  const sec = BUCKETS.find(k => k.id === sectionOf({ kind: w.kind, tags: w.meeting ? ['meeting'] : w.chat ? ['ai-chat'] : [] }))?.name || 'Notes';
   return `${w.p || 'Not in any project'} · ${sec}`;
 }
 const whereLine = (w, cls = 'cwhere') => { const t = whereNow(w); if (!t) return ''; const [a, b] = t.split(' · '); return `<span class="${cls}">Now in <b>${esc(a)}</b>${b ? ` <span>· ${esc(b)}</span>` : ''}</span>`; };
@@ -1459,7 +1462,7 @@ async function openProject(id, team = false, fromEl = null, topic = null, who = 
   const home = sectionOf;
   const buckets = BUCKETS.map(k => ({ ...k, items: pool.filter(it => home(it) === k.id) })).filter(k => k.items.length);
   const cols = buckets.map(k => k.id === 'pictures' ? 'minmax(0,1.618fr)' : 'minmax(0,1fr)').join(' ');
-  const summary = buckets.map(k => `${k.items.length} ${k.items.length === 1 ? k.one : k.name.toLowerCase()}`).join(' · ');
+  const summary = buckets.map(k => `${k.items.length} ${k.items.length === 1 ? k.one : k.many || k.name.toLowerCase()}`).join(' · ');
   el.querySelector('.bd-top').innerHTML = `<button class="bd-close" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
     <div class="bd-title"><h2>${esc(d.project.name)}</h2><span>${esc(summary || 'Nothing saved here yet')}</span></div>
     <div class="bd-actions" role="group" aria-label="Project">${team ? `${teamMember ? '<button id="pviz">Create</button>' : ''}<button id="pcopy">Copy for Claude</button>` : `<button id="pshare" aria-pressed="false">Share</button><button id="pcreate" aria-pressed="false">Create</button><button id="premind" aria-pressed="false">Remind</button>`}</div>`;

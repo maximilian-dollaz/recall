@@ -27,6 +27,7 @@ const inner: import("../app/mcp.ts").Inner = async (path, init = {}) => {
   calls.push({ path, method: init.method ?? "GET", json: init.json, form: init.form });
   if (path.startsWith("/api/search")) return { status: 200, body: { results: [{ id: "meetings/workshop", title: "Workshop", snippet: "three hours", local: false }, { id: "vault:1", title: "private", local: true }] } };
   if (path.startsWith("/api/item")) return { status: 200, body: { title: "Workshop", tags: ["meeting"], markdown: transcript } };
+  if (path.startsWith("/api/chats/recent")) return { status: 200, body: { chats: [{ id: "notes/meta-learning", title: "Meta learning framework", with: "Claude", date: "2026-12-01", what_mattered: "- I learn by teaching" }] } };
   if (path.startsWith("/api/meetings/recent")) return { status: 200, body: { meetings: [{ id: "meetings/workshop", title: "Workshop", date: "2026-12-02", with: "Host, Pat, Lee" }] } };
   if (path.startsWith("/api/team/search") && path.includes("nobody")) return { status: 403, body: { error: "not on the team board" } };
   if (path.startsWith("/api/team/search")) return { status: 200, body: { results: [{ id: "pat:projects/sync", title: "Weekly sync", by: "Pat", line: "launch order" }] } };
@@ -67,7 +68,7 @@ test("the MCP handshake: initialize, list tools, call one", async () => {
   const init = await (await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } })).json();
   expect(init.result.serverInfo.name).toBe("recall");
   const list = await (await post({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })).json();
-  expect(list.result.tools.map((t: any) => t.name)).toEqual(["search_recall", "read_item", "recent_meetings", "search_company", "read_company_item", "company_meetings", "save_to_recall", "waiting_on_me", "start_agent", "answer_agent"]);
+  expect(list.result.tools.map((t: any) => t.name)).toEqual(["search_recall", "read_item", "catch_up", "recent_meetings", "search_company", "read_company_item", "company_meetings", "save_to_recall", "waiting_on_me", "start_agent", "answer_agent"]);
   const call = await (await post({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "recent_meetings", arguments: { limit: 5 } } })).json();
   expect(JSON.parse(call.result.content[0].text)[0].id).toBe("meetings/workshop");
 });
@@ -114,4 +115,20 @@ test("a pasted meeting is sent as a meeting: title, date and app ride along with
   calls.length = 0;
   await mcp.callTool("save_to_recall", { note: "Just a note" }, inner);
   expect(calls.find((c) => c.path === "/api/save")!.form!.get("meeting")).toBe(null);
+});
+
+test("an AI chat is saved private with its app, title and day; catch_up returns what mattered", async () => {
+  calls.length = 0;
+  const body = "## What mattered\n- I learn by teaching\n\n**Me:** hi\n\n**Claude:** hello";
+  out(await mcp.callTool("save_to_recall", { note: "My meta learning chat", content: body, chat: { app: "Claude", title: "Meta learning framework", date: "2026-12-01" } }, inner));
+  const f = calls.find((c) => c.path === "/api/save")!.form!;
+  expect(f.get("chat")).toBe("1"); expect(f.get("chat_app")).toBe("Claude"); expect(f.get("title")).toBe("Meta learning framework"); expect(f.get("date")).toBe("2026-12-01");
+  expect(f.get("meeting")).toBe(null);
+  // A meeting wins over a chat flag (it has its own path); a chat with no app is credited to the calling agent.
+  calls.length = 0;
+  out(await mcp.callTool("save_to_recall", { note: "x", chat: { app: "" } }, inner, "ChatGPT"));
+  expect(calls.find((c) => c.path === "/api/save")!.form!.get("chat_app")).toBe("ChatGPT");
+  const caught = out(await mcp.callTool("catch_up", { limit: 3 }, inner));
+  expect(caught[0]).toMatchObject({ title: "Meta learning framework", with: "Claude", what_mattered: "- I learn by teaching" });
+  expect(calls.some((c) => c.path === "/api/chats/recent?limit=3")).toBe(true);
 });
