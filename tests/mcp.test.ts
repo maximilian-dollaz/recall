@@ -49,6 +49,14 @@ test("search hides private (vault) items; read_item comes in parts", async () =>
   expect((await mcp.callTool("read_item", { id: "vault:1" }, inner) as any).isError).toBe(true);
 });
 
+test("every result links to open it in Recall", async () => {
+  mcp.usePublicUrl("https://recall.example.com/");
+  try {
+    expect(out(await mcp.callTool("search_recall", { query: "workshop" }, inner))[0].open_in_recall).toBe("https://recall.example.com/?item=meetings%2Fworkshop");
+    expect(out(await mcp.callTool("read_item", { id: "meetings/workshop" }, inner)).open_in_recall).toBe("https://recall.example.com/?item=meetings%2Fworkshop");
+  } finally { mcp.usePublicUrl(""); }
+});
+
 test("save, start and answer go through the inner API as the person; waiting_on_me shows only open runs", async () => {
   const saved = out(await mcp.callTool("save_to_recall", { note: "Decision: Pat reviews the landing page", url: "https://example.com" }, inner));
   expect(saved).toMatchObject({ saved: true, id: "pending:2026-12-02-abc" });

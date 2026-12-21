@@ -11,7 +11,7 @@ import * as usage from "./usage.ts";
 
 const KEY = process.env.ANTHROPIC_API_KEY ?? "";
 const API = process.env.FINDER_API_URL ?? "https://api.anthropic.com"; // the QA twin points this at qa/fake-model.ts
-export const FINDER_MODEL = process.env.FINDER_MODEL ?? "claude-opus-5-5";
+export const FINDER_MODEL = process.env.FINDER_MODEL ?? "claude-haiku-5-5";
 const EFFORT = process.env.FINDER_EFFORT ?? "low"; // quick turns; raise if answers need more digging
 const MAX_STEPS = 8;
 

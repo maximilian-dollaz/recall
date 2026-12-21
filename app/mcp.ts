@@ -69,8 +69,13 @@ export type Inner = (path: string, init?: { method?: string; json?: unknown; for
 const PART = 30_000; // characters of an item per read: a 3-hour meeting comes back in a few parts
 const str = (v: unknown, max = 4000) => String(v ?? "").trim().slice(0, max);
 
+// Where the person's Recall lives, so every result can carry a link that opens it there.
+let base = "";
+export function usePublicUrl(url: string) { base = url.replace(/\/+$/, ""); }
+const openLink = (id: string) => base && id && !id.startsWith("vault:") ? { open_in_recall: `${base}/?item=${encodeURIComponent(id)}` } : {};
+
 const TOOLS = [
-  { name: "search_recall", description: "Search the person's Recall library (notes, photos, links, documents, meetings) by meaning and words. Returns ids, titles and a line each. Read one in full with read_item.",
+  { name: "search_recall", description: "Search the person's Recall library (notes, photos, links, documents, meetings) by meaning and words. Returns ids, titles, a line each and an open_in_recall link. Read one in full with read_item. When you show results to the person, give each its open_in_recall link so they can open it in Recall.",
     inputSchema: { type: "object", properties: { query: { type: "string", description: "What to look for, in plain words." } }, required: ["query"] }, annotations: { readOnlyHint: true } },
   { name: "read_item", description: "Read one item in full: its title, project, tags, and the whole text (a meeting's notes and transcript). Long items come in parts; pass the next_offset you got back to read on.",
     inputSchema: { type: "object", properties: { id: { type: "string", description: "The id from search_recall or recent_meetings." }, offset: { type: "number", description: "Where to start reading (characters). Leave out for the start." } }, required: ["id"] }, annotations: { readOnlyHint: true } },
@@ -109,7 +114,7 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
       const q = str(args.query, 300); if (!q) return text("Say what to look for.", true);
       const r = await inner(`/api/search?q=${encodeURIComponent(q)}`);
       if (r.status !== 200) return text(`Search failed (${r.status}).`, true);
-      const rows = (r.body?.results ?? []).filter((x: any) => !x.local).slice(0, 15).map((x: any) => ({ id: x.id, title: x.title, line: x.snippet, saved: x.saved, by: x.by }));
+      const rows = (r.body?.results ?? []).filter((x: any) => !x.local).slice(0, 15).map((x: any) => ({ id: x.id, title: x.title, line: x.snippet, saved: x.saved, by: x.by, ...openLink(x.id) }));
       return text(rows.length ? rows : "Nothing in Recall matches that.");
     }
     case "read_item": {
@@ -118,7 +123,7 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
       if (r.status !== 200 || !r.body) return text("No item with that id.", true);
       const all = String(r.body.markdown ?? ""); const from = Math.max(0, Math.floor(Number(args.offset) || 0));
       const part = all.slice(from, from + PART); const next = from + PART < all.length ? from + PART : undefined;
-      return text({ id, title: r.body.title, project: r.body.project, tags: r.body.tags, url: r.body.url || undefined, of: r.body.from, length: all.length, offset: from, ...(next ? { next_offset: next } : {}), text: part });
+      return text({ id, title: r.body.title, project: r.body.project, tags: r.body.tags, url: r.body.url || undefined, ...openLink(id), of: r.body.from, length: all.length, offset: from, ...(next ? { next_offset: next } : {}), text: part });
     }
     case "recent_meetings": {
       const n = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 10)));
@@ -193,7 +198,7 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
 }
 
 // What every connected app is told (Claude reads this): Recall is the person's memory, and finished work gets offered a home.
-export const INSTRUCTIONS = `Recall is this person's memory: everything they saved, and every meeting they recorded. Search it before asking them something it may already hold.
+export const INSTRUCTIONS = `Recall is this person's memory: everything they saved, and every meeting they recorded. Search it before asking them something it may already hold. When you show what you found, give each item's open_in_recall link so they can open it in Recall.
 When they paste a meeting's transcript or notes and ask to save it, call save_to_recall with the whole text in content and meeting set (its title, date and app), so it is filed as a meeting.
 If they're on a company team, the Company Brain is the team's shared memory: everyone's meetings and what they chose to share. Use search_company, read_company_item and company_meetings for anything about the team, the company or what others are working on. It is read-only.
 When you finish something they may want to keep (an artifact, a document, a plan, a decision, a useful piece of code or research), ask once in a short line at the end: "Save this to Recall?" Don't ask again for the same thing, and don't ask for small talk or quick answers. On yes, call save_to_recall with the whole piece of work in content (word for word, never a summary), a title, and a one-line note on what it is and what it's for. Recall files it into the right project by itself, so don't ask where it should go.

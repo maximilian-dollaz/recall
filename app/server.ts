@@ -1103,6 +1103,7 @@ const guidePage = (req: Request) => page(req, "guide.html");
 /** GET /my-shortcut: this person's own "Share to Recall", with a fresh phone key built in, signed so an iPhone can add it. */
 const PUBLIC_URL = TWIN && !Bun.env.RECALL_PUBLIC_URL ? `http://127.0.0.1:${PORTS.door}` : CONFIG_URL;
 meetings.usePublicUrl(PUBLIC_URL);
+mcp.usePublicUrl(PUBLIC_URL);
 // The shortcut buttons are links: a person who taps one gets a page in plain words, not raw JSON (found by the QA suite).
 const shortcutTrouble = (req: Request, status: number) => /text\/html/.test(req.headers.get("accept") ?? "")
   ? doorPage("Shortcut not ready", "The shortcut couldn't be made just now. Go back and try again in a minute.", status)
