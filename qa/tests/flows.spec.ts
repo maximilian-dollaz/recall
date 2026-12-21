@@ -238,6 +238,26 @@ test.describe("Find", () => {
     await expect(page.locator("#browse")).toBeVisible();
   });
 
+  test("Find is one continuous chat: \"Not it, keep looking\" asks again, and the 7th question still works", async ({ page, problems }, info) => {
+    await seed(page, "Moonlight swim notes for Fitness at the lake");
+    await page.goto("/"); await openTab(page, "find");
+    for (let i = 1; i <= 6; i++) {
+      await page.locator("#q").fill(`moonlight swim ${i}`); await page.keyboard.press("Enter");
+      await expect(page.locator("#convo .cv-me")).toHaveCount(i, { timeout: 15_000 });
+      await expect(page.locator("#convo .cv-me").first()).not.toContainText(/Ask something to find|couldn/i);
+      await expect(page.locator("#convo .cv-you").first()).toHaveText(`moonlight swim ${i}`); // the newest exchange is first, under the bar
+    }
+    await expect(page.locator("#q")).toBeInViewport(); // after an answer the bar is in view, with the newest answer under it
+    const [bar, newest] = await Promise.all([page.locator("#q").boundingBox(), page.locator("#convo .cv-you").first().boundingBox()]);
+    expect(newest!.y).toBeGreaterThan(bar!.y); // bar on top, conversation under it
+    await page.getByRole("button", { name: "Not it, keep looking" }).click();
+    await expect(page.locator("#convo .cv-you").first()).toContainText(/keep looking/i);
+    await expect(page.locator("#convo .cv-me")).toHaveCount(7, { timeout: 15_000 });
+    await expect(page.locator("#convo .cv-me").first()).not.toContainText(/Ask something to find|couldn/i);
+    await expect(page.locator("[data-keep]")).toHaveCount(1); // only under the newest answer
+    await checkScreen(page, info, "Find: a long conversation");
+  });
+
   test("Copy for AI copies the whole item as text", async ({ page, context, problems, browserName }) => {
     test.skip(browserName === "webkit", "WebKit has no clipboard permission to grant");
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);

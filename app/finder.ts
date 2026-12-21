@@ -34,6 +34,8 @@ How to search:
 - Read an item when you need to be sure it fits or to quote what it says. Don't guess what an item says from its title.
 - Browse a project when the question is about one.
 - Follow-ups refine the same hunt: "the other one", "only meetings", "older" refer to what you showed before.
+- It's one continuous hunt. When they say it's not what they meant ("not that", "keep looking", "something else", "no, the one where…"), don't show those items again: think about what they likely mean instead, search new words, read candidates, look in other projects or kinds, and show only new finds. If you've truly run out, say what you tried and ask one short question that would help.
+- Never comment on or correct your earlier replies; just answer the newest ask.
 
 When you have it, call show_results once: a short answer in plain words (one to four sentences, quote their own words when that helps), then the items, best first, each with one line on why it fits. Show only items you actually found with the tools, by their exact id. If nothing fits, say so plainly and suggest what they could try; show_results with no items.`;
 
@@ -73,6 +75,18 @@ export function typedShow(t: string): { answer: string; items: { id: string; why
 }
 const RESULT_SCHEMA = { type: "object", properties: { answer: { type: "string" }, items: { type: "array", items: { type: "object", properties: { id: { type: "string" }, why: { type: "string" } }, required: ["id", "why"], additionalProperties: false } } }, required: ["answer", "items"], additionalProperties: false };
 
+// The whole conversation goes to Claude, so "keep looking" knows everything already said and shown. A very long one
+// keeps its first question (what they were after) and the latest turns.
+const KEEP = 40;
+export function keepThread(turns: Turn[]): { role: "user" | "assistant"; content: string }[] {
+  const all = turns.map((t) => ({ role: t.role, content: t.content }));
+  if (all.length <= KEEP) return all;
+  let tail = all.slice(-KEEP); while (tail.length && tail[0].role !== "user") tail = tail.slice(1);
+  const first = all.find((t) => t.role === "user");
+  if (first && tail[0]) tail[0] = { role: "user", content: `(This search began with: "${first.content.slice(0, 500)}")\n\n${tail[0].content}` };
+  return tail;
+}
+
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + `\n[… ${s.length - n} more characters]` : s);
 
 /** One conversational find. `say` gets progress steps and the final result as they happen. */
@@ -80,8 +94,8 @@ export async function converse(turns: Turn[], deps: Deps, say: (e: Event) => voi
   if (!KEY && !process.env.FINDER_API_URL) return say({ error: "Find needs a Claude key on this Recall." });
   const seen = new Map<string, Hit>(); // everything the tools returned, by id: what may be shown
   const remember = (h: Hit) => { if (!h.local && !seen.has(h.id)) seen.set(h.id, h); };
-  const messages: any[] = turns.slice(-12).map((t) => ({ role: t.role, content: t.content }));
-  if (!messages.length || messages[0].role !== "user") return say({ error: "Ask something to find." });
+  const messages: any[] = keepThread(turns);
+  if (!messages.length || messages[0].role !== "user" || messages.at(-1).role !== "user") return say({ error: "Ask something to find." });
 
   const run = async (name: string, input: any): Promise<string> => {
     if (name === "search_library") {

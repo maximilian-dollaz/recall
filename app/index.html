@@ -437,7 +437,7 @@
   #convo { display:grid; gap:13px; margin-bottom:13px }
   .cv-head { display:flex; justify-content:space-between; align-items:center; gap:8px }
   .cv-head b { font-size:.85rem; color:var(--muted); font-weight:600; letter-spacing:.05em; text-transform:uppercase }
-  .cv-new { font:inherit; font-size:.9rem; min-height:36px; padding:0 13px; border-radius:999px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer }
+  .cv-new, .cv-keep { font:inherit; font-size:.9rem; min-height:36px; padding:0 13px; border-radius:999px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer }
   .cv-you { justify-self:end; max-width:85%; padding:8px 13px; border-radius:13px 13px 3px 13px; background:var(--accent-soft); color:var(--fg); white-space:pre-wrap; overflow-wrap:anywhere }
   .cv-me { display:grid; gap:8px }
   .cv-answer { line-height:1.55 } .cv-answer p { margin:0 0 8px } .cv-answer p:last-child { margin:0 }
@@ -457,6 +457,10 @@
   .cv-all { display:flex; gap:8px; flex-wrap:wrap }
   .cv-all button { font:inherit; font-size:.9rem; min-height:36px; padding:0 13px; border-radius:999px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer }
   #find.talking #q { margin-top:0 }
+  /* while talking, the bar stays at the top and the newest exchange sits right under it (Max, 21 Dec 2026) */
+  #find.talking #convo { margin-top:13px }
+  .cv-pair { display:grid; gap:13px } .cv-pair + .cv-pair { padding-top:13px; border-top:1px solid var(--line) }
+  .cv-more { display:flex; flex-wrap:wrap; gap:8px }
 </style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -582,8 +586,8 @@
   </section>
 
   <section id="find" class="card" hidden>
-    <div id="convo" hidden></div>
     <textarea id="q" rows="1" placeholder="Ask for anything you saved…" autocomplete="off" enterkeyhint="search"></textarea>
+    <div id="convo" hidden></div>
     <div id="recentbar" hidden></div>
     <div id="results"></div>
     <div id="browse"></div>
@@ -958,17 +962,27 @@ const KIND_WORD = { image: 'Photo', document: 'Document', voice: 'Voice note', n
 function endConvo() { convo.turns = []; convo.shown = []; convo.run++; convo.busy = false; const c = $('#convo'); c.innerHTML = ''; c.hidden = true; $('#find').classList.remove('talking'); qbox.placeholder = "Ask for anything you saved…"; }
 function convoHtml() {
   const parts = ['<div class="cv-head"><b>Find</b><button class="cv-new" type="button">New search</button></div>'];
+  // one exchange = your words + its answer; the newest exchange comes first, right under the bar
+  const pairs = []; let cur = null;
   convo.turns.forEach((t, i) => {
-    if (t.role === 'user') { parts.push(`<div class="cv-you">${esc(t.content)}</div>`); return; }
+    if (t.role === 'user' || !cur) { cur = []; pairs.push(cur); }
+    if (t.role === 'user') { cur.push(`<div class="cv-you">${esc(t.content)}</div>`); return; }
     const items = convo.shown[i] || [];
-    parts.push(`<div class="cv-me" data-turn="${i}">${t.error ? `<p class="cv-err">${esc(t.error)} <button class="linkbtn cv-retry" type="button">Try again</button></p>` : `<div class="cv-answer">${md(t.answer || '')}</div>`}${items.length ? `<div class="cv-items">${items.map(it => `<div class="cv-it" data-id="${esc(it.id)}"><button class="cv-pic" type="button" data-open aria-label="Open ${esc(it.title)}">${it.thumb ? `<img src="${myThumb(it.thumb)}" alt="" loading="lazy">` : (KIND_ICON[it.kind] || '·')}</button><button class="cv-t" type="button" data-open><b>${esc(it.title)}</b><span>${esc([it.why || caption(it.snippet), KIND_WORD[it.kind], it.saved ? plainDate(it.saved) : ''].filter(Boolean).join(' · '))}</span></button><div class="cv-acts"><button type="button" data-open>Open</button><button type="button" data-send>Send</button><button type="button" data-copy>Copy for AI</button></div></div>`).join('')}</div>${items.length > 1 ? `<div class="cv-all"><button type="button" data-copyall>Copy all ${items.length} for AI</button></div>` : ''}` : ''}</div>`);
+    cur.push(meHtml(t, i, items));
   });
-  if (convo.busy) parts.push(`<p class="cv-step" role="status">${esc(convo.step || 'Looking')}…</p>`);
+  const lastT = convo.turns[convo.turns.length - 1];
+  if (convo.busy && cur) cur.push(`<p class="cv-step" role="status">${esc(convo.step || 'Looking')}…</p>`);
+  else if (lastT?.role === 'assistant' && !lastT.error && cur) cur.push('<div class="cv-more"><button class="cv-keep" type="button" data-keep>Not it, keep looking</button></div>');
+  pairs.reverse().forEach(p => parts.push(`<div class="cv-pair">${p.join('')}</div>`));
   return parts.join('');
+}
+function meHtml(t, i, items) { // one answer from Find and the items it showed
+  return (`<div class="cv-me" data-turn="${i}">${t.error ? `<p class="cv-err">${esc(t.error)} <button class="linkbtn cv-retry" type="button">Try again</button></p>` : `<div class="cv-answer">${md(t.answer || '')}</div>`}${items.length ? `<div class="cv-items">${items.map(it => `<div class="cv-it" data-id="${esc(it.id)}"><button class="cv-pic" type="button" data-open aria-label="Open ${esc(it.title)}">${it.thumb ? `<img src="${myThumb(it.thumb)}" alt="" loading="lazy">` : (KIND_ICON[it.kind] || '·')}</button><button class="cv-t" type="button" data-open><b>${esc(it.title)}</b><span>${esc([it.why || caption(it.snippet), KIND_WORD[it.kind], it.saved ? plainDate(it.saved) : ''].filter(Boolean).join(' · '))}</span></button><div class="cv-acts"><button type="button" data-open>Open</button><button type="button" data-send>Send</button><button type="button" data-copy>Copy for AI</button></div></div>`).join('')}</div>${items.length > 1 ? `<div class="cv-all"><button type="button" data-copyall>Copy all ${items.length} for AI</button></div>` : ''}` : ''}</div>`);
 }
 function drawConvo() {
   const c = $('#convo'); c.hidden = false; qbox.hidden = false; $('#find').classList.add('talking'); $('#browse').hidden = true; $('#results').innerHTML = ''; hideRecent();
   c.innerHTML = convoHtml();
+  c.querySelectorAll('[data-keep]').forEach(b => b.onclick = () => askFind('Not it. Keep looking: show me different things.'));
   c.querySelector('.cv-new').onclick = () => { endConvo(); qbox.value = ''; grow(); loadShelves(); qbox.focus(); };
   c.querySelectorAll('.cv-retry').forEach(b => b.onclick = () => { const i = +b.closest('.cv-me').dataset.turn; const q = convo.turns[i - 1]?.content; convo.turns.splice(i - 1); convo.shown.splice(i - 1); if (q) askFind(q); });
   c.querySelectorAll('.cv-it').forEach(row => {
@@ -1014,7 +1028,7 @@ async function askFind(q) {
   if (convo.busy) return;
   const run = ++convo.run; convo.busy = true; convo.step = 'Thinking where to look';
   convo.turns.push({ role: 'user', content: q }); convo.shown.push(null);
-  qbox.value = ''; grow(); qbox.placeholder = 'Ask a follow-up, or narrow it down…';
+  qbox.value = ''; grow(); qbox.placeholder = 'Keep talking: narrow it, or say what it isn’t…';
   drawConvo();
   const at = convo.turns.length; // where the answer goes
   const body = { turns: convo.turns.map(t => ({ role: t.role, content: t.role === 'user' ? t.content : t.memo || t.answer || '' })).filter(t => t.content) };
@@ -1047,7 +1061,8 @@ async function askFind(q) {
   // an assistant turn that failed is left out of what Claude sees (no content), so the next ask still alternates
   convo.turns = convo.turns.filter((t, i, a) => !(t.role === 'assistant' && t.error && i < a.length - 1));
   drawConvo();
-  const me = [...$('#convo').querySelectorAll('.cv-me')].pop(); if (me && at) me.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (at) qbox.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); // the newest answer is right under the bar
+  if (matchMedia('(hover:hover)').matches && document.activeElement !== qbox) qbox.focus({ preventScroll: true }); // on a computer, just keep typing
 }
 async function loadIndex() {
   try { indexRows = (await (await fetch('/api/index')).json()).items; } catch { indexRows = []; }

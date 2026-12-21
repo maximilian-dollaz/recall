@@ -106,3 +106,13 @@ test("if that JSON ask fails too, a plain line and what it found, no markup", as
     expect(done.answer).not.toContain("<"); expect(done.items.map((i: any) => i.id)).toEqual(["notes/oats"]);
   } finally { s.restore(); }
 });
+
+test("a long conversation keeps its first question and the latest turns, starting with the person", () => {
+  const turns: any[] = [];
+  for (let i = 0; i < 30; i++) turns.push({ role: "user", content: `q${i}` }, { role: "assistant", content: `a${i}` });
+  turns.push({ role: "user", content: "keep looking" });
+  const kept = finder.keepThread(turns);
+  expect(kept[0].role).toBe("user"); expect(kept[0].content).toContain('began with: "q0"'); expect(kept.at(-1)!.content).toBe("keep looking");
+  expect(kept.length).toBeLessThanOrEqual(40);
+  for (let i = 1; i < kept.length; i++) expect(kept[i].role).not.toBe(kept[i - 1].role);
+});
