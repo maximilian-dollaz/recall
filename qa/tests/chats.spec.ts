@@ -6,7 +6,7 @@ test("an AI chat lands in its project's AI chats section, private, and catch-up 
   const title = `Morning training plan chat ${stamp()}`;
   const chat = `## What mattered\n- I train best before sunrise\n- Claude: rest days are part of the plan\n\n**Me:** How should I plan my training for Fitness?\n\n**Claude:** Start with three mornings a week.\n`;
   const r = await page.request.post("/api/save", { multipart: {
-    notes: "My training chat, for Fitness", chat: "1", chat_app: "Claude", title,
+    notes: "My training chat, for Fitness", chat: "1", chat_app: "Grok Bot", title,
     files: { name: `${title}.md`, mimeType: "text/markdown", buffer: Buffer.from(chat) } } });
   expect(r.ok()).toBe(true);
   await expect.poll(async () => (await (await page.request.get("/api/browse")).json()).pending, { timeout: 15_000 }).toBe(0);
@@ -15,8 +15,9 @@ test("an AI chat lands in its project's AI chats section, private, and catch-up 
   const recent = await (await page.request.get("/api/chats/recent?limit=5")).json();
   const mine = recent.chats.find((c: any) => c.title === title);
   expect(mine, "the chat is listed for catch-up").toBeTruthy();
-  expect(mine.with).toBe("Claude");
+  expect(mine.with).toBe("Grok Bot");
   expect(mine.what_mattered).toContain("I train best before sunrise");
+  expect(mine.what_mattered, "every point of What mattered, not just the first").toContain("rest days are part of the plan");
 
   await page.goto("/"); await openTab(page, "find");
   await page.getByRole("button", { name: "Fitness", exact: true }).click();

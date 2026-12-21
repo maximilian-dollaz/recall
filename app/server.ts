@@ -65,7 +65,7 @@ const json = (data: unknown, status = 400) => Response.json(data, { status });
 const recent = new Map<string, string[]>(); // per person: recent searches (for "when we work on X")
 
 // ── Pages ──────────────────────────────────────────────────────────────────
-function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why | "kept-out"; personal?: boolean; said_on?: string; thought?: string }) {
+function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why | "kept-out"; personal?: boolean; said_on?: string; thought?: string; chat_with?: string }) {
   const fm = [
     "---",
     `title: ${JSON.stringify(f.title)}`,
@@ -76,6 +76,7 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
     f.duplicate_of ? `duplicate_of: ${f.duplicate_of}` : null,
     f.company === "kept-out" ? "company: false\ncompany_why: rule" : f.company ? `company: true\ncompany_why: ${f.company}` : null, // the Company Brain switch (company.ts)
     f.personal ? "personal: true" : null, // only its owner sees it, whatever project it's in (board.ts)
+    f.chat_with ? `chat_with: ${JSON.stringify(f.chat_with)}` : null, // the AI an "AI chat" was with (Claude, ChatGPT, Grok Bot)
     `kind: ${f.kind}`,
     f.thought ? `thought: ${f.thought}` : null, // the kind of thought (thoughts.ts)
     `state: ${f.state ?? "idea"}`,
@@ -403,7 +404,7 @@ async function process(job: Job, person: Person) {
     // itself ("Save to Company Brain"), or a meeting (company.ts). The care rule already made distress private.
     const toCompany = job.company ? "hand" as const : job.personal ? undefined : company.decide({ notes, body: whole, meeting: !!job.source?.startsWith("meeting:"), title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
-    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
+    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought, chat_with: job.chat });
     // Apple Notes are the person's own thinking: in their library (Find and their own agents read it), never on the team
     // board by itself, even when sorted into a shared project. The note's own words ("save to Company Brain") or the
     // switch on the item still put it there.
@@ -828,9 +829,9 @@ async function recentChats(person: Person, limit: number) {
     const fm = c.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
     if (!/^tags:[\s\S]*?\bai-chat\b/m.test(fm) && !/\bai-chat\b/.test(fm)) return null;
     const text = c.replace(/^---[\s\S]*?\n---\n?/, "");
-    const mattered = text.match(/^#{1,4} *What mattered\b.*\n([\s\S]*?)(?=\n#{1,4} |\n\*\*Me:\*\*|$)/mi)?.[1]?.trim().slice(0, 2500);
+    const mattered = text.match(/^#{1,4} *What mattered\b.*\n([\s\S]*?)(?=\n#{1,4} |\n\*\*Me:\*\*|(?![\s\S]))/mi)?.[1]?.trim().slice(0, 2500);
     return { id: slug, title: fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^(["'])(.*)\1$/, "$2") || pg.title || slug,
-      with: text.match(/AI chat with ([^:.\n]+)/)?.[1]?.trim(), date: fm.match(/^said_on: *'?([\d-]+)/m)?.[1] ?? fm.match(/^saved: *'?([\d-]+)/m)?.[1] ?? "",
+      with: fm.match(/^chat_with: *"?([^"\n]*)"?$/m)?.[1]?.trim() || text.match(/AI chat with ([^:\n]+?)(?::|\.\s|\.?$)/m)?.[1]?.trim(), date: fm.match(/^said_on: *'?([\d-]+)/m)?.[1] ?? fm.match(/^saved: *'?([\d-]+)/m)?.[1] ?? "",
       project: fm.match(/^project: *(.*)$/m)?.[1]?.trim() || undefined, ...(mattered ? { what_mattered: mattered } : { summary: text.match(/^> (.+)$/m)?.[1] }) };
   }));
   return rows.filter(Boolean).sort((a: any, b: any) => String(b.date).localeCompare(String(a.date))).slice(0, limit);
