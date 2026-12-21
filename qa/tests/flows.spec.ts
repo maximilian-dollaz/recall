@@ -198,6 +198,16 @@ test.describe("Find", () => {
     await expect(page.locator("#browse h2").first()).toHaveText(/Book a dentist appointment/);
   });
 
+  test("a link from Claude (?item=) opens that item in Recall", async ({ page, problems }) => {
+    const note = `Moon garden plan for Fitness ${stamp()}`;
+    await seed(page, note);
+    const hit = (await (await page.request.get(`/api/search?q=${encodeURIComponent("moon garden")}`)).json()).results.find((r: any) => /Moon garden/i.test(r.title));
+    expect(hit?.id).toBeTruthy();
+    await page.goto(`/?item=${encodeURIComponent(hit.id)}`);
+    await expect(page.locator("#browse h2").first()).toHaveText(/Moon garden plan/);
+    await expect(page).toHaveURL(/\/$/); // the link is used once, then the address is clean
+  });
+
   test("a search with no match says so", async ({ page, problems }, info) => {
     await page.goto("/"); await openTab(page, "find");
     await page.locator("#q").fill("zzqxqzzv");
