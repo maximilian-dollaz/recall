@@ -834,10 +834,11 @@ async function recentChats(person: Person, limit: number) {
     const fm = c.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
     if (!/^tags:[\s\S]*?\bai-chat\b/m.test(fm) && !/\bai-chat\b/.test(fm)) return null;
     const text = c.replace(/^---[\s\S]*?\n---\n?/, "");
-    const mattered = text.match(/^#{1,4} *What mattered\b.*\n([\s\S]*?)(?=\n#{1,4} |\n\*\*Me:\*\*|(?![\s\S]))/mi)?.[1]?.trim().slice(0, 2500);
+    const section = (name: string, max: number) => text.match(new RegExp(`^#{1,4} *${name}\\b.*\\n([\\s\\S]*?)(?=\\n#{1,4} |\\n\\*\\*Me:\\*\\*|(?![\\s\\S]))`, "mi"))?.[1]?.trim().slice(0, max) || undefined;
+    const mattered = section("What mattered", 2500), went = section("How it went", 2000), gist = section("Summary", 800);
     return { id: slug, title: fm.match(/^title: *(.*)$/m)?.[1]?.replace(/^(["'])(.*)\1$/, "$2") || pg.title || slug,
       with: fm.match(/^chat_with: *"?([^"\n]*)"?$/m)?.[1]?.trim() || text.match(/AI chat with ([^:\n]+?)(?::|\.\s|\.?$)/m)?.[1]?.trim(), date: fm.match(/^said_on: *'?([\d-]+)/m)?.[1] ?? fm.match(/^saved: *'?([\d-]+)/m)?.[1] ?? "",
-      project: fm.match(/^project: *(.*)$/m)?.[1]?.trim() || undefined, ...(mattered ? { what_mattered: mattered } : { summary: text.match(/^> (.+)$/m)?.[1] }) };
+      project: fm.match(/^project: *(.*)$/m)?.[1]?.trim() || undefined, summary: gist ?? text.match(/^> (.+)$/m)?.[1], ...(mattered ? { what_mattered: mattered } : {}), ...(went ? { how_it_went: went } : {}) };
   }));
   return rows.filter(Boolean).sort((a: any, b: any) => String(b.date).localeCompare(String(a.date))).slice(0, limit);
 }

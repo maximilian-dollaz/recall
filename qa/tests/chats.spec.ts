@@ -4,7 +4,7 @@ import { test, expect, openTab, checkScreen, stamp } from "./qa";
 
 test("an AI chat lands in its project's AI chats section, private, and catch-up reads what mattered", async ({ page, problems }, info) => {
   const title = `Morning training plan chat ${stamp()}`;
-  const chat = `## What mattered\n- I train best before sunrise\n- Claude: rest days are part of the plan\n\n**Me:** How should I plan my training for Fitness?\n\n**Claude:** Start with three mornings a week.\n` +
+  const chat = `## Summary\nPlanning morning training.\n\n## What mattered\n- I train best before sunrise\n- Claude: rest days are part of the plan\n\n## How it went\n- Me: good pace, fewer options next time\n- Claude: I should ask one question at a time\n\n**Me:** How should I plan my training for Fitness?\n\n**Claude:** Start with three mornings a week.\n` +
     Array.from({ length: 12 }, (_, i) => `\n**Me:** And week ${i + 2}?\n\n**Claude:** Add a little more distance, and keep one easy day.\n`).join("");
   const r = await page.request.post("/api/save", { multipart: {
     notes: "My training chat, for Fitness", chat: "1", chat_app: "Grok Bot", title,
@@ -19,6 +19,9 @@ test("an AI chat lands in its project's AI chats section, private, and catch-up 
   expect(mine.with).toBe("Grok Bot");
   expect(mine.what_mattered).toContain("I train best before sunrise");
   expect(mine.what_mattered, "every point of What mattered, not just the first").toContain("rest days are part of the plan");
+  expect(mine.what_mattered).not.toContain("How it went");
+  expect(mine.how_it_went, "the review comes back to agents").toContain("ask one question at a time");
+  expect(mine.summary).toBe("Planning morning training.");
 
   await page.goto("/"); await openTab(page, "find");
   await page.getByRole("button", { name: "Fitness", exact: true }).click();

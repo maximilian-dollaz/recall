@@ -27,7 +27,7 @@ const inner: import("../app/mcp.ts").Inner = async (path, init = {}) => {
   calls.push({ path, method: init.method ?? "GET", json: init.json, form: init.form });
   if (path.startsWith("/api/search")) return { status: 200, body: { results: [{ id: "meetings/workshop", title: "Workshop", snippet: "three hours", local: false }, { id: "vault:1", title: "private", local: true }] } };
   if (path.startsWith("/api/item")) return { status: 200, body: { title: "Workshop", tags: ["meeting"], markdown: transcript } };
-  if (path.startsWith("/api/chats/recent")) return { status: 200, body: { chats: [{ id: "notes/meta-learning", title: "Meta learning framework", with: "Claude", date: "2026-12-01", what_mattered: "- I learn by teaching" }] } };
+  if (path.startsWith("/api/chats/recent")) return { status: 200, body: { chats: [{ id: "notes/meta-learning", title: "Meta learning framework", with: "Claude", date: "2026-12-01", what_mattered: "- I learn by teaching", how_it_went: "- Ask one question at a time" }] } };
   if (path.startsWith("/api/meetings/recent")) return { status: 200, body: { meetings: [{ id: "meetings/workshop", title: "Workshop", date: "2026-12-02", with: "Host, Pat, Lee" }] } };
   if (path.startsWith("/api/team/search") && path.includes("nobody")) return { status: 403, body: { error: "not on the team board" } };
   if (path.startsWith("/api/team/search")) return { status: 200, body: { results: [{ id: "pat:projects/sync", title: "Weekly sync", by: "Pat", line: "launch order" }] } };
@@ -131,6 +131,6 @@ test("an AI chat is saved private with its app, title and day; catch_up returns 
   out(await mcp.callTool("save_to_recall", { note: "x", chat: { app: "" } }, inner, "ChatGPT"));
   expect(calls.find((c) => c.path === "/api/save")!.form!.get("chat_app")).toBe("ChatGPT");
   const caught = out(await mcp.callTool("catch_up", { limit: 3 }, inner));
-  expect(caught[0]).toMatchObject({ title: "Meta learning framework", with: "Claude", what_mattered: "- I learn by teaching" });
+  expect(caught[0]).toMatchObject({ title: "Meta learning framework", with: "Claude", what_mattered: "- I learn by teaching", how_it_went: "- Ask one question at a time" });
   expect(calls.some((c) => c.path === "/api/chats/recent?limit=3")).toBe(true);
 });
