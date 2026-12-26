@@ -16,7 +16,9 @@
 import { chat, onComputer } from "./librarian.ts";
 
 export type Action = { who: string; what: string; when?: string };
-export type Labels = { attendees: string[]; topics: string[]; decisions: string[]; actions: Action[]; nextStep?: string; speakers?: Record<string, string> };
+export type Labels = { attendees: string[]; topics: string[]; decisions: string[]; actions: Action[]; nextStep?: string; speakers?: Record<string, string>; talk?: Talk };
+/** Work, personal (health, relationships, family, personal money, self-reflection, a friend's chat) or a mix. */
+export type Talk = "work" | "personal" | "mixed";
 
 const clean = (s: unknown, max = 120) => String(s ?? "").replace(/\s+/g, " ").replace(/^[-*•\d.)\s]+/, "").trim().slice(0, max);
 const list = (v: unknown, max: number, len = 120) => [...new Set((Array.isArray(v) ? v : []).map((x) => clean(x, len)).filter(Boolean))].slice(0, max);
@@ -33,8 +35,9 @@ export function parse(raw: string): Labels | null {
     if (/^speaker\s*[a-z0-9]{1,3}$/i.test(label) && name && !/^speaker\b|unknown|unclear/i.test(name)) speakers[label] = name;
   }
   const nextStep = clean(j.next_step, 240);
+  const talk = (["work", "personal", "mixed"] as const).find((t) => t === String(j.talk ?? "").toLowerCase().trim());
   return { attendees: list(j.attendees, 12, 60), topics: list(j.topics, 5, 40).map((t) => t.toLowerCase()), decisions: list(j.decisions, 8, 200), actions,
-    ...(nextStep ? { nextStep } : {}), ...(Object.keys(speakers).length ? { speakers } : {}) };
+    ...(nextStep ? { nextStep } : {}), ...(Object.keys(speakers).length ? { speakers } : {}), ...(talk ? { talk } : {}) };
 }
 
 /** Read one meeting and label it. `known` are names the notetaker already gave (its "With:" line). Null when the
@@ -43,8 +46,9 @@ export async function labelMeeting(title: string, text: string, known: string[] 
   // A computer's model reads about 8k tokens: a shorter slice keeps the instructions in view.
   const body = text.replace(/\r\n?/g, "\n").replace(/^---\n[\s\S]*?\n---\n?/, "").slice(0, onComputer() ? 14_000 : 24_000);
   const prompt = `You label a meeting for a team's shared memory. Read it and answer with JSON only:
-{"attendees": [names of the people in the meeting], "topics": [3 to 5 short subjects, 1 to 3 words each, lowercase, reusable across meetings], "decisions": [what was agreed, one line each], "actions": [{"who": a name, "what": the task, "when": a date or time if one was said}], "next_step": "the one most important next step for the group, one line", "speakers": {"Speaker A": "the real name of the person behind that label"}}
+{"attendees": [names of the people in the meeting], "topics": [3 to 5 short subjects, 1 to 3 words each, lowercase, reusable across meetings], "decisions": [what was agreed, one line each], "actions": [{"who": a name, "what": the task, "when": a date or time if one was said}], "next_step": "the one most important next step for the group, one line", "speakers": {"Speaker A": "the real name of the person behind that label"}, "talk": "work" or "personal" or "mixed"}
 Rules: only what the meeting itself says. Use full names when the meeting gives them. No guesses: an empty list is fine. Speaker labels like "Speaker 2" are not names.
+For talk: "personal" when it is mainly private life (health, relationships, family, dating, personal money, self-reflection, a chat between friends), "work" when it is mainly about a business or project, "mixed" when both take real space.
 For speakers: name a label only when the meeting makes it clear (they introduce themselves, someone addresses them by name and they answer, or only one listed person fits). Leave out any label you are unsure of.${known.length ? `\nThe notetaker lists these people: ${known.join(", ")}.` : ""}${recorder ? `\nIt was recorded by ${recorder}, who was in it.` : ""}
 
 Meeting: ${title}

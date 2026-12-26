@@ -1,6 +1,6 @@
 // Company meetings (the True Nature side): the latest three on the company home, every meeting with who and what,
 // filters by person and subject, a long meeting, one with no labels yet and an empty one, in all four setups.
-import { test, expect, openTab, checkScreen } from "./qa";
+import { test, expect, openTab, checkScreen, stamp } from "./qa";
 
 const toCompany = async (page: any) => {
   await page.addInitScript(() => { try { localStorage.setItem("cl-space", "team"); } catch {} });
@@ -47,4 +47,32 @@ test("A very long meeting and one with no labels open cleanly from their project
   await page.locator(".bd-close").first().click();
   await openMeeting(page, "Fitness", "Fitness check-in");
   await checkScreen(page, info, "Meeting: no labels");
+});
+
+test("Unsure whether a meeting is the company's: Clarify asks, and Keep private answers it", async ({ page, problems }, info) => {
+  // Its own meeting each run (the setups share one library): True Nature named once, in passing.
+  const title = `Garden walk ${stamp()}`;
+  const r = await page.request.post("/api/save", { multipart: { notes: "We walked the beds by the fence and talked about the soil and the light in the afternoon. ".repeat(3) + "Someone said True Nature could host a picnic there.", meeting: "1", meeting_title: title, meeting_date: "2026-12-20", meeting_app: "Granola" } });
+  expect(r.ok()).toBe(true);
+  await expect.poll(async () => (await (await page.request.get("/api/browse")).json()).pending, { timeout: 15_000 }).toBe(0);
+  await page.goto("/"); await openTab(page, "cues");
+  const card = page.locator(".cue", { hasText: title }).first();
+  await expect(card).toContainText("Share it with the team?");
+  await expect(card.getByRole("button", { name: /Share with True Nature/ })).toBeVisible();
+  await checkScreen(page, info, "Clarify: share with the team?");
+  await card.getByRole("button", { name: /Keep private/ }).click();
+  await expect(page.locator(".cue", { hasText: title })).toHaveCount(0);
+});
+
+test("From each person: pick a person, see everything they brought into the company library, open one", async ({ page, problems }, info) => {
+  await toCompany(page);
+  const chip = page.locator('[data-person]').first(); await expect(chip).toBeVisible();
+  const name = (await chip.textContent())!.trim();
+  await chip.click();
+  await expect(page.locator("#browse h2").first()).toHaveText(`From ${name}`);
+  await expect(page.locator("#browse [data-pi]").first()).toBeVisible();
+  await checkScreen(page, info, "From one person");
+  await page.locator("#browse [data-pi]").first().click();
+  await page.locator("#back").click();
+  await expect(page.locator("#browse h2").first()).toHaveText(`From ${name}`);
 });

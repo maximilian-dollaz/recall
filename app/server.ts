@@ -66,7 +66,7 @@ const json = (data: unknown, status = 400) => Response.json(data, { status });
 const recent = new Map<string, string[]>(); // per person: recent searches (for "when we work on X")
 
 // ── Pages ──────────────────────────────────────────────────────────────────
-function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why | "kept-out"; personal?: boolean; said_on?: string; thought?: string }) {
+function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why | "kept-out" | "ask" | "personal"; personal?: boolean; said_on?: string; thought?: string }) {
   const fm = [
     "---",
     `title: ${JSON.stringify(f.title)}`,
@@ -75,7 +75,7 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
     f.project ? `project: ${f.project}` : null,
     f.batch ? `batch: ${f.batch}` : null,
     f.duplicate_of ? `duplicate_of: ${f.duplicate_of}` : null,
-    f.company === "kept-out" ? "company: false\ncompany_why: rule" : f.company ? `company: true\ncompany_why: ${f.company}` : null, // the Company Brain switch (company.ts)
+    f.company === "kept-out" ? "company: false\ncompany_why: rule" : f.company === "ask" ? "company: false\ncompany_why: ask" : f.company === "personal" ? "company: false\ncompany_why: personal" : f.company ? `company: true\ncompany_why: ${f.company}` : null, // the Company Brain switch (company.ts); "ask" waits in Clarify, private
     f.personal ? "personal: true" : null, // only its owner sees it, whatever project it's in (board.ts)
     `kind: ${f.kind}`,
     f.thought ? `thought: ${f.thought}` : null, // the kind of thought (thoughts.ts)
@@ -400,7 +400,7 @@ async function process(job: Job, person: Person) {
     // and the one next step. Who was there also decides whether the whole team gets it (two teammates in it).
     const meetingJob = !!job.source?.startsWith("meeting:");
     const lab = meetingJob && !care && !job.personal ? await labels.labelMeeting(finalTitle, `${notes}\n\n${whole}`, labels.named(whole), job.who || person.name) : null;
-    const toCompany = job.company ? "hand" as const : job.personal ? undefined : company.decide({ notes, body: whole, meeting: meetingJob, title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind, attendees: lab?.attendees ?? labels.named(whole) }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
+    const toCompany = job.company ? "hand" as const : job.personal ? undefined : company.decide({ notes, body: whole, meeting: meetingJob, title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind, attendees: lab?.attendees ?? labels.named(whole), talk: lab?.talk }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
     let md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
     if (lab) md = labels.withLabels(md, lab);
@@ -412,6 +412,10 @@ async function process(job: Job, person: Person) {
     for (const t of filing.tags) await gb.addTag(scope, slug, t).catch(() => {});
     if (project) await gb.addTag(scope, slug, `project:${project.id}`).catch(() => {});
     await gb.addTag(scope, slug, `shelf:${shelf.id}`).catch(() => {});
+    // Not sure it's the company's: private for now, and Clarify asks the person who saved it (company.ts meetingVerdict).
+    if (toCompany === "ask") await cues.add(person.dir, { kind: "share", item: slug, title: finalTitle, snippet: filing.summary,
+      question: lab?.attendees?.length && !/true ?nature/i.test(`${notes}\n${whole}`) ? `A meeting with ${lab.attendees.slice(0, 3).join(", ")} that never names True Nature. Share it with the team?` : "True Nature comes up only in passing here. Share it with the team?",
+      options: [{ id: "share", label: "Share with True Nature" }, { id: "private", label: "Keep private" }] });
     // A long doc, meeting or voice note: its pieces are pulled out after this, a part at a time.
     // Remind reads every new note, meeting and voice note with real text: lines worth living, and things to make real.
     // A typed note, or a voice note from the shortcut, keeps its words in the note itself, not the body: read both.
@@ -965,6 +969,9 @@ async function resolveCue(person: Person, id: string, option: string) {
       await addReminder(person.dir, { id: c.item, title: c.title, summary: c.snippet, local: c.item.startsWith("vault:"), saved: today(), due }); }
   } else if (c.kind === "duplicate") {
     if (option === "one") { const g = dupes.groupOf(person.dir, ROOT, c.item); if (g?.extras.length) { const r = await trash.deleteItems(person, g.extras, findDeps); return json({ ok: true, undo: r.undo, deleted: r.deleted }, 200); } }
+  } else if (c.kind === "share") {
+    // Share with the company library, or keep it private: the same switch as on the item, flipped by the answer.
+    if (option === "share" || option === "private") await setCompany(person, [c.item], option === "share");
   } else if (c.kind === "company") {
     await company.answer(c.item, option === "yes"); boards.invalidate();
   } else if (c.kind === "check") {

@@ -30,6 +30,7 @@ export type Rules = {
   phrases: string[];          // learned: words that send a save in, besides "save to Company Brain"
   skipMeetings: string[];     // learned: a meeting whose title has one of these words stays out
   declined: string[];         // suggestion keys someone said No to
+  buckets?: boolean;          // the company side laid out in Max's buckets (buckets.ts), on once he says so
   everything?: string[];      // people whose every True Nature save goes in, not only meetings (Max, 16 Dec 2026); never photos or videos
   flips: Flip[];              // the last few hundred hand flips, newest last
 };
@@ -83,13 +84,35 @@ export function aboutCompany(x: { project?: string; text: string; saver?: string
   // Only a name of two words or more counts in the text: "frequency" or "zero proof" alone are everyday words.
   return c.names.some((n) => n.includes(" ") && n !== "zero proof" && n.length >= 8 && t.includes(` ${n} `));
 }
+/** How strongly a text names the company: 0 not at all, 1 once in passing, 2 clearly (filed in a company project,
+ *  in the title, or named twice or more). */
+export function companyStrength(x: { project?: string; text: string; title?: string }, c: Company): 0 | 1 | 2 {
+  if (x.project && c.projects.has(x.project)) return 2;
+  const norm = (s: string) => ` ${low(s).replace(/[^a-z0-9]+/g, " ")} `;
+  const names = ["true nature", "truenature", ...c.names.filter((n) => n.includes(" ") && n !== "zero proof" && n.length >= 8)];
+  const count = (s: string) => names.reduce((k, n) => k + (norm(s).split(` ${n} `).length - 1), 0);
+  if (x.title && count(x.title) > 0) return 2;
+  const k = count(x.text); return k >= 2 ? 2 : k === 1 ? 1 : 0;
+}
+/** The rules' verdict on a real meeting (Max, 26 Dec 2026: "if the sorting has questions about whether something
+ *  should go into the company library, it should filter through Clarify"):
+ *    in   clearly the company's: filed in a company project, True Nature in its title or named twice or more, or a
+ *         teammate was in it and it names True Nature
+ *    ask  unsure: True Nature named once in passing, or a teammate was in it but it never names True Nature (a team
+ *         meeting that never says the name, or two teammates talking about life). It stays private until answered.
+ *    out  neither: stays in the person's own Recall, no question. */
+export type Verdict = "in" | "ask" | "out";
+export function meetingVerdict(x: { title: string; text: string; project?: string; saver?: string; shelf?: string; attendees?: string[] }, r: Rules, c?: Company): Verdict {
+  if (x.shelf === "personal") return "out"; // the librarian read it as personal
+  if (!c || !r.meetings || skipped(x.title, r) || !substantive(x.text)) return "out";
+  const strength = companyStrength(x, c); const team = withTeammates(x.attendees ?? [], c, x.saver).length > 0;
+  if (strength === 2 || (team && strength === 1)) return "in";
+  return team || strength === 1 ? "ask" : "out";
+}
 /** Whether a meeting goes in by the rules (no hand flip). Without the company's facts, nothing goes in by itself. */
 export function meetingIn(x: { title: string; text: string; project?: string; saver?: string; shelf?: string; attendees?: string[] }, r: Rules, c?: Company): boolean {
   if (x.shelf === "personal") return false; // the librarian read it as personal (a chat about eye drops in a "Frequency" slot)
-  if (!c || !r.meetings || skipped(x.title, r) || !substantive(x.text)) return false;
-  // Every real meeting two teammates were in reaches the whole team, whatever it was about (Max, 18 Dec 2026: the
-  // core problem is a meeting living in one person's recorder). Otherwise, a meeting about the company.
-  return withTeammates(x.attendees ?? [], c, x.saver).length > 0 || aboutCompany(x, c);
+  return meetingVerdict(x, r, c) === "in"; // unsure ones wait in Clarify, private until answered
 }
 
 /** A save that isn't a meeting, for someone whose True Nature saves all go in: about the company, and not a picture. */
@@ -106,11 +129,14 @@ export function judge(x: { person: string; kind: string; title: string; text: st
 
 /** At filing: should this go to the Company Brain, and why. `notes` is what the person said, `body` the thing itself.
  *  A meeting the rules keep out comes back "kept-out", so the page says so and nobody has to judge it again. */
-export function decide(x: { notes: string; body: string; meeting: boolean; title: string; private: boolean; project?: string; saver?: string; shelf?: string; person?: string; kind?: string; attendees?: string[] }, r = rules(), c?: Company): Why | "kept-out" | null {
+export function decide(x: { notes: string; body: string; meeting: boolean; title: string; private: boolean; project?: string; saver?: string; shelf?: string; person?: string; kind?: string; attendees?: string[]; talk?: "work" | "personal" | "mixed" }, r = rules(), c?: Company): Why | "kept-out" | "ask" | "personal" | null {
   if (x.private) return null;
   if (asks(x.notes, r)) return "said";
   if (asks(x.body.slice(0, 200_000), r)) return "text";
-  if (x.meeting) return meetingIn({ title: x.title, text: `${x.notes}\n${x.body}`, project: x.project, saver: x.saver, shelf: x.shelf, attendees: x.attendees }, r, c) ? "meeting" : "kept-out";
+  // Personal meetings and notes stay out of the company library, for everyone, by every path (Max, 26 Dec 2026).
+  if (x.meeting && x.talk === "personal") return "personal";
+  if (x.meeting && x.talk === "mixed") { const v = meetingVerdict({ title: x.title, text: `${x.notes}\n${x.body}`, project: x.project, saver: x.saver, shelf: x.shelf, attendees: x.attendees }, r, c); return v === "out" ? "kept-out" : "ask"; }
+  if (x.meeting) { const v = meetingVerdict({ title: x.title, text: `${x.notes}\n${x.body}`, project: x.project, saver: x.saver, shelf: x.shelf, attendees: x.attendees }, r, c); return v === "in" ? "meeting" : v === "ask" ? "ask" : "kept-out"; }
   if (x.person && r.everything?.includes(x.person) && itemIn({ kind: x.kind ?? "", text: `${x.title}\n${x.notes}\n${x.body.slice(0, 20_000)}`, project: x.project, shelf: x.shelf }, c)) return "about";
   return null;
 }

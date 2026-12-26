@@ -1096,12 +1096,29 @@ async function loadShelves(quiet = false) {
 function companyHome(b, quiet) {
   const people = [...new Set(teamRows.flatMap(r => r.people || []))];
   const cards = teamRows.map(r => ({ id: r.id, name: r.name, thumbs: r.thumbs || [], thumb: teamThumb, meta: `${r.count} item${r.count === 1 ? '' : 's'}${(r.people || []).length ? ' · ' + r.people.join(', ') : ''}`, counts: r.counts || {}, noShare: true }));
-  const html = `<div class="stage" id="projstage"><div class="stage-label sl-row"><span>${people.length ? esc(people.join(', ')) : esc(teamName)}</span><button class="sl-act" id="spinvite">Invite</button></div>${cards.length ? dockHtml(cards, teamThumb, true) : `<div class="status">Nothing in ${esc(teamName)} yet. Open anything you saved and turn on Company Brain.</div>`}</div>`;
+  // Each person: everything they brought into the company library (Max, 26 Dec 2026).
+  const faces = [...new Map(teamRows.flatMap(r => r.contributors || []).map(c => [c.id, c])).values()];
+  const whoRow = faces.length ? `<div class="mtg-people" role="group" aria-label="From each person"><span>From each person</span>${faces.map(f => `<button class="mtg-chip" data-person="${esc(f.id)}">${esc(f.name)}</button>`).join('')}</div>` : '';
+  const html = `${whoRow}<div class="stage" id="projstage"><div class="stage-label sl-row"><span>${people.length ? esc(people.join(', ')) : esc(teamName)}</span><button class="sl-act" id="spinvite">Invite</button></div>${cards.length ? dockHtml(cards, teamThumb, true) : `<div class="status">Nothing in ${esc(teamName)} yet. Open anything you saved and turn on Company Brain.</div>`}</div>`;
   if (quiet && html === homeSig) return;
   homeSig = html; backTo = null; const y = scrollY; b.innerHTML = html; if (quiet) scrollTo(0, y);
   const st = $('#projstage');
   wireDock(st, (id, p) => openProject(id, true, p));
   $('#spinvite').onclick = () => openInvite(teamBoard);
+  b.querySelectorAll('[data-person]').forEach(x => x.onclick = () => openPerson(x.dataset.person, x.textContent));
+}
+// One person's contributions to the company library, grouped by bucket, newest first; a meeting opens as a meeting.
+async function openPerson(pid, name) {
+  const my = ++openSeq; view = 'person'; const b = $('#browse'); b.hidden = false; b.innerHTML = '<div class="status">Opening…</div>';
+  const rows = (await teamItemsNow()).filter(it => it.person === pid); if (my !== openSeq) return;
+  const groups = new Map(); for (const it of rows) { const k = it.panelName || 'Other'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(it); }
+  const line = (it) => `<button class="mtg" data-pi="${esc(it.id)}"><span class="mtg-day">${esc(mtgDay(it.saved))}</span><span class="mtg-main"><b>${esc(it.title)}</b>${it.summary ? `<small>${esc(caption(it.summary))}</small>` : ''}</span></button>`;
+  b.innerHTML = `<div class="crumb mcrumb"><button id="back">← ${esc(teamName)}</button></div><h2 style="margin:0 0 5px">From ${esc(name)}</h2><p class="muted" style="margin:0 0 13px">${rows.length} in the company library</p>
+    ${[...groups].map(([k, v]) => `<h3 style="margin:16px 0 8px">${esc(k)} <span class="muted">${v.length}</span></h3><div class="mtgs">${v.map(line).join('')}</div>`).join('') || '<div class="status">Nothing from them yet.</div>'}`;
+  $('#back').onclick = () => { b.innerHTML = ''; homeSig = ''; loadShelves(); };
+  const back = () => openPerson(pid, name);
+  b.querySelectorAll('[data-pi]').forEach(x => x.onclick = () => { const it = rows.find(r => r.id === x.dataset.pi); if (!it) return; if (isMeeting(it)) openTeamMeeting(it.id, back); else openTeamItem(it, back); });
+  window.scrollTo(0, 0);
 }
 // Meetings live inside their project (Max, 18 Dec 2026): a project's Meetings section, each with its date; a meeting
 // opens on its next step, your action items and who said what.

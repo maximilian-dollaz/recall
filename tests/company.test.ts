@@ -8,7 +8,7 @@ import type { Rules, Flip } from "../app/company.ts";
 // company.ts knows the data folder: point it at a scratch one first, so no later test file finds the real library set.
 const temp = (p?: string) => !!p && (p.startsWith(tmpdir()) || p.startsWith("/var/folders/") || p.startsWith("/tmp/"));
 if (!temp(Bun.env.RECALL_DATA)) Bun.env.RECALL_DATA = mkdtempSync(join(tmpdir(), "recall-company-"));
-const { asks, decide, isOn, mark, read, skipped, suggest, meetingIn, aboutCompany, substantive, judge, itemIn, withTeammates } = await import("../app/company.ts");
+const { asks, decide, isOn, mark, read, skipped, suggest, meetingIn, aboutCompany, substantive, judge, itemIn, withTeammates, meetingVerdict, companyStrength } = await import("../app/company.ts");
 
 const R = (x: Partial<Rules> = {}): Rules => ({ meetings: true, phrases: [], skipMeetings: [], declined: [], flips: [], ...x });
 
@@ -96,13 +96,21 @@ test("for someone whose every True Nature save goes in: notes, voice notes and d
   expect(judge({ person: "max", kind: "video", title: "x", text: "True Nature plan" }, r, C)).toBe(false);
 });
 
-test("a real meeting two teammates were in reaches the team, whatever it was about; a personal one doesn't", () => {
+test("sure ones go in, unsure ones ask in Clarify, the rest stay private", () => {
   const T = { ...C, teammates: [["Pat", "Patrick"], ["Lee"], ["Sam"]] };
   expect(withTeammates(["Pat Lee", "Sam Doe", "A Client"], T, "Pat")).toEqual(["Sam Doe"]);
   expect(withTeammates(["Patrick Lee", "A Client"], T, "Pat")).toEqual([]);           // the saver's other name
   expect(withTeammates(["sam@client.example", "A Client"], T, "Pat")).toEqual([]);    // an email is not a name
-  expect(meetingIn({ title: "Coffee", text: talk, attendees: ["Pat Lee", "Sam Doe"], saver: "Pat" }, R(), T)).toBe(true);
-  expect(meetingIn({ title: "Coffee", text: talk, attendees: ["Pat Lee", "A Client"], saver: "Pat" }, R(), T)).toBe(false); // only the saver
-  expect(meetingIn({ title: "Coffee", text: talk, attendees: ["Pat Lee", "Sam Doe"], saver: "Pat", shelf: "personal" }, R(), T)).toBe(false);
-  expect(meetingIn({ title: "Coffee", text: "short", attendees: ["Pat Lee", "Sam Doe"], saver: "Pat" }, R(), T)).toBe(false); // not a real meeting
+  const v = (x: any) => meetingVerdict({ title: "Sync", text: talk, saver: "Pat", ...x }, R(), T);
+  expect(v({ project: "true-nature-media" })).toBe("in");                                           // a company project
+  expect(v({ text: talk + " True Nature plan. More on True Nature." })).toBe("in");                   // named twice
+  expect(v({ title: "True Nature weekly" })).toBe("in");                                            // in the title
+  expect(v({ attendees: ["Pat Lee", "Sam Doe"], text: talk + " the True Nature deck" })).toBe("in"); // a teammate and named
+  expect(v({ attendees: ["Pat Lee", "Sam Doe"] })).toBe("ask");                                      // a teammate, never named
+  expect(v({ text: talk + " oh and True Nature" })).toBe("ask");                                     // named once in passing
+  expect(v({})).toBe("out");                                                                         // neither
+  expect(v({ attendees: ["Pat Lee", "Sam Doe"], shelf: "personal" })).toBe("out");                 // read as personal
+  expect(v({ attendees: ["Pat Lee", "Sam Doe"], text: "short" })).toBe("out");                     // not a real meeting
+  expect(decide({ notes: "", body: talk, meeting: true, title: "Coffee", private: false, attendees: ["Pat Lee", "Sam Doe"], saver: "Pat" }, R(), T)).toBe("ask");
+  expect(companyStrength({ text: "x TrueNature y" }, C)).toBe(1);
 });

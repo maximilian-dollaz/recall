@@ -94,6 +94,9 @@ if (!EMPTY) {
     "Long one: " + "This is a very long note that keeps going so the layout has to wrap it properly without overflowing the card. ".repeat(40),
   ];
   for (const notes of saves) { const f = new FormData(); f.set("notes", notes); await fetch(`${base}/api/save`, { method: "POST", body: f }); }
+  // A pasted meeting that names True Nature only once: the rules aren't sure, so Clarify asks "Share it with the team?".
+  { const f = new FormData(); f.set("notes", "Walk in the garden: we talked about the season, the soil, the new beds by the fence and how the light falls in the afternoon. ".repeat(2) + "Near the end someone said True Nature could host a picnic there. Mostly it was about planting garlic and when the frost comes.");
+    f.set("meeting", "1"); f.set("meeting_title", "Garden walk"); f.set("meeting_date", "2026-12-20"); f.set("meeting_app", "Granola"); await fetch(`${base}/api/save`, { method: "POST", body: f }); }
   for (let i = 0; i < 100; i++) { const b = await fetch(`${base}/api/browse`).then((r) => r.json()); if (!b.pending) break; await Bun.sleep(200); }
 }
 // Ready signal for the test runner: answers only once the sample saves are filed.
