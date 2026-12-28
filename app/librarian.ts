@@ -62,6 +62,7 @@ const jsonOnly = (s: string) => { const a = s.indexOf("{"), b = s.lastIndexOf("}
 
 async function claudeChat(messages: any[], opts: { json?: boolean; model?: string; max_tokens?: number }): Promise<string> {
   if (!CLAUDE_KEY) throw new Error("no Claude key on this install"); // never send someone's words out with no key to read them
+  usage.guard(); // the spending stop: past today's or this month's cap, nothing is sent
   const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const model = opts.model ?? CLAUDE_MODEL;
   const body: any = { model, max_tokens: opts.max_tokens ?? 2048, messages: messages.filter((m) => m.role !== "system").map(toClaude) };

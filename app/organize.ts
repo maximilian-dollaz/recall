@@ -16,7 +16,7 @@ import * as cues from "./cues.ts";
 import * as projects from "./projects.ts";
 import { chat, DEEP_MODEL, type Catalog } from "./librarian.ts";
 
-export type Loose = { id: string; title: string; summary: string; tags: string[]; tries?: number; meeting?: boolean; hint?: string };
+export type Loose = { id: string; title: string; summary: string; tags: string[]; tries?: number; meeting?: boolean; hint?: string; asked?: boolean };
 const file = (dir: string) => join(dir, "unsorted-meetings.json");
 const read = (dir: string): Loose[] => { try { return store.read<Loose[]>(file(dir), []); } catch { return []; } };
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
@@ -38,6 +38,12 @@ export async function drop(dir: string, ids: string[]) {
   if (!read(dir).some((x) => ids.includes(x.id))) return;
   await store.update<Loose[]>(file(dir), [], (l) => l.filter((x) => !ids.includes(x.id)));
 }
+// However a save gets back into a batch, the deep model reads it at most this many times in all (28 Dec 2026), so no
+// loop can send the same save again and again. Counted in deep-sends.json: { "<id>": times sent }.
+export const MAX_SENDS = 4;
+const sendsFile = (dir: string) => join(dir, "deep-sends.json");
+const sends = (dir: string) => { try { return store.read<Record<string, number>>(sendsFile(dir), {}); } catch { return {}; } };
+const sent = (dir: string, ids: string[]) => store.update<Record<string, number>>(sendsFile(dir), {}, (m) => { for (const i of ids) m[i] = (m[i] ?? 0) + 1; });
 const LOOKS = 3; // a save that fits no group after this many looks stays loose (Find still has it)
 export const waiting = (dir: string) => read(dir).filter((x) => (x.tries ?? 0) < LOOKS).length;
 const busy = (dir: string) => existsSync(join(dir, "inbox")) && readdirSync(join(dir, "inbox")).some((f) => f.endsWith(".json"));
@@ -45,7 +51,8 @@ const busy = (dir: string) => existsSync(join(dir, "inbox")) && readdirSync(join
 /** Group this person's waiting meetings into Clarify questions. Returns how many questions it asked. */
 export async function organize(dir: string, catalog: Catalog): Promise<number> {
   if (busy(dir)) return 0; // still filing: wait until the whole batch is in, so groups are as full as they can be
-  const batch = read(dir).filter((x) => (x.tries ?? 0) < LOOKS).sort((a, b) => (a.tries ?? 0) - (b.tries ?? 0)).slice(0, 150);
+  const n = sends(dir);
+  const batch = read(dir).filter((x) => (x.tries ?? 0) < LOOKS && (n[x.id] ?? 0) < MAX_SENDS).sort((a, b) => (a.tries ?? 0) - (b.tries ?? 0)).slice(0, 150);
   if (batch.length < 3) return 0;
   // Each known project with a few of its items' titles: a name alone ("Upside") doesn't say a voice-agent note belongs there.
   const filed = projects.scanPages(dir).filter((it) => it.project);
@@ -79,6 +86,7 @@ Rules:
 - One group per project: never two names for the same thing ("Phone Booth Voice Agent" and "Phone Booth Startup" are one project). Close themes of the same area of life ("Faith", "Spiritual growth", "Consciousness and spirit") are one project too; finer distinctions form inside it later.
 
 Reply with JSON only: {"groups": [{"name": "<project name>", "existing": "<known project id or null>", "area": "<area id for a new project, or null>", "items": ["<save id>", ...], "why": "<one short line: what these saves share>"}]}` }], { json: true, model: DEEP_MODEL, max_tokens: 8000 });
+  await sent(dir, batch.map((x) => x.id));
   let groups: { name?: string; existing?: string | null; area?: string | null; items?: string[]; why?: string }[] = [];
   try { groups = JSON.parse(raw).groups ?? []; } catch { groups = []; }
   // A new project the read left without an area: one short follow-up asks which river it flows into.
@@ -115,8 +123,10 @@ Reply with JSON only: {"<project name>": "<area id>"}` }], { json: true }).catch
     }
     asked++;
   }
-  // Grouped saves stop waiting; the rest get another look when new saves arrive.
-  await store.update<Loose[]>(file(dir), [], (l) => l.filter((x) => !placed.has(x.id)).map((x) => (ids.has(x.id) ? { ...x, tries: (x.tries ?? 0) + 1 } : x)));
+  // Grouped saves stop waiting, but stay in the pool marked as asked: they are still in no project until the owner
+  // answers, and taking them out let the next pass put them back fresh, so the deep model re-read the same saves every
+  // 5 minutes (28 Dec 2026: most of December's Claude bill). The rest get another look when new saves arrive.
+  await store.update<Loose[]>(file(dir), [], (l) => l.map((x) => (placed.has(x.id) ? { ...x, tries: LOOKS, asked: true } : ids.has(x.id) ? { ...x, tries: (x.tries ?? 0) + 1 } : x)));
   if (asked) console.log(`[organize] ${dir.split("/").pop()}: ${asked} project question${asked === 1 ? "" : "s"} from ${placed.size} saves`);
   return asked;
 }
@@ -149,7 +159,8 @@ const placeTried = (dir: string) => join(dir, "place-tried.json");
 export type Placement = { id: string; project: string; sure: number };
 export async function place(dir: string, catalog: Catalog, loose: { id: string; title: string; summary: string; tags: string[] }[]): Promise<Placement[]> {
   const tried = new Set(store.read<string[]>(placeTried(dir), []));
-  const batch = loose.filter((x) => !tried.has(x.id) && !isAside(dir, x.id)).slice(0, 60);
+  const n = sends(dir);
+  const batch = loose.filter((x) => !tried.has(x.id) && !isAside(dir, x.id) && (n[x.id] ?? 0) < MAX_SENDS).slice(0, 60);
   const retired: string[] = (catalog as any).retired ?? [];
   if (!batch.length) return [];
   const all = projects.projectsOf(catalog);
@@ -173,6 +184,7 @@ Notes:
 ${batch.map((x) => `- ${x.id} | ${x.title} | ${x.summary.slice(0, 220)} | ${x.tags.slice(0, 6).join(", ")}`).join("\n")}
 
 Reply with JSON only: {"places": [{"id": "<note id>", "project": "<project id, none, or aside>", "sure": 0.0}]}` }], { json: true, max_tokens: 6000, model: DEEP_MODEL });
+  await sent(dir, batch.map((x) => x.id));
   let d: any = {}; try { d = JSON.parse(raw); } catch { try { d = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? ""); } catch { console.error(`[place] unreadable answer`); return []; } }
   const ids = new Set(all.map((p) => p.id)), mine = new Set(batch.map((x) => x.id));
   const aside = (Array.isArray(d.places) ? d.places : []).filter((p: any) => mine.has(String(p.id)) && String(p.project) === "aside").map((p: any) => String(p.id));
