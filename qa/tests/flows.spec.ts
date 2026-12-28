@@ -281,7 +281,7 @@ test("the owner sees what models cost and can change the spending caps", async (
   const r = await page.request.post("/api/usage/limits", { data: { daily_usd: -1 } });
   expect((await r.json()).limits.daily_usd).toBe(2.5);
   // Put the defaults back for the other tests.
-  await page.request.post("/api/usage/limits", { data: { daily_usd: 1, monthly_usd: 20 } });
+  await page.request.post("/api/usage/limits", { data: { daily_usd: 0.25, monthly_usd: 5 } });
 });
 
 test("the last tab you used opens next time", async ({ page, problems }) => {

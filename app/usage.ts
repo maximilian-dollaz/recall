@@ -67,7 +67,8 @@ export function report(m = month()) {
 // A loop once spent December's whole $236 in the background while Max believed only searches cost anything, in cents.
 // So every paid model call Recall makes asks guard() first: once today's or this month's spend reaches its cap, paid
 // calls stop until the next day (or month). Saves still arrive and wait to be read; the owner is told once.
-// Caps live in library/spend-limits.json ({"daily_usd": 1, "monthly_usd": 20}); RECALL_DAILY_CAP_USD and
+// Max set the hard stop at $5 a month (28 Dec 2026); a day may use at most 25 cents of it, so a runaway loop is
+// caught within a day. Caps live in library/spend-limits.json ({"daily_usd": 0.25, "monthly_usd": 5}); RECALL_DAILY_CAP_USD and
 // RECALL_MONTHLY_CAP_USD set the defaults. Spend per day and purpose is kept in library/usage-days.json.
 const LIMITS = join(DATA, "library/spend-limits.json");
 const DAYS = join(DATA, "library/usage-days.json");
@@ -77,7 +78,7 @@ export type Limits = { daily_usd: number; monthly_usd: number };
 const num = (v: unknown, d: number) => (v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d);
 export function limits(): Limits {
   let f: Partial<Limits> = {}; try { f = store.read<Partial<Limits>>(LIMITS, {}); } catch {}
-  return { daily_usd: num(f.daily_usd, num(Bun.env.RECALL_DAILY_CAP_USD, 1)), monthly_usd: num(f.monthly_usd, num(Bun.env.RECALL_MONTHLY_CAP_USD, 20)) };
+  return { daily_usd: num(f.daily_usd, num(Bun.env.RECALL_DAILY_CAP_USD, 0.25)), monthly_usd: num(f.monthly_usd, num(Bun.env.RECALL_MONTHLY_CAP_USD, 5)) };
 }
 export async function setLimits(l: Partial<Limits>) {
   await store.update<Partial<Limits>>(LIMITS, {}, (f) => {

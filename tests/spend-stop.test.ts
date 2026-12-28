@@ -15,7 +15,7 @@ test("caps stop paid calls, alert once, and can be changed", async () => {
   const { DATA } = await import("../app/paths.ts");
   if (!DATA.startsWith(DIR)) return; // paths.ts read another data folder first: this run can't isolate the ledger
   const alerts: string[] = []; usage.onAlert((a) => { alerts.push(a.kind); });
-  await usage.setLimits({ daily_usd: 1, monthly_usd: 20 });
+  await usage.setLimits({ daily_usd: 1, monthly_usd: 20 }); // this test sets its own caps
   const now = new Date();
   expect(() => usage.guard(now)).not.toThrow();
   await usage.spend(0.6, "test", now);
