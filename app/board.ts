@@ -330,6 +330,13 @@ export function companyFacts(catalog: Catalog): company.Company {
   const teammates = [...byPerson.values()].map((s) => [...s]);
   return { projects: ids, names: [...new Set([...names, ...share.names])], teammates };
 }
+/** Everyone on the team board, each once with every name they go by (followup.ts). */
+export function team(): { pid: string; names: string[] }[] {
+  const b = getBoard(defaultId()); const main = mainIds(); const members = new Set(Object.keys(b?.members ?? {}).map((id) => main.get(id) ?? id));
+  const byPerson = new Map<string, Set<string>>();
+  for (const r of Object.values(peopleNow().people)) { const pid = main.get(r.id) ?? r.id; if (!members.has(pid)) continue; if (!byPerson.has(pid)) byPerson.set(pid, new Set()); byPerson.get(pid)!.add(r.name); }
+  return [...byPerson].map(([pid, s]) => ({ pid, names: [...s] }));
+}
 /** The same call, whoever recorded it: "Meeting from Fathom: Weekly sync (2026-12-15)." → "weekly sync|2026-12-15".
  *  No date, no key: two meetings are never merged on a title alone. */
 export function meetingKey(it: { notes?: string; title: string; tags?: string[] }): string | null {

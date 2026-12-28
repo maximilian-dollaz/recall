@@ -54,14 +54,16 @@ test("Unsure whether a meeting is the company's: Clarify asks, and Keep private 
   const title = `Garden walk ${stamp()}`;
   const r = await page.request.post("/api/save", { multipart: { notes: "We walked the beds by the fence and talked about the soil and the light in the afternoon. ".repeat(3) + "Someone said True Nature could host a picnic there.", meeting: "1", meeting_title: title, meeting_date: "2026-12-20", meeting_app: "Granola" } });
   expect(r.ok()).toBe(true);
-  await expect.poll(async () => (await (await page.request.get("/api/browse")).json()).pending, { timeout: 15_000 }).toBe(0);
+  // Filing runs in the background (slower when the whole suite is running): wait for its question, then find its card.
+  let cueId = "";
+  await expect.poll(async () => { const cs = (await (await page.request.get("/api/cues")).json()).cues || []; cueId = cs.find((c: any) => c.kind === "share" && JSON.stringify(c).includes(title))?.id || ""; return !!cueId; }, { timeout: 40_000 }).toBe(true);
   await page.goto("/"); await openTab(page, "cues");
-  const card = page.locator(".cue", { hasText: title }).first();
+  const card = page.locator(`.cue[data-cue="${cueId}"]`);
   await expect(card).toContainText("Share it with the team?");
   await expect(card.getByRole("button", { name: /Share with True Nature/ })).toBeVisible();
   await checkScreen(page, info, "Clarify: share with the team?");
   await card.getByRole("button", { name: /Keep private/ }).click();
-  await expect(page.locator(".cue", { hasText: title })).toHaveCount(0);
+  await expect(page.locator(`.cue[data-cue="${cueId}"]`)).toHaveCount(0);
 });
 
 test("From each person: pick a person, see everything they brought into the company library, open one", async ({ page, problems }, info) => {

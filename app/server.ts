@@ -33,6 +33,7 @@ import { teamEntry, googleSignIn, signInPage, privacyPage } from "./google.ts";
 import * as boards from "./board.ts";
 import * as company from "./company.ts";
 import * as labels from "./meeting-labels.ts";
+import * as followup from "./followup.ts";
 import { libraries } from "./identity.ts";
 import { boardRoutes, boardDoor } from "./boards-routes.ts";
 import { findRoutes } from "./recent.ts";
@@ -310,6 +311,7 @@ async function save(req: Request, person: Person) {
 
 /** The librarian's turn: read, file, store. Runs one job at a time in the background. */
 async function process(job: Job, person: Person) {
+  let lastMeeting: { lab: labels.Labels; md: string; toCompany: unknown } | null = null; // a labelled meeting, for sharing it after it's filed
   let body = "", kind = "other", title = "", taken: string | undefined;
   for (const p of job.files) {
     const e = await extractFile(p, job.notes);
@@ -404,6 +406,7 @@ async function process(job: Job, person: Person) {
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
     let md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
     if (lab) md = labels.withLabels(md, lab);
+    lastMeeting = lab ? { lab, md, toCompany } : null;
     // Apple Notes are the person's own thinking: in their library (Find and their own agents read it), never on the team
     // board by itself, even when sorted into a shared project. The note's own words ("save to Company Brain") or the
     // switch on the item still put it there.
@@ -482,11 +485,36 @@ async function process(job: Job, person: Person) {
     gb.addTag(gb.scopeFor(person.source), itemId, "meeting").catch(() => {});
     // Only a recent meeting starts it: a first sync brings the whole history, and old meetings shouldn't each wake the bot.
     const held = /\((\d{4}-\d{2}-\d{2})\)\.?\s*$/.exec(job.notes ?? "")?.[1];
-    if (!held || Date.now() - Date.parse(held) < 3 * 864e5) mcp.startRoutine(person.id, { event: "new_meeting", id: itemId, title: finalTitle, summary: filing.summary, project: project?.name, saved_by: job.who, read_with: "read_item" }).catch(() => {});
+    const recent = !held || Date.now() - Date.parse(held) < 3 * 864e5;
+    // A company meeting goes to every teammate who was in it, and each one's Grok pings them their own action items (followup.ts).
+    const shared = !!lastMeeting && ["meeting", "hand", "said", "text", "about", "rule"].includes(String(lastMeeting.toCompany));
+    if (shared && !job.keepLocal) await shareMeeting(person, itemId, finalTitle, lastMeeting!, project?.name, held, recent).catch((e) => console.error(`[followup] ${person.id}: ${String(e).slice(0, 200)}`));
+    else if (recent) mcp.startRoutine(person.id, { event: "new_meeting", id: itemId, title: finalTitle, summary: filing.summary, project: project?.name, saved_by: job.who, read_with: "read_item" }).catch(() => {});
   }
   indexCache.delete(person.id); projects.invalidate(person.dir); boards.invalidate();
   if (project) projects.projectView(person.dir, catalog, project.id).catch(() => {}); // topics update the moment it's filed
   console.log(`[filed] ${person.id}: ${itemId} (${shelf.id}${project ? `; project ${project.id}` : ""}; ${filing.tags.join(", ")})`);
+}
+
+/** A company meeting: a private copy in each teammate's library who was in it, and a Grok ping to each person with
+ *  their own action items (followup.ts). Old meetings from a first sync are copied but nobody is pinged. */
+async function shareMeeting(person: Person, slug: string, title: string, m: { lab: labels.Labels; md: string }, project: string | undefined, date: string | undefined, ping: boolean) {
+  const team = boards.team(); const { people, items } = followup.plan(m.lab, person.id, team);
+  const everyone = await libraries();
+  for (const pid of people) {
+    const mine = items.get(pid) ?? [];
+    if (pid !== person.id) {
+      const p = everyone.find((x) => x.id === pid)?.person; if (!p) continue;
+      if (!existsSync(join(p.dir, `${slug}.md`))) {
+        const scope = gb.scopeFor(p.source);
+        await gb.putPage(scope, slug, followup.copyFor(m.md, person.name, mine));
+        await gb.addTag(scope, slug, "meeting").catch(() => {});
+        indexCache.delete(p.id); projects.invalidate(p.dir);
+        console.log(`[followup] ${person.id} → ${pid}: ${slug}`);
+      }
+    }
+    if (ping) mcp.startRoutine(pid, followup.event({ id: slug, title, date, recordedBy: person.name, mine, nextStep: m.lab.nextStep, project })).catch(() => {});
+  }
 }
 
 // Where each save ended up, so a tap on a "being filed" tile can follow it to the filed item.
