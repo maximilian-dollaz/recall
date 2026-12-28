@@ -46,7 +46,7 @@ const text = (x: { title: string; summary?: string; tags?: string[] }) => [x.tit
 async function embed(texts: string[]): Promise<number[][]> {
   const out: number[][] = [];
   for (let i = 0; i < texts.length; i += 64) {
-    const r = await fetch(`${OLLAMA}/api/embed`, { method: "POST", body: JSON.stringify({ model: "nomic-embed-text", input: texts.slice(i, i + 64).map((t) => `clustering: ${t}`) }) });
+    const r = await fetch(`${OLLAMA}/api/embed`, { method: "POST", timeout: false, body: JSON.stringify({ model: "nomic-embed-text", input: texts.slice(i, i + 64).map((t) => `clustering: ${t}`) }) });
     if (!r.ok) throw new Error(`embed ${r.status}: ${await r.text()}`);
     out.push(...((await r.json()) as any).embeddings);
   }
@@ -75,11 +75,12 @@ async function matchAll(): Promise<Map<string, Guess>> {
 // ── a model: asked the way the placement pass asks ───────────────────────────────────────────────────────────────
 const known = all.map((p) => { const t = pages.filter((it) => it.project === p.id).slice(0, 4).map((it) => it.title);
   return `- ${p.id}: ${p.area ? "AREA OF LIFE " : ""}${fullName(catalog, p)}${t.length ? ` (holds e.g.: ${t.join("; ")})` : ""}`; }).join("\n");
-type Tokens = { calls: number; input: number; output: number; seconds: number };
+type Tokens = { calls: number; input: number; output: number; seconds: number; skipped?: number };
+const BATCH = Number(arg("batch", "6"));
 async function modelAll(model: string): Promise<{ guesses: Map<string, Guess>; tokens: Tokens }> {
   const guesses = new Map<string, Guess>(), tokens: Tokens = { calls: 0, input: 0, output: 0, seconds: 0 };
-  for (let i = 0; i < key.length; i += 15) {
-    const batch = key.slice(i, i + 15);
+  for (let i = 0; i < key.length; i += BATCH) {
+    const batch = key.slice(i, i + BATCH);
     // The placement pass shows a few filed titles per project; leave this batch's own saves out of them.
     const content = `Place each note from one person's library where it belongs: one of their projects, or an area of life when it fits the area but no project inside it.
 
@@ -98,13 +99,19 @@ ${batch.map((x) => `- ${x.item} | ${x.title} | ${(x.summary ?? "").slice(0, 220)
 
 Reply with JSON only: {"places": [{"id": "<note id>", "project": "<project id, none, or aside>", "sure": 0.0}]}`;
     const t0 = Date.now();
-    const r = await fetch(`${OLLAMA}/api/chat`, { method: "POST", signal: AbortSignal.timeout(600_000), body: JSON.stringify({ model, stream: false, think: false, format: "json", messages: [{ role: "user", content }], options: { temperature: 0, num_ctx: 16384 } }) });
-    tokens.seconds += (Date.now() - t0) / 1000; tokens.calls++;
-    if (!r.ok) { console.error(`${model}: ${r.status} ${(await r.text()).slice(0, 200)}`); continue; }
-    const d: any = await r.json(); tokens.input += d.prompt_eval_count ?? 0; tokens.output += d.eval_count ?? 0;
+    // Bun's fetch gives up after 5 minutes by default; a local model on a laptop can take longer on one batch.
+    // A batch that fails or stalls is skipped (its saves count as unanswered), so one stuck batch can't end the run.
+    let d: any;
+    try {
+      const r = await fetch(`${OLLAMA}/api/chat`, { method: "POST", timeout: false, signal: AbortSignal.timeout(900_000), body: JSON.stringify({ model, stream: false, think: false, format: "json", messages: [{ role: "user", content }], options: { temperature: 0, num_ctx: 16384, num_predict: 1200 } }) } as any);
+      if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+      d = await r.json();
+    } catch (e) { console.error(`\n${model}: batch ${i / BATCH + 1} skipped: ${String(e).slice(0, 160)}`); tokens.skipped = (tokens.skipped ?? 0) + batch.length; continue; }
+    finally { tokens.seconds += (Date.now() - t0) / 1000; tokens.calls++; }
+    tokens.input += d.prompt_eval_count ?? 0; tokens.output += d.eval_count ?? 0;
     let places: any[] = []; try { places = JSON.parse(d.message?.content ?? "{}").places ?? []; } catch {}
     for (const p of places) if (batch.some((e) => e.item === String(p.id))) guesses.set(String(p.id), { project: byId.has(String(p.project)) ? String(p.project) : null, margin: Number(p.sure) || 0 });
-    process.stdout.write(`\r${model}: ${Math.min(i + 15, key.length)}/${key.length}`);
+    process.stdout.write(`\r${model}: ${Math.min(i + BATCH, key.length)}/${key.length}`);
   }
   process.stdout.write("\n");
   return { guesses, tokens };
@@ -126,6 +133,8 @@ for (const t of [0.15, 0.25, 0.35]) {
   const s = score(`match, clear wins only (margin ≥ ${t})`, (e) => ((match.get(e.item)?.margin ?? 0) >= t ? match.get(e.item) : undefined));
   results.methods.push({ ...s, note: `${sure.length} of ${key.length} saves were clear; the rest would go to a model` });
 }
+const save = () => { if (OUT) writeFileSync(OUT, JSON.stringify(results, null, 1)); };
+save(); // the free match is in, whatever happens to the models
 for (const m of MODELS) {
   const { guesses, tokens } = await modelAll(m);
   results.tokens[m] = { ...tokens, per_save_input: Math.round(tokens.input / Math.max(1, key.length)), per_save_output: Math.round(tokens.output / Math.max(1, key.length)) };
@@ -134,7 +143,8 @@ for (const m of MODELS) {
     const sent = key.filter((e) => (match.get(e.item)?.margin ?? 0) < t).length;
     results.methods.push({ ...score(`hybrid: match, else ${m} (margin < ${t})`, (e) => ((match.get(e.item)?.margin ?? 0) >= t ? match.get(e.item) : guesses.get(e.item))), sent_to_model_pct: Math.round((1000 * sent) / key.length) / 10 });
   }
+  save();
 }
 console.table(results.methods);
 console.log(JSON.stringify(results.tokens, null, 1));
-if (OUT) writeFileSync(OUT, JSON.stringify(results, null, 1));
+save();
