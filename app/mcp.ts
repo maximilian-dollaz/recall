@@ -80,8 +80,8 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { query: { type: "string", description: "What to look for, in plain words." }, limit: { type: "number", description: "How many (default 15, at most 30)." } }, required: ["query"] }, annotations: { readOnlyHint: true } },
   { name: "read_company_item", description: "Read one item from the Company Brain in full (a meeting's notes and transcript, a document). Long items come in parts; pass the next_offset you got back to read on.",
     inputSchema: { type: "object", properties: { id: { type: "string", description: "The id from search_company or company_meetings." }, offset: { type: "number", description: "Where to start reading (characters). Leave out for the start." } }, required: ["id"] }, annotations: { readOnlyHint: true } },
-  { name: "company_meetings", description: "The team's most recent meetings in the Company Brain, newest first, each call once (whoever recorded it).",
-    inputSchema: { type: "object", properties: { limit: { type: "number", description: "How many (default 10, at most 30)." } } }, annotations: { readOnlyHint: true } },
+  { name: "company_meetings", description: "The team's meetings in the Company Brain, newest first, each call once (whoever recorded it), with who was in each, its subjects and project. Filter by a person or a subject. Each meeting's page lists its decisions and action items (read_company_item).",
+    inputSchema: { type: "object", properties: { limit: { type: "number", description: "How many (default 10, at most 30)." }, who: { type: "string", description: "Only meetings this person was in (a name or part of one)." }, topic: { type: "string", description: "Only meetings about this subject (a word or two)." } } }, annotations: { readOnlyHint: true } },
   { name: "save_to_recall", description: "Save something into the person's Recall: a note, a decision, or a whole piece of work (an artifact, document, plan, code, a draft). Recall's librarian files it into the right project by itself. To keep a piece of work, put all of it in content (never a summary) and say in note what it is and what it's for. Only call this when the person asked to save or said yes to saving.",
     inputSchema: { type: "object", properties: {
       note: { type: "string", description: "A line or two: what this is and what it's for. With no content, the note itself is what's saved." },
@@ -145,7 +145,9 @@ export async function callTool(name: string, args: Record<string, unknown>, inne
     }
     case "company_meetings": {
       const n = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 10)));
-      const r = await inner(`/api/team/meetings?limit=${n}`);
+      const who = str(args.who, 60).toLowerCase(), topic = str(args.topic, 60).toLowerCase();
+      const r = await inner(`/api/team/meetings?limit=${who || topic ? 500 : n}`);
+      if (r.status === 200 && (who || topic)) r.body.meetings = (r.body?.meetings ?? []).filter((m: any) => (!who || (m.attendees ?? []).some((a: string) => a.toLowerCase().includes(who))) && (!topic || [...(m.topics ?? []), m.title ?? ""].some((t: string) => t.toLowerCase().includes(topic)))).slice(0, n);
       if (r.status === 403) return text("This person isn't on the company's team board.", true);
       if (r.status !== 200) return text(`Couldn't list meetings (${r.status}).`, true);
       return text(r.body?.meetings?.length ? r.body.meetings : "No meetings in the Company Brain yet.");

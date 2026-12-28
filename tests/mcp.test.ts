@@ -31,7 +31,7 @@ const inner: import("../app/mcp.ts").Inner = async (path, init = {}) => {
   if (path.startsWith("/api/team/search") && path.includes("nobody")) return { status: 403, body: { error: "not on the team board" } };
   if (path.startsWith("/api/team/search")) return { status: 200, body: { results: [{ id: "pat:projects/sync", title: "Weekly sync", by: "Pat", line: "launch order" }] } };
   if (path.startsWith("/api/team/item")) return path.includes("sync") ? { status: 200, body: { title: "Weekly sync", by: "Pat", markdown: transcript } } : { status: 404, body: { error: "not in the Company Brain" } };
-  if (path.startsWith("/api/team/meetings")) return { status: 200, body: { meetings: [{ id: "pat:projects/sync", title: "Weekly sync", date: "2026-12-12", recorded_by: "Pat" }] } };
+  if (path.startsWith("/api/team/meetings")) return { status: 200, body: { meetings: [{ id: "pat:projects/sync", title: "Weekly sync", date: "2026-12-12", recorded_by: "Pat", attendees: ["Pat Lee", "Sam Doe"], topics: ["launch order"] }, { id: "lee:projects/fund", title: "Investor call", date: "2026-12-10", recorded_by: "Lee", attendees: ["Lee"], topics: ["fundraising"] }] } };
   if (path === "/api/save") return { status: 200, body: { ok: true, id: "2026-12-02-abc" } };
   if (path === "/api/agents" && init.method === "POST") return { status: 200, body: { id: "run1", status: "queued" } };
   if (path === "/api/agents") return { status: 200, body: { runs: [{ id: "run1", title: "Suppliers", status: "needs-you", ask: { question: "Which first?", options: ["A", "B"] } }, { id: "run2", title: "Other", status: "done" }] } };
@@ -114,4 +114,9 @@ test("a pasted meeting is sent as a meeting: title, date and app ride along with
   calls.length = 0;
   await mcp.callTool("save_to_recall", { note: "Just a note" }, inner);
   expect(calls.find((c) => c.path === "/api/save")!.form!.get("meeting")).toBe(null);
+});
+
+test("company_meetings filters by a person or a subject", async () => {
+  expect(out(await mcp.callTool("company_meetings", { who: "sam" }, inner)).map((m: any) => m.id)).toEqual(["pat:projects/sync"]);
+  expect(out(await mcp.callTool("company_meetings", { topic: "fundraising" }, inner)).map((m: any) => m.id)).toEqual(["lee:projects/fund"]);
 });

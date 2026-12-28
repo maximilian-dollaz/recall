@@ -32,6 +32,8 @@ import { join_ as joinDoor, joinPage, sessionEmail, page as doorPage, mintHandof
 import { teamEntry, googleSignIn, signInPage, privacyPage } from "./google.ts";
 import * as boards from "./board.ts";
 import * as company from "./company.ts";
+import * as labels from "./meeting-labels.ts";
+import * as followup from "./followup.ts";
 import { libraries } from "./identity.ts";
 import { boardRoutes, boardDoor } from "./boards-routes.ts";
 import { findRoutes } from "./recent.ts";
@@ -65,7 +67,7 @@ const json = (data: unknown, status = 400) => Response.json(data, { status });
 const recent = new Map<string, string[]>(); // per person: recent searches (for "when we work on X")
 
 // ── Pages ──────────────────────────────────────────────────────────────────
-function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why | "kept-out"; personal?: boolean; said_on?: string; thought?: string }) {
+function pageMarkdown(f: { key?: string; title: string; type: string; shelf: string; tags: string[]; summary: string; notes: string; body: string; files: string[]; url?: string; kind: string; state?: string; bring_back?: string; bring_back_when?: string; saved_by?: string; project?: string; batch?: string; duplicate_of?: string; company?: company.Why | "kept-out" | "ask" | "personal"; personal?: boolean; said_on?: string; thought?: string }) {
   const fm = [
     "---",
     `title: ${JSON.stringify(f.title)}`,
@@ -74,7 +76,7 @@ function pageMarkdown(f: { key?: string; title: string; type: string; shelf: str
     f.project ? `project: ${f.project}` : null,
     f.batch ? `batch: ${f.batch}` : null,
     f.duplicate_of ? `duplicate_of: ${f.duplicate_of}` : null,
-    f.company === "kept-out" ? "company: false\ncompany_why: rule" : f.company ? `company: true\ncompany_why: ${f.company}` : null, // the Company Brain switch (company.ts)
+    f.company === "kept-out" ? "company: false\ncompany_why: rule" : f.company === "ask" ? "company: false\ncompany_why: ask" : f.company === "personal" ? "company: false\ncompany_why: personal" : f.company ? `company: true\ncompany_why: ${f.company}` : null, // the Company Brain switch (company.ts); "ask" waits in Clarify, private
     f.personal ? "personal: true" : null, // only its owner sees it, whatever project it's in (board.ts)
     `kind: ${f.kind}`,
     f.thought ? `thought: ${f.thought}` : null, // the kind of thought (thoughts.ts)
@@ -309,6 +311,7 @@ async function save(req: Request, person: Person) {
 
 /** The librarian's turn: read, file, store. Runs one job at a time in the background. */
 async function process(job: Job, person: Person) {
+  let lastMeeting: { lab: labels.Labels; md: string; toCompany: unknown } | null = null; // a labelled meeting, for sharing it after it's filed
   let body = "", kind = "other", title = "", taken: string | undefined;
   for (const p of job.files) {
     const e = await extractFile(p, job.notes);
@@ -395,9 +398,15 @@ async function process(job: Job, person: Person) {
   } else {
     // The Company Brain: switched on while it waited in Clarify, asked for in the person's words or in the thing
     // itself ("Save to Company Brain"), or a meeting (company.ts). The care rule already made distress private.
-    const toCompany = job.company ? "hand" as const : job.personal ? undefined : company.decide({ notes, body: whole, meeting: !!job.source?.startsWith("meeting:"), title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
+    // A meeting is labelled first (meeting-labels.ts): who was there, who said what, subjects, decisions, action items
+    // and the one next step. Who was there also decides whether the whole team gets it (two teammates in it).
+    const meetingJob = !!job.source?.startsWith("meeting:");
+    const lab = meetingJob && !care && !job.personal ? await labels.labelMeeting(finalTitle, `${notes}\n\n${whole}`, labels.named(whole), job.who || person.name) : null;
+    const toCompany = job.company ? "hand" as const : job.personal ? undefined : company.decide({ notes, body: whole, meeting: meetingJob, title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind, attendees: lab?.attendees ?? labels.named(whole), talk: lab?.talk }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
-    const md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
+    let md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
+    if (lab) md = labels.withLabels(md, lab);
+    lastMeeting = lab ? { lab, md, toCompany } : null;
     // Apple Notes are the person's own thinking: in their library (Find and their own agents read it), never on the team
     // board by itself, even when sorted into a shared project. The note's own words ("save to Company Brain") or the
     // switch on the item still put it there.
@@ -406,6 +415,10 @@ async function process(job: Job, person: Person) {
     for (const t of filing.tags) await gb.addTag(scope, slug, t).catch(() => {});
     if (project) await gb.addTag(scope, slug, `project:${project.id}`).catch(() => {});
     await gb.addTag(scope, slug, `shelf:${shelf.id}`).catch(() => {});
+    // Not sure it's the company's: private for now, and Clarify asks the person who saved it (company.ts meetingVerdict).
+    if (toCompany === "ask") await cues.add(person.dir, { kind: "share", item: slug, title: finalTitle, snippet: filing.summary,
+      question: lab?.attendees?.length && !/true ?nature/i.test(`${notes}\n${whole}`) ? `A meeting with ${lab.attendees.slice(0, 3).join(", ")} that never names True Nature. Share it with the team?` : "True Nature comes up only in passing here. Share it with the team?",
+      options: [{ id: "share", label: "Share with True Nature" }, { id: "private", label: "Keep private" }] });
     // A long doc, meeting or voice note: its pieces are pulled out after this, a part at a time.
     // Remind reads every new note, meeting and voice note with real text: lines worth living, and things to make real.
     // A typed note, or a voice note from the shortcut, keeps its words in the note itself, not the body: read both.
@@ -472,11 +485,36 @@ async function process(job: Job, person: Person) {
     gb.addTag(gb.scopeFor(person.source), itemId, "meeting").catch(() => {});
     // Only a recent meeting starts it: a first sync brings the whole history, and old meetings shouldn't each wake the bot.
     const held = /\((\d{4}-\d{2}-\d{2})\)\.?\s*$/.exec(job.notes ?? "")?.[1];
-    if (!held || Date.now() - Date.parse(held) < 3 * 864e5) mcp.startRoutine(person.id, { event: "new_meeting", id: itemId, title: finalTitle, summary: filing.summary, project: project?.name, saved_by: job.who, read_with: "read_item" }).catch(() => {});
+    const recent = !held || Date.now() - Date.parse(held) < 3 * 864e5;
+    // A company meeting goes to every teammate who was in it, and each one's Grok pings them their own action items (followup.ts).
+    const shared = !!lastMeeting && ["meeting", "hand", "said", "text", "about", "rule"].includes(String(lastMeeting.toCompany));
+    if (shared && !job.keepLocal) await shareMeeting(person, itemId, finalTitle, lastMeeting!, project?.name, held, recent).catch((e) => console.error(`[followup] ${person.id}: ${String(e).slice(0, 200)}`));
+    else if (recent) mcp.startRoutine(person.id, { event: "new_meeting", id: itemId, title: finalTitle, summary: filing.summary, project: project?.name, saved_by: job.who, read_with: "read_item" }).catch(() => {});
   }
   indexCache.delete(person.id); projects.invalidate(person.dir); boards.invalidate();
   if (project) projects.projectView(person.dir, catalog, project.id).catch(() => {}); // topics update the moment it's filed
   console.log(`[filed] ${person.id}: ${itemId} (${shelf.id}${project ? `; project ${project.id}` : ""}; ${filing.tags.join(", ")})`);
+}
+
+/** A company meeting: a private copy in each teammate's library who was in it, and a Grok ping to each person with
+ *  their own action items (followup.ts). Old meetings from a first sync are copied but nobody is pinged. */
+async function shareMeeting(person: Person, slug: string, title: string, m: { lab: labels.Labels; md: string }, project: string | undefined, date: string | undefined, ping: boolean) {
+  const team = boards.team(); const { people, items } = followup.plan(m.lab, person.id, team);
+  const everyone = await libraries();
+  for (const pid of people) {
+    const mine = items.get(pid) ?? [];
+    if (pid !== person.id) {
+      const p = everyone.find((x) => x.id === pid)?.person; if (!p) continue;
+      if (!existsSync(join(p.dir, `${slug}.md`))) {
+        const scope = gb.scopeFor(p.source);
+        await gb.putPage(scope, slug, followup.copyFor(m.md, person.name, mine));
+        await gb.addTag(scope, slug, "meeting").catch(() => {});
+        indexCache.delete(p.id); projects.invalidate(p.dir);
+        console.log(`[followup] ${person.id} → ${pid}: ${slug}`);
+      }
+    }
+    if (ping) mcp.startRoutine(pid, followup.event({ id: slug, title, date, recordedBy: person.name, mine, nextStep: m.lab.nextStep, project })).catch(() => {});
+  }
 }
 
 // Where each save ended up, so a tap on a "being filed" tile can follow it to the filed item.
@@ -855,10 +893,10 @@ async function item(person: Person, id: string): Promise<any> {
 
 // ── The Company Brain switch (company.ts) ─────────────────────────────────────
 /** The switch as an item view shows it: only for people on the team board. */
-async function companyOf(person: Person, it: { company?: boolean; why?: company.Why; title: string; tags?: string[]; notes?: string; project?: string; text?: string; shelf?: string; kind?: string }) {
+async function companyOf(person: Person, it: { company?: boolean; why?: company.Why; title: string; tags?: string[]; notes?: string; project?: string; text?: string; shelf?: string; kind?: string; attendees?: string[] }) {
   if (!boards.canSee(person.id, boards.defaultId())) return undefined;
   const r = company.rules(), facts = boards.companyFacts(await loadCatalog());
-  const on = company.isOn(it, r, () => company.judge({ person: person.id, kind: it.kind ?? "", title: it.title, tags: it.tags, notes: it.notes, text: it.text ?? "", project: it.project, shelf: it.shelf }, r, facts));
+  const on = company.isOn(it, r, () => company.judge({ person: person.id, kind: it.kind ?? "", title: it.title, tags: it.tags, notes: it.notes, text: it.text ?? "", project: it.project, shelf: it.shelf, attendees: it.attendees ?? labels.named(it.text ?? ""), saver: person.name }, r, facts));
   const why = typeof it.company === "boolean" ? (it.why === "rule" ? undefined : it.why) : on ? "meeting" : undefined;
   return { on, why };
 }
@@ -959,6 +997,9 @@ async function resolveCue(person: Person, id: string, option: string) {
       await addReminder(person.dir, { id: c.item, title: c.title, summary: c.snippet, local: c.item.startsWith("vault:"), saved: today(), due }); }
   } else if (c.kind === "duplicate") {
     if (option === "one") { const g = dupes.groupOf(person.dir, ROOT, c.item); if (g?.extras.length) { const r = await trash.deleteItems(person, g.extras, findDeps); return json({ ok: true, undo: r.undo, deleted: r.deleted }, 200); } }
+  } else if (c.kind === "share") {
+    // Share with the company library, or keep it private: the same switch as on the item, flipped by the answer.
+    if (option === "share" || option === "private") await setCompany(person, [c.item], option === "share");
   } else if (c.kind === "company") {
     await company.answer(c.item, option === "yes"); boards.invalidate();
   } else if (c.kind === "check") {
@@ -1427,7 +1468,7 @@ const routed = Bun.serve({
       const member = boards.canSee(p.id, boards.defaultId()); const rules = company.rules(); const facts = boards.companyFacts(await loadCatalog());
       const on = (id: string) => { if (id.startsWith("pending:")) { for (const f of ["held", "inbox"]) { try { return !!JSON.parse(readFileSync(join(p.dir, f, `${id.slice(8)}.json`), "utf8")).company; } catch {} } return false; }
         const it = pages.get(id); if (!it) return false;
-        return company.isOn(it, rules, () => { let t = ""; try { t = readFileSync(join(p.dir, `${it.id}.md`), "utf8"); } catch {} return company.judge({ person: p.id, kind: it.kind, title: it.title, tags: it.tags, notes: it.notes, text: t, project: it.project, shelf: it.id.split("/")[0] }, rules, facts); }); };
+        return company.isOn(it, rules, () => { let t = ""; try { t = readFileSync(join(p.dir, `${it.id}.md`), "utf8"); } catch {} return company.judge({ person: p.id, kind: it.kind, title: it.title, tags: it.tags, notes: it.notes, text: t, project: it.project, shelf: it.id.split("/")[0], attendees: it.attendees ?? labels.named(t), saver: p.name }, rules, facts); }); };
       const cat0 = await loadCatalog();
       // Where each save sits right now (Max, 16 Dec): its area › project, and what kind of save it is, so a move can be judged.
       const projOf = (id?: string) => { if (!id) return null; const x = projects.projectsOf(cat0).find((q) => q.id === id); return x ? projects.fullName(cat0, x) : null; };
