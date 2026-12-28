@@ -12,7 +12,7 @@
 // Token counts per model are kept, so the monthly cost at any provider's price can be worked out.
 //
 //   bun tools/sort-eval.ts --dir <person folder> --catalog <library/categories.json> [--ollama http://127.0.0.1:11434]
-//        [--models qwen3:8b,gemma3:4b] [--limit 200] [--key filed] [--out result.json]
+//        [--models qwen3:8b,gemma3:4b,claude-haiku-5-5] [--limit 200] [--key filed] [--out result.json]
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { scanPages, projectsOf, fullName, type ProjectItem } from "../app/projects.ts";
@@ -103,9 +103,18 @@ Reply with JSON only: {"places": [{"id": "<note id>", "project": "<project id, n
     // A batch that fails or stalls is skipped (its saves count as unanswered), so one stuck batch can't end the run.
     let d: any;
     try {
-      const r = await fetch(`${OLLAMA}/api/chat`, { method: "POST", timeout: false, signal: AbortSignal.timeout(900_000), body: JSON.stringify({ model, stream: false, think: false, format: "json", messages: [{ role: "user", content }], options: { temperature: 0, num_ctx: 16384, num_predict: 1200 } }) } as any);
-      if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
-      d = await r.json();
+      if (model.startsWith("claude-")) {
+        // Claude models go to the Anthropic API (ANTHROPIC_API_KEY in the environment); same prompt, same scoring.
+        const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", timeout: false, signal: AbortSignal.timeout(300_000), headers: { "content-type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY ?? "", "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model, max_tokens: 1200, temperature: 0, messages: [{ role: "user", content }] }) } as any);
+        if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+        const a: any = await r.json();
+        const text = (a.content ?? []).map((c: any) => c.text ?? "").join("");
+        d = { prompt_eval_count: a.usage?.input_tokens, eval_count: a.usage?.output_tokens, message: { content: text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1) } };
+      } else {
+        const r = await fetch(`${OLLAMA}/api/chat`, { method: "POST", timeout: false, signal: AbortSignal.timeout(900_000), body: JSON.stringify({ model, stream: false, think: false, format: "json", messages: [{ role: "user", content }], options: { temperature: 0, num_ctx: 16384, num_predict: 1200 } }) } as any);
+        if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+        d = await r.json();
+      }
     } catch (e) { console.error(`\n${model}: batch ${i / BATCH + 1} skipped: ${String(e).slice(0, 160)}`); tokens.skipped = (tokens.skipped ?? 0) + batch.length; continue; }
     finally { tokens.seconds += (Date.now() - t0) / 1000; tokens.calls++; }
     tokens.input += d.prompt_eval_count ?? 0; tokens.output += d.eval_count ?? 0;
