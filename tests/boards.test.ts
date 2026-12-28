@@ -394,3 +394,18 @@ test("Company Brain for agents: one copy of a shared call, search across full te
   expect((await call("/api/team/search?q=amber", "eve")).status).toBe(403);             // eve left the board
   expect((await call("/api/team/item?id=lee:projects/lee-standup", "eve")).status).toBe(403);
 });
+
+test("personal stays out of the company library even inside a shared project; switched on by hand, it shows", async () => {
+  const page = (lib: string, slug: string, fm: string) => write(`${lib}/${slug}.md`, `---\ntitle: "${slug}"\nkind: note\nsaved: 2026-12-10\ntags: []\nproject: frequency\n${fm}---\n\n> ${slug}\n`);
+  page("libraries/pat", "personal/pat-diary", "");
+  page("libraries/pat", "projects/pat-chat", "company: false\ncompany_why: personal\n");
+  page("libraries/pat", "projects/pat-unsure", "company: false\ncompany_why: ask\n");
+  page("libraries/pat", "personal/pat-shared-on-purpose", "company: true\ncompany_why: hand\n");
+  const projects = await import("../app/projects.ts"); projects.invalidate(join(D, "libraries/pat")); boards.invalidate();
+  const ids = (await boards.teamProject(await catalog(), "frequency"))!.items.map((i) => i.id);
+  expect(ids).toContain("pat:projects/pat-lamp");                       // an ordinary save in the shared project
+  expect(ids).not.toContain("pat:personal/pat-diary");
+  expect(ids).not.toContain("pat:projects/pat-chat");
+  expect(ids).not.toContain("pat:projects/pat-unsure");
+  expect(ids).toContain("pat:personal/pat-shared-on-purpose");
+});

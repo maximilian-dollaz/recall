@@ -25,6 +25,8 @@ import { read, update, writeNow } from "./store.ts";
 import type { Catalog } from "./librarian.ts";
 import { TEAM_ID, TEAM_NAME } from "./config.ts";
 import * as company from "./company.ts";
+import * as buckets from "./buckets.ts";
+import { named } from "./meeting-labels.ts";
 
 export type Post = { id: string; person: string; who: string; notes: string; title: string; files: string[]; saved: string; batch: string; pending: boolean; item: ProjectItem };
 
@@ -236,7 +238,9 @@ export function invalidate() { cache.clear(); }
 async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
   const hit = cache.get(boardId); if (hit && Date.now() - hit.at < 10_000) return hit;
   const b = getBoard(boardId);
-  const byProject = new Map<string, Post[]>(teamProjects(catalog, boardId).map((p) => [p.id, []]));
+  const brain0 = boardId === defaultId() && !!company.rules().buckets;
+  // The company side is laid out in Max's buckets (buckets.ts); another board keeps its shared projects.
+  const byProject = new Map<string, Post[]>(brain0 ? [] : teamProjects(catalog, boardId).map((p) => [p.id, []]));
   const allowed = new Set<string>(); const names = new Map<string, string>(); const all = new Map<string, Post>();
   const always = boardId === defaultId() ? teamIds(catalog) : new Set<string>();
   const hidden = new Set(b?.hidden ?? []); const main = mainIds();
@@ -261,11 +265,17 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
       // Off by hand takes it off everywhere; off by the meeting rule only means it doesn't go in by itself, so a
       // project someone shared still shows it.
       if (brain && it.company === false && (it.companyWhy !== "rule" || !to)) continue;
+      // Personal stays out of the company library by every path, a shared project included (Max, 26 Dec 2026): a save
+      // on the personal shelf, or a meeting read as personal or still waiting for its "Share it with the team?" answer,
+      // shows only once someone switches it on by hand.
+      const byHand = it.company === true && ["hand", "said", "text"].includes(it.companyWhy ?? "");
+      if (brain && !byHand && (it.id.startsWith("personal/") || it.companyWhy === "personal" || it.companyWhy === "ask")) continue;
       // Unswitched: a meeting is judged from its page; any other save only from what's already known (title, note,
       // summary, project), so a board load never reads a whole library.
       const meeting = company.isMeeting(it);
-      if (brain && company.isOn(it, rules, () => company.judge({ person: person.id, kind: it.kind, title: it.title, tags: it.tags, notes: it.notes, project: it.project, shelf: it.id.split("/")[0],
-        text: meeting ? readPage(lib.dir, it.id) : [it.title, it.notes, it.summary].filter(Boolean).join("\n") }, rules, facts))) to = new Set([...(to ?? []), it.project ?? LOOSE]);
+      if (brain && company.isOn(it, rules, () => { const text = meeting ? readPage(lib.dir, it.id) : [it.title, it.notes, it.summary].filter(Boolean).join("\n");
+        return company.judge({ person: person.id, kind: it.kind, title: it.title, tags: it.tags, notes: it.notes, project: it.project, shelf: it.id.split("/")[0], text,
+          attendees: it.attendees ?? (meeting ? named(text) : []), saver: person.name }, rules, facts); })) to = new Set([...(to ?? []), it.project ?? LOOSE]);
       if (!to) continue;
       const id = `${lib.id}:${it.id}`;
       // A meeting is weighed before hiding, so hiding the copy that stays doesn't bring another copy back to agents.
@@ -273,7 +283,8 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
       if (key) { let size = 0; try { size = statSync(join(lib.dir, `${it.id}.md`)).size; } catch {} meetings.push({ id, key, size }); }
       if (hidden.has(id)) continue;
       const post: Post = { id, person: person.id, who: person.name, notes: it.notes ?? "", title: it.title, files: it.files, saved: it.saved, batch: it.batch ?? it.id, pending: false, item: { ...it, id, by: person.name, person: person.id } as ProjectItem };
-      for (const pid of to) into(pid).push(post);
+      if (brain0) into(buckets.placeOf(catalog, it)?.bucket.id ?? LOOSE).push(post); // one bucket per save
+      else for (const pid of to) into(pid).push(post);
       all.set(id, post); it.files.forEach((f) => allowed.add(f));
     }
     // Saves still being filed that already know their project (the person named it): on the board at once,
@@ -307,10 +318,24 @@ const readPage = (dir: string, slug: string) => { try { return readFileSync(join
 /** What the company is, for deciding which meetings are its own (company.ts): the team board's projects (shared, or
  *  marked team) and the names they go by. */
 export function companyFacts(catalog: Catalog): company.Company {
-  const ids = new Set(teamProjects(catalog, defaultId()).map((p) => p.id));
+  // Shared projects, and every project in a bucket that shares by itself (True Nature, Elemental, Frequency, Experiencia).
+  const share = buckets.shareable(catalog);
+  const ids = new Set([...teamProjects(catalog, defaultId()).map((p) => p.id), ...share.ids]);
   const norm = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const names = projectsOf(catalog).filter((p) => ids.has(p.id)).flatMap((p) => [p.name, ...(p.aliases ?? [])]).map(norm).filter((n) => n.length >= 4);
-  return { projects: ids, names: [...new Set(names)] };
+  // The team: everyone on the board, each person once with every name they signed in with ("Pat", "Patrick").
+  const b = getBoard(defaultId()); const main = mainIds(); const members = new Set(Object.keys(b?.members ?? {}).map((id) => main.get(id) ?? id));
+  const byPerson = new Map<string, Set<string>>();
+  for (const r of Object.values(peopleNow().people)) { const pid = main.get(r.id) ?? r.id; if (!members.has(pid)) continue; if (!byPerson.has(pid)) byPerson.set(pid, new Set()); byPerson.get(pid)!.add(r.name); }
+  const teammates = [...byPerson.values()].map((s) => [...s]);
+  return { projects: ids, names: [...new Set([...names, ...share.names])], teammates };
+}
+/** Everyone on the team board, each once with every name they go by (followup.ts). */
+export function team(): { pid: string; names: string[] }[] {
+  const b = getBoard(defaultId()); const main = mainIds(); const members = new Set(Object.keys(b?.members ?? {}).map((id) => main.get(id) ?? id));
+  const byPerson = new Map<string, Set<string>>();
+  for (const r of Object.values(peopleNow().people)) { const pid = main.get(r.id) ?? r.id; if (!members.has(pid)) continue; if (!byPerson.has(pid)) byPerson.set(pid, new Set()); byPerson.get(pid)!.add(r.name); }
+  return [...byPerson].map(([pid, s]) => ({ pid, names: [...s] }));
 }
 /** The same call, whoever recorded it: "Meeting from Fathom: Weekly sync (2026-12-15)." → "weekly sync|2026-12-15".
  *  No date, no key: two meetings are never merged on a title alone. */
@@ -338,7 +363,7 @@ export async function teamSearch(catalog: Catalog, q: string, limit = 15, boardI
   const hits: { post: Post; score: number }[] = [];
   for (const post of c.all.values()) {
     if (post.pending || c.dupes.has(post.id)) continue;
-    const it = post.item; const head = [it.title, post.notes, it.summary, (it.tags ?? []).join(" "), it.project ? names.get(it.project) : "", post.who].join(" ").toLowerCase();
+    const it = post.item; const head = [it.title, post.notes, it.summary, (it.tags ?? []).join(" "), (it.attendees ?? []).join(" "), (it.topics ?? []).join(" "), it.project ? names.get(it.project) : "", post.who].join(" ").toLowerCase();
     const body = head + " " + pageText(c, post.id).toLowerCase();
     if (!words.every((w) => body.includes(w))) continue;
     hits.push({ post, score: words.filter((w) => it.title.toLowerCase().includes(w)).length * 10 + words.filter((w) => head.includes(w)).length });
@@ -353,15 +378,22 @@ export async function teamItemText(catalog: Catalog, id: string, boardId = defau
   return { id, title: post.title, by: post.who, saved: post.saved, project: post.item.project, tags: post.item.tags ?? [], url: post.item.url, markdown: md.replace(/^---[\s\S]*?\n---\n?/, "") };
 }
 /** The board's meetings, newest first (one copy of each call). */
+/** The day a meeting happened: the date its notetaker gave ("… (2026-12-15)."), else the day it was saved. */
+export const meetingDate = (p: Post) => /\((\d{4}-\d{2}-\d{2})\)\.?\s*$/m.exec(p.notes ?? "")?.[1] ?? p.saved;
+/** The board's meetings, newest first (one copy of each call), with their labels: who, subjects, project. */
 export async function teamMeetings(catalog: Catalog, limit = 10, boardId = defaultId()) {
   const c = await collect(catalog, boardId);
-  return [...c.all.values()].filter((p) => !p.pending && !c.dupes.has(p.id) && company.isMeeting(p.item)).sort((a, b) => (meetingKey(b.item)?.split("|")[1] ?? b.saved).localeCompare(meetingKey(a.item)?.split("|")[1] ?? a.saved))
-    .slice(0, limit).map((p) => ({ id: p.id, title: p.title, date: meetingKey(p.item)?.split("|")[1] ?? p.saved, recorded_by: p.who, line: p.item.summary || undefined }));
+  const names = new Map(panelsOf(catalog, boardId, c.byProject).map((p) => [p.id, p.name]));
+  return [...c.all.values()].filter((p) => !p.pending && !c.dupes.has(p.id) && company.isMeeting(p.item)).sort((a, b) => meetingDate(b).localeCompare(meetingDate(a)))
+    .slice(0, limit).map((p) => ({ id: p.id, title: p.title, date: meetingDate(p), recorded_by: p.who, line: p.item.summary || undefined,
+      attendees: p.item.attendees ?? [], topics: p.item.topics ?? [], next_step: p.item.nextStep || undefined, project: p.item.project ? names.get(p.item.project) ?? p.item.project : undefined }));
 }
 
 /** The board's panels: its shared projects, then any project that has only single items sent to the Company Brain
  *  (newest activity first), then the items in no project. */
 function panelsOf(catalog: Catalog, boardId: string, byProject: Map<string, Post[]>): Project[] {
+  if (boardId === defaultId() && company.rules().buckets) // the buckets, in Max's order, that hold something; then what has no bucket yet
+    return [...buckets.BUCKETS.filter((b) => byProject.get(b.id)?.length).map((b) => ({ id: b.id, name: b.name })), ...(byProject.get(LOOSE)?.length ? [{ id: LOOSE, name: "Not in a bucket" }] : [])];
   const base = teamProjects(catalog, boardId); const have = new Set(base.map((p) => p.id));
   const known = new Map(projectsOf(catalog).map((p) => [p.id, p]));
   const latest = (id: string) => (byProject.get(id) ?? []).reduce((m, x) => x.saved > m ? x.saved : m, "");
@@ -422,7 +454,11 @@ export async function teamProject(catalog: Catalog, id: string, boardId = defaul
   const items = posts.map((x) => x.item).sort((a, b) => b.saved.localeCompare(a.saved));
   const dir = boardDir(boardId); mkdirSync(dir, { recursive: true });
   let groups: TopicView[] = [{ id: "all", name: "Everything", by: "librarian", items: items.map((i) => i.id) }];
-  groups = await quickTopics(dir, p, items, () => groups);
+  const bucket = boardId === defaultId() && company.rules().buckets ? buckets.BUCKETS.find((b) => b.id === id) : undefined;
+  if (bucket?.subs.length) { // a bucket opens on its sub-buckets, then everything else in it
+    const at = new Map<string, string[]>(); for (const it of items) { const s = buckets.placeOf(catalog, it as any)?.sub?.id ?? "rest"; if (!at.has(s)) at.set(s, []); at.get(s)!.push(it.id); }
+    groups = [...bucket.subs.filter((s) => at.get(s.id)?.length).map((s) => ({ id: s.id, name: s.name, by: "bucket", items: at.get(s.id)! })), ...(at.get("rest")?.length ? [{ id: "rest", name: `More in ${bucket.name}`, by: "bucket", items: at.get("rest")! }] : [])];
+  } else groups = await quickTopics(dir, p, items, () => groups);
   const people = contributors(posts, getBoard(boardId), id).map(({ since: _, ...who }) => {
     const theirs = items.filter((it) => (it as any).person === who.id);
     return { ...who, items: theirs, groups: only(groups, new Set(theirs.map((it) => it.id))) };
