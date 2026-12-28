@@ -12,7 +12,7 @@
 // Token counts per model are kept, so the monthly cost at any provider's price can be worked out.
 //
 //   bun tools/sort-eval.ts --dir <person folder> --catalog <library/categories.json> [--ollama http://127.0.0.1:11434]
-//        [--models qwen3:8b,gemma3:4b] [--limit 200] [--out result.json]
+//        [--models qwen3:8b,gemma3:4b] [--limit 200] [--key filed] [--out result.json]
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { scanPages, projectsOf, fullName, type ProjectItem } from "../app/projects.ts";
@@ -31,8 +31,13 @@ const teach = JSON.parse(readFileSync(`${DIR}/sorting.json`, "utf8")) as { examp
 // The newest answer per save is the truth (a later move overrides an earlier "Right").
 const truth = new Map<string, Example>();
 for (const e of teach.examples ?? []) if (e.project && byId.has(e.project)) truth.set(e.item, e);
-const key = [...truth.values()].slice(-LIMIT);
 const pages = scanPages(DIR).filter((it) => it.project && byId.has(it.project));
+// --key filed: when the owner's own answers are few, every filed save is a question too (leave-one-out), with the
+// project it sits in now as the answer: "does this method agree with the sorting the owner has accepted?".
+const spread = <T,>(l: T[], n: number) => l.length <= n ? l : Array.from({ length: n }, (_, i) => l[Math.floor((i * l.length) / n)]);
+const key: Example[] = arg("key") === "filed"
+  ? spread(pages, LIMIT).map((p) => ({ item: p.id, title: p.title, summary: p.summary, tags: p.tags, project: p.project!, how: "filed" }))
+  : [...truth.values()].slice(-LIMIT);
 console.log(`answer key: ${key.length} saves the owner placed or confirmed; ${pages.length} filed saves to compare against; ${all.length} projects and areas`);
 
 const text = (x: { title: string; summary?: string; tags?: string[] }) => [x.title, x.summary, (x.tags ?? []).join(", ")].filter(Boolean).join(". ").slice(0, 2000);
