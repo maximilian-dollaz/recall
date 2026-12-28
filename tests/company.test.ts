@@ -114,3 +114,10 @@ test("sure ones go in, unsure ones ask in Clarify, the rest stay private", () =>
   expect(decide({ notes: "", body: talk, meeting: true, title: "Coffee", private: false, attendees: ["Pat Lee", "Sam Doe"], saver: "Pat" }, R(), T)).toBe("ask");
   expect(companyStrength({ text: "x TrueNature y" }, C)).toBe(1);
 });
+
+test("a name mentioned once counts once, even when the company's names repeat or overlap", () => {
+  const c = { projects: new Set<string>(), names: ["true nature", "frequency wellness lounge", "wellness lounge"] };
+  expect(companyStrength({ text: "Someone said True Nature could host a picnic." }, c)).toBe(1);
+  expect(companyStrength({ text: "We toured the Frequency Wellness Lounge." }, c)).toBe(1);
+  expect(companyStrength({ text: "True Nature and the Frequency Wellness Lounge." }, c)).toBe(2);
+});

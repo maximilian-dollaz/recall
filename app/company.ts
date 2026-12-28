@@ -89,8 +89,9 @@ export function aboutCompany(x: { project?: string; text: string; saver?: string
 export function companyStrength(x: { project?: string; text: string; title?: string }, c: Company): 0 | 1 | 2 {
   if (x.project && c.projects.has(x.project)) return 2;
   const norm = (s: string) => ` ${low(s).replace(/[^a-z0-9]+/g, " ")} `;
-  const names = ["true nature", "truenature", ...c.names.filter((n) => n.includes(" ") && n !== "zero proof" && n.length >= 8)];
-  const count = (s: string) => names.reduce((k, n) => k + (norm(s).split(` ${n} `).length - 1), 0);
+  // Each mention counts once: a name listed twice, or "wellness lounge" inside "frequency wellness lounge", is one mention.
+  const names = [...new Set(["true nature", "truenature", ...c.names.filter((n) => n.includes(" ") && n !== "zero proof" && n.length >= 8)])].sort((a, b) => b.length - a.length);
+  const count = (s: string) => { let t = norm(s), k = 0; for (const n of names) { const parts = t.split(` ${n} `); k += parts.length - 1; t = parts.join(" \u0000 "); } return k; };
   if (x.title && count(x.title) > 0) return 2;
   const k = count(x.text); return k >= 2 ? 2 : k === 1 ? 1 : 0;
 }
