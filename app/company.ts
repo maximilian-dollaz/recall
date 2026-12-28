@@ -101,14 +101,18 @@ export function companyStrength(x: { project?: string; text: string; title?: str
  *         teammate was in it and it names True Nature
  *    ask  unsure: True Nature named once in passing, or a teammate was in it but it never names True Nature (a team
  *         meeting that never says the name, or two teammates talking about life). It stays private until answered.
- *    out  neither: stays in the person's own Recall, no question. */
+ *    out  filed in a project outside the company (another of the person's businesses), read as personal, or not a
+ *         real meeting: stays in the person's own Recall, no question.
+ *  A work meeting nobody placed in a project, that names no company and has no teammate, is a doubt too, so it asks
+ *  (Max, 28 Dec 2026: any doubt about the company library asks in Clarify). */
 export type Verdict = "in" | "ask" | "out";
 export function meetingVerdict(x: { title: string; text: string; project?: string; saver?: string; shelf?: string; attendees?: string[] }, r: Rules, c?: Company): Verdict {
   if (x.shelf === "personal") return "out"; // the librarian read it as personal
   if (!c || !r.meetings || skipped(x.title, r) || !substantive(x.text)) return "out";
   const strength = companyStrength(x, c); const team = withTeammates(x.attendees ?? [], c, x.saver).length > 0;
   if (strength === 2 || (team && strength === 1)) return "in";
-  return team || strength === 1 ? "ask" : "out";
+  if (team || strength === 1) return "ask";
+  return x.project ? "out" : "ask"; // placed in a project that isn't the company's: theirs. Placed nowhere: ask.
 }
 /** Whether a meeting goes in by the rules (no hand flip). Without the company's facts, nothing goes in by itself. */
 export function meetingIn(x: { title: string; text: string; project?: string; saver?: string; shelf?: string; attendees?: string[] }, r: Rules, c?: Company): boolean {
