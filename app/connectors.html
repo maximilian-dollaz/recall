@@ -56,6 +56,10 @@
   .inp::placeholder { color:var(--fg-2); opacity:.9 } .inp:focus { outline:2px solid var(--accent); outline-offset:1px }
   details.more { margin-top:14px } details.more summary { cursor:pointer; color:var(--fg-2); min-height:44px; display:flex; align-items:center }
   [hidden] { display:none !important }
+  .caps { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:10px 0 }
+  .caps label { display:flex; align-items:center; gap:4px; color:var(--fg-2) }
+  .caps input { width:5.5em; min-height:44px; padding:8px 10px; border-radius:10px; border:1.5px solid var(--lit-rim); background:rgba(242,236,225,.10); color:var(--fg); font:inherit }
+  .caps button { min-height:44px; padding:0 14px; border-radius:10px; border:1px solid var(--rim); background:var(--glass); color:var(--fg); font:inherit; font-weight:600; cursor:pointer }
 </style>
 </head>
 <body>
@@ -65,6 +69,11 @@
   <p class="lead">Where your saves come from, and where Recall can send them.</p>
   <p class="note" id="note" hidden></p>
   <section id="pulse" hidden><h2>Team pulse</h2><p class="lead">What flows into each person's Recall. Red means something stopped.</p><div class="list" id="pulse-list"></div></section>
+  <section id="spend" hidden><h2>Spending</h2><p class="lead">What Recall's AI models cost. Past a cap, paid models stop until the next day or month, and new saves wait to be read.</p>
+    <div class="card"><div class="head"><span class="name">Today <span id="sp-today"></span></span><span class="chip" id="sp-chip"></span></div>
+      <p class="last" id="sp-month"></p>
+      <div class="caps"><label>Daily cap $<input id="sp-day" type="number" min="0" step="0.5" inputmode="decimal" aria-label="Daily cap in dollars"></label><label>Monthly cap $<input id="sp-mon" type="number" min="0" step="1" inputmode="decimal" aria-label="Monthly cap in dollars"></label><button id="sp-save" type="button">Save caps</button></div>
+      <p class="last" id="sp-by"></p></div></section>
   <h2>Comes in</h2>
   <div class="list" id="in"><p class="empty">Loading.</p></div>
   <h2>Goes out</h2>
@@ -256,6 +265,30 @@ async function pulse() {
   $('#pulse').hidden = false;
 }
 pulse();
+// The owner sees what models cost, by purpose, and sets the spending stop (usage.ts).
+const PURPOSE = { file: 'Reading new saves', place: 'Placing notes', group: 'Finding new projects', kinds: 'Kinds of thought', remind: 'Remind moments', actions: 'Action items', sparks: 'Sparks', agents: 'Agents', pieces: 'Pieces', other: 'Other' };
+async function spending() {
+  const r = await fetch('/api/usage').catch(() => null); if (!r || !r.ok) return;
+  const u = await r.json(); const usd = (x) => '$' + Number(x || 0).toFixed(2);
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  $('#sp-today').textContent = usd(u.spent.today) + ' of ' + usd(u.limits.daily_usd);
+  const stopped = u.spent.today >= u.limits.daily_usd || u.spent.month >= u.limits.monthly_usd;
+  $('#sp-chip').textContent = stopped ? 'Stopped' : 'Under cap'; $('#sp-chip').className = 'chip ' + (stopped ? 'needs-you' : 'on');
+  $('#sp-month').textContent = 'This month ' + usd(u.spent.month) + ' of ' + usd(u.limits.monthly_usd);
+  if (document.activeElement !== $('#sp-day')) $('#sp-day').value = u.limits.daily_usd;
+  if (document.activeElement !== $('#sp-mon')) $('#sp-mon').value = u.limits.monthly_usd;
+  const by = {}; for (const d of u.days || []) for (const [k, v] of Object.entries(d.by)) { const p = k.split(' · ')[0]; by[p] = (by[p] || 0) + v; }
+  const rows = Object.entries(by).sort((a, b) => b[1] - a[1]);
+  $('#sp-by').innerHTML = rows.length ? 'Last 7 days, by purpose:<br>' + rows.map(([k, v]) => esc(PURPOSE[k] || k) + ': ' + usd(v)).join('<br>') : 'Nothing spent in the last 7 days.';
+  $('#spend').hidden = false;
+}
+spending();
+document.addEventListener('click', async (e) => {
+  if (!e.target.closest('#sp-save')) return;
+  const b = $('#sp-save'); b.disabled = true;
+  const r = await fetch('/api/usage/limits', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ daily_usd: Number($('#sp-day').value), monthly_usd: Number($('#sp-mon').value) }) }).catch(() => null);
+  b.textContent = r && r.ok ? 'Saved' : 'That did not work'; setTimeout(() => { b.textContent = 'Save caps'; b.disabled = false; spending(); }, 1500);
+});
 async function load() {
   const r = await fetch('/api/connectors/all').catch(() => null);
   if (!r || !r.ok) { $('#in').innerHTML = '<p class="empty">The list did not load. Pull down to try again.</p>'; return; }

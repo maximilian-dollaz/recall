@@ -47,7 +47,8 @@ test("each Claude reply is counted against the person whose work it was; an unpr
     await usage.withPerson("nick", () => usage.record("claude-some-new-model", { input_tokens: 1_000_000, output_tokens: 0 }));
     console.log(JSON.stringify(usage.report()));`);
   const by = (id: string) => r.people.find((p: any) => p.person === id);
-  expect(by("amanda")).toMatchObject({ calls: 1, usd: 0.2 }); // $0.10 per million in + $0.50 per million out
+  // $0.10 per million in + $0.50 per million out, times five because the prompt passed 100K tokens (Haiku 5.5's long rate)
+  expect(by("amanda")).toMatchObject({ calls: 1, usd: 1 });
   expect(by("server")).toBeTruthy(); // work outside anyone's save
   expect(by("nick").usd).toBeGreaterThan(0);
 });

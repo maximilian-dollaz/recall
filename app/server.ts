@@ -547,11 +547,11 @@ async function runLane(list: { job: Job; path: string; f: string; dir: string; p
   for (const { job, path, f, dir, person } of list) {
     if (!existsSync(path)) continue;
     const engine = engineFor(person.id, job);
-    try { const t0 = Date.now(); await usage.withPerson(person.id, () => withEngine(engine, () => process(job, person))); unlinkSync(path); console.log(`[model] ${person.id}: ${job.id} read by ${engine.kind === "claude" ? "Claude" : "their own computer"} (${job.device ?? job.source ?? "?"}, ${Math.round((Date.now() - t0) / 1000)}s)`); }
+    try { const t0 = Date.now(); await usage.withPerson(person.id, () => usage.withStep("file", () => withEngine(engine, () => process(job, person)))); unlinkSync(path); console.log(`[model] ${person.id}: ${job.id} read by ${engine.kind === "claude" ? "Claude" : "their own computer"} (${job.device ?? job.source ?? "?"}, ${Math.round((Date.now() - t0) / 1000)}s)`); }
     catch (e) {
       // A service that is down or busy (a computer asleep, GBrain busy) is not the item's fault: try again later without
       // counting it, and stop this lane for now (the rest of its saves would wait on the same thing).
-      if (/ECONNREFUSED|fetch failed|Unable to connect|pglite_busy|timed? ?out|aborted/i.test(String(e))) { console.error(`[filing waiting] ${job.id}: ${String(e).slice(0, 160)}`); return false; }
+      if (/ECONNREFUSED|fetch failed|Unable to connect|pglite_busy|timed? ?out|aborted|spending stop|credit balance is too low/i.test(String(e))) { console.error(`[filing waiting] ${job.id}: ${String(e).slice(0, 160)}`); return false; }
       job.attempts = (job.attempts ?? 0) + 1; console.error(`[filing failed] ${job.id} (attempt ${job.attempts}): ${String(e).slice(0, 200)}`);
       if (job.attempts >= 3) { const stuck = join(dir, "..", "inbox-failed"); mkdirSync(stuck, { recursive: true }); await Bun.write(join(stuck, f), JSON.stringify(job)); unlinkSync(path); }
       else await Bun.write(path, JSON.stringify(job));
@@ -587,10 +587,15 @@ async function refreshDrive() {
 }
 setInterval(() => refreshDrive().catch(() => {}), Number(Bun.env.DRIVE_REFRESH_MS ?? 20 * 60_000));
 // Meetings waiting for a project: grouped into Clarify questions once filing has caught up (organize.ts).
+// A model that refuses (no credit left, key revoked, provider down) is not asked again every 5 minutes: each
+// person's deep passes wait an hour after a failure (28 Dec 2026: 4,822 refusals in three days filled the log).
+const deepPause = new Map<string, number>();
+const deepFailed = (id: string, step: string) => (e: any) => { deepPause.set(id, Date.now() + 60 * 60_000); console.error(`[${step}] ${id}: ${String(e).slice(0, 200)} (next try in an hour)`); };
 async function organizeAll() {
   const people = await listPeople();
   for (const email of Object.keys(people.people)) {
     const p = await whoIs("127.0.0.1", email); if (!p) continue;
+    const paused = () => (deepPause.get(p.id) ?? 0) > Date.now();
     // The first time: what was filed before buckets formed by themselves joins the pool.
     const pages = projects.scanPages(p.dir).filter((it) => projects.isSavedItem(it.id));
     await organize.backfill(p.dir, pages.filter((it) => !it.project)).catch((e) => console.error(`[organize] backfill ${p.id}: ${String(e).slice(0, 200)}`));
@@ -607,7 +612,7 @@ async function organizeAll() {
     await askAreas(p).catch((e) => console.error(`[areas] ${p.id}: ${String(e).slice(0, 200)}`));
     // Each loose note on its own first (zero gaps): placed where it clearly fits, with a "Right place?" to confirm.
     { const cat = await loadCatalog(); const loose = projects.scanPages(p.dir).filter((it) => projects.isSavedItem(it.id) && !it.project && !it.unplaced && !organize.isAside(p.dir, it.id)); // taken out by hand: not put back
-      const placed = loose.length ? await usage.withPerson(p.id, () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.place(p.dir, cat, loose))).catch((e) => { console.error(`[place] ${p.id}: ${String(e).slice(0, 200)}`); return []; }) : [];
+      const placed = loose.length && !paused() ? await usage.withPerson(p.id, () => usage.withStep("place", () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.place(p.dir, cat, loose)))).catch((e) => { deepFailed(p.id, "place")(e); return []; }) : [];
       const back = new Set<string>();
       for (const x of placed) { const it = loose.find((q) => q.id === x.id); const pr = projects.projectsOf(cat).find((q) => q.id === x.project); if (!it || !pr) continue;
         await setItemProject(p, it.id, pr.id, false).catch(() => {}); back.add(it.id); await organize.drop(p.dir, [it.id]);
@@ -616,9 +621,9 @@ async function organizeAll() {
       // What fits nowhere waits in the pool for a trend, with a fresh set of looks.
       for (const it of loose.filter((q) => !back.has(q.id))) await organize.note(p.dir, { id: it.id, title: it.title, summary: it.summary, tags: it.tags });
       if (placed.length) console.log(`[place] ${p.id}: ${placed.length} loose notes placed (${loose.length - placed.length} still loose)`); }
-    if (organize.waiting(p.dir) < 3) continue;
+    if (organize.waiting(p.dir) < 3 || paused()) continue;
     const catalog = await loadCatalog();
-    await usage.withPerson(p.id, () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.organize(p.dir, catalog))).catch((e) => console.error(`[organize] ${p.id}: ${String(e).slice(0, 200)}`));
+    await usage.withPerson(p.id, () => usage.withStep("group", () => withEngine(engineFor(p.id, { source: "meeting:" }), () => organize.organize(p.dir, catalog)))).catch(deepFailed(p.id, "organize"));
   }
 }
 // Zero gaps (Max, 16 Dec 2026): a project that sits in no area of life gets one question, "Which area?", for the
@@ -640,6 +645,8 @@ async function askAreas(p: Person) {
   }
 }
 setInterval(() => organizeAll().catch(() => {}), 5 * 60_000);
+// The spending stop tells the owner on their phone, once a day per kind (cap reached, or a day far above usual).
+usage.onAlert(async (a) => { for (const p of await allPeople()) if (await isOwner(p).catch(() => false)) await remind.push(p.dir, { title: a.kind === "unusual" ? "Recall is spending more than usual" : "Recall's spending stop", body: a.message, url: "/connectors", tag: `spend-${a.kind}` }).catch(() => 0); });
 // Kinds of thought for notes saved before they existed (thoughts.ts): a few dozen every 5 minutes, per person.
 const thoughtsTried = (dir: string) => join(dir, "thoughts-tried.json");
 async function thoughtsTick() {
@@ -652,7 +659,7 @@ async function thoughtsTick() {
       // The words themselves: past an imported file's own header, straight to its transcript when it has one.
       text = text.replace(/(^|\n)---\n(?:[a-z_]+:[^\n]*\n)+---\n*/gi, "$1"); const tr = text.split(/^## Transcript\s*$/m)[1]; if (tr) text = tr;
       text = text.replace(/^(#+ .*|> .*|Saved by .*|Date: .*|## \w+.*)$/gm, "").replace(/\[[\d:]+\]\s*([A-Z]:\s*)?/g, "").replace(/\n{2,}/g, "\n").trim(); } catch {} return { id: it.id, title: it.title, text: text || it.summary }; });
-    const kinds = await usage.withPerson(p.id, () => withEngine({ kind: "claude" }, () => thoughts.classify(notes, store.read<{ title: string; kind: string }[]>(join(p.dir, "thought-taught.json"), [])))).catch((e) => { console.error(`[thoughts] ${p.id}: ${String(e).slice(0, 160)}`); return null; });
+    const kinds = await usage.withPerson(p.id, () => usage.withStep("kinds", () => withEngine({ kind: "claude" }, () => thoughts.classify(notes, store.read<{ title: string; kind: string }[]>(join(p.dir, "thought-taught.json"), []))))).catch((e) => { console.error(`[thoughts] ${p.id}: ${String(e).slice(0, 160)}`); return null; });
     if (!kinds) continue;
     for (const [id, k] of Object.entries(kinds.kinds)) {
       const page = await gb.getPage(scope, id).catch(() => null); const content: string = page?.content ?? page?.markdown ?? ""; if (!content.startsWith("---")) continue;
@@ -671,8 +678,8 @@ async function sparksFrom(person: Person, slug: string, title: string, text: str
   // lines only for people who turned Remind on; the things to make real always for the owner.
   const owner = await isOwner(person).catch(() => false);
   const [lines, acts] = await Promise.all([
-    remind.on(person.dir) ? usage.withPerson(person.id, () => withEngine({ kind: "claude" }, () => remind.find(text, title, chat, pieces.locate))).catch(() => []) : [],
-    owner ? usage.withPerson(person.id, () => withEngine({ kind: "claude" }, () => remind.findActions(text, title, chat, pieces.locate))).catch((e) => { console.error(`[remind] actions ${person.id}: ${String(e).slice(0, 200)}`); return []; }) : [],
+    remind.on(person.dir) ? usage.withPerson(person.id, () => usage.withStep("remind", () => withEngine({ kind: "claude" }, () => remind.find(text, title, chat, pieces.locate)))).catch(() => []) : [],
+    owner ? usage.withPerson(person.id, () => usage.withStep("actions", () => withEngine({ kind: "claude" }, () => remind.findActions(text, title, chat, pieces.locate)))).catch((e) => { console.error(`[remind] actions ${person.id}: ${String(e).slice(0, 200)}`); return []; }) : [],
   ]);
   console.log(`[remind] ${person.id}: read ${slug}: ${lines.length} to live, ${acts.length} to make real`);
   for (const s of [...acts, ...lines]) {
@@ -695,7 +702,7 @@ const kickAgents = () => { setTimeout(() => agents.drain(allPeople).catch((e) =>
 agents.recover(allPeople).then(kickAgents).catch(() => {});
 setInterval(kickAgents, 30_000);
 // Sparks (sparks.ts): the slow pass over everything saved before Remind existed, a few pages every half hour.
-setInterval(async () => { for (const p of await allPeople()) if (await isOwner(p)) await sparks.tick(p, (text, title) => usage.withPerson(p.id, () => withEngine({ kind: "claude" }, () => remind.find(text, title, chat, pieces.locate)))).catch((e) => console.error(`[sparks] ${p.id}: ${String(e).slice(0, 200)}`)); }, 30 * 60_000);
+setInterval(async () => { for (const p of await allPeople()) if (await isOwner(p)) await sparks.tick(p, (text, title) => usage.withPerson(p.id, () => usage.withStep("sparks", () => withEngine({ kind: "claude" }, () => remind.find(text, title, chat, pieces.locate))))).catch((e) => console.error(`[sparks] ${p.id}: ${String(e).slice(0, 200)}`)); }, 30 * 60_000);
 // Create (create.ts): what a project's Create tab queued is made here, one job at a time.
 const kickCreate = () => { setTimeout(() => create.drain(allPeople).catch((e) => console.error(`[create] ${String(e).slice(0, 200)}`)), 200); };
 create.recover(allPeople).then(kickCreate).catch(() => {});
@@ -1618,6 +1625,8 @@ const routed = Bun.serve({
     "/api/grok-routine/test": { POST: withPerson(async (req, p) => { const b: any = await req.json().catch(() => ({})); const ok = await mcp.startRoutine(p.id, b.event && typeof b.event === "object" ? { ...b.event, test: true } : { event: "test", note: "Recall says hello." }); return json({ ok, ...mcp.routineStatus(p.id) }, ok ? 200 : 502); }) },
     "/api/meetings/recent": withPerson(async (req, p) => json({ meetings: await recentMeetings(p, Math.min(30, Number(new URL(req.url).searchParams.get("limit")) || 10)) }, 200)),
     // What Claude has cost this month, per person (usage.ts). Owner only.
+    "/api/usage/limits": { POST: withPerson(async (req, p) => { if (!(await isOwner(p).catch(() => false))) return json({ error: "Only the owner sets the caps." }, 403);
+      const b: any = await req.json().catch(() => ({})); return json({ limits: await usage.setLimits({ daily_usd: b.daily_usd, monthly_usd: b.monthly_usd }) }, 200); }) },
     "/api/usage": withPerson(async (req, p) => (await isOwner(p).catch(() => false)) ? json(usage.report(new URL(req.url).searchParams.get("month") || undefined), 200) : json({ error: "Only the owner sees costs." }, 403)),
     "/api/me": withPerson(async (_req, p) => json({ id: p.id, name: p.name, source: p.source }, 200)),
     "/api/health": async () => json({ ok: true, library: await gb.callTool("whoami").catch((e) => ({ error: String(e) })) }, 200),

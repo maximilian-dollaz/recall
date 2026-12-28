@@ -263,6 +263,27 @@ test("the gear is on every tab and opens Connectors", async ({ page, problems })
   await expect(page).toHaveURL(/\/connectors/);
 });
 
+test("the owner sees what models cost and can change the spending caps", async ({ page, problems }, info) => {
+  await page.goto("/connectors");
+  const card = page.locator("#spend");
+  await expect(card).toBeVisible();
+  await expect(page.locator("#sp-today")).toContainText(/\$\d+\.\d\d of \$\d+\.\d\d/);
+  await expect(page.locator("#sp-chip")).toHaveText(/Under cap|Stopped/);
+  await checkScreen(page, info, "Connectors: spending");
+  await page.locator("#sp-day").fill("2.5");
+  await page.locator("#sp-mon").fill("30");
+  await page.locator("#sp-save").click();
+  await expect(page.locator("#sp-save")).toHaveText("Saved");
+  await page.reload();
+  await expect(page.locator("#sp-day")).toHaveValue("2.5");
+  await expect(page.locator("#sp-mon")).toHaveValue("30");
+  // A cap below zero is ignored, not saved.
+  const r = await page.request.post("/api/usage/limits", { data: { daily_usd: -1 } });
+  expect((await r.json()).limits.daily_usd).toBe(2.5);
+  // Put the defaults back for the other tests.
+  await page.request.post("/api/usage/limits", { data: { daily_usd: 0.25, monthly_usd: 5 } });
+});
+
 test("the last tab you used opens next time", async ({ page, problems }) => {
   await page.goto("/"); await openTab(page, "improve");
   await page.reload();

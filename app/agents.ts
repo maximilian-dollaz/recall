@@ -166,6 +166,7 @@ async function claudeRound(system: string, user: string): Promise<Thought> {
   const deadline = Date.now() + 12 * 60_000; // one round never holds the queue longer than this
   for (let turn = 0; turn < 6; turn++) {
     if (Date.now() > deadline) throw new Error("took too long");
+    usage.guard(); // the spending stop covers agents too
     const body: any = { model: MODEL, max_tokens: 16000, system, messages, tools: [{ type: SEARCH_TOOLS[tool], name: "web_search", max_uses: 6 }] };
     const headers: Record<string, string> = { "content-type": "application/json", "x-api-key": KEY, "anthropic-version": "2023-06-01" };
     if (fallback) { body.fallbacks = "default"; headers["anthropic-beta"] = "server-side-fallback-2026-07-01"; }
@@ -201,6 +202,7 @@ async function claudeRound(system: string, user: string): Promise<Thought> {
 async function grokRound(system: string, user: string): Promise<Thought> {
   const k = xaiKey(); if (!k) throw new Error("no xAI key on this server");
   const sp = spent(); if (sp.usd >= sp.cap) throw new Error(`this month's agent budget ($${sp.cap}) is used up; runs start again next month`);
+  usage.guard();
   let res: Response | null = null;
   for (let attempt = 0; attempt < 4; attempt++) {
     res = await fetch("https://api.x.ai/v1/responses", { method: "POST", signal: AbortSignal.timeout(10 * 60_000),
@@ -214,6 +216,7 @@ async function grokRound(system: string, user: string): Promise<Thought> {
   const d: any = await res.json();
   const usd = Number(d?.usage?.cost_in_usd_ticks ?? 0) / 1e10; // xAI counts cost in ten-billionths of a dollar
   await addSpend(usd);
+  await usage.spend(usd, GROK_MODEL);
   console.log(`[agents] grok ${GROK_MODEL}: $${usd.toFixed(4)} (${d?.usage?.num_server_side_tools_used ?? 0} searches); month $${spent().usd.toFixed(2)} of $${MONTHLY_CAP}`);
   let text = ""; const sources: Source[] = [];
   for (const o of d.output ?? []) {
@@ -291,7 +294,7 @@ export async function drain(people: () => Promise<Person[]>) {
     for (const p of await people()) {
       for (let n = 0; n < 5; n++) {
         const next = ledger(p.dir).runs.find((r) => r.status === "queued"); if (!next) break;
-        await usage.withPerson(p.id, () => work(p, next.id));
+        await usage.withPerson(p.id, () => usage.withStep("agents", () => work(p, next.id)));
       }
     }
   } finally { busy = false; }
