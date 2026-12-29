@@ -318,16 +318,17 @@ export function all(person: { id: string }, opts: { keyBoxes?: string[] } = {}):
     const name = meetings.VENDORS[v].name, st = safe(() => meetings.status(v, person.id), { connected: false } as ReturnType<typeof meetings.status>);
     const connect = { label: `Connect ${name}`, href: `/connect/${v}` };
     // Roots: connecting brings the last 30 days; this reaches back a year, only when the person asks.
-    const older = { label: "Bring in older meetings (past year)", href: `/api/connectors/${v}/older`, post: true };
+    const reach = meetings.VENDORS[v].firstDays ?? 0; // a first sync that already reached back a year has nothing older to offer
+    const older = reach >= 365 ? undefined : { label: "Bring in older meetings (past year)", href: `/api/connectors/${v}/older`, post: true };
     if (meetings.VENDORS[v].key) {
       const key = { post: `/api/connectors/${v}/key`, label: st.connected ? `Paste a new ${name} key` : `Connect ${name}`,
         steps: [`Open ${name} on the web (fathom.video, the free plan is enough) and go to Settings, then API Access.`, "Make a new API key and copy it.", "Paste it here. Recall checks it, brings in your last 30 days with full transcripts, then each new meeting as soon as Fathom finishes it."] };
       out.push({ id: v, name, what: `Your ${name} meetings are saved with their summary, action items and full transcript.`, direction: "in", key,
-        ...(st.error ? { state: "ready", needs: st.error } : st.connected ? { state: "on", last: st.last_sync, action: older } : { state: "ready" }) });
+        ...(st.error ? { state: "ready", needs: st.error } : st.connected ? { state: "on", last: st.last_sync, ...(older ? { action: older } : {}) } : { state: "ready" }) });
       continue;
     }
-    out.push({ id: v, name, what: `Your ${name} meetings are saved with their notes and transcript.`, direction: "in", ...(v === "granola" ? { paste: true } : {}),
-      ...(st.error ? { state: "ready", needs: st.error, action: connect } : st.connected ? { state: "on", last: st.last_sync, action: older } : { state: "ready", action: connect }) });
+    out.push({ id: v, name, what: v === "roam" ? "Every Magic Minutes meeting you were in, past and new, is saved with its summary, action items and who said what." : `Your ${name} meetings are saved with their notes and transcript.`, direction: "in", ...(v === "granola" ? { paste: true } : {}),
+      ...(st.error ? { state: "ready", needs: st.error, action: connect } : st.connected ? { state: "on", last: st.last_sync, ...(older ? { action: older } : {}) } : { state: "ready", action: connect }) });
   }
   const ln = safe(() => meetings.inboundStatus(person.id), { made: false, saved: 0 } as ReturnType<typeof meetings.inboundStatus>);
   out.push({ id: "link", name: "Any other notetaker", what: "Fireflies, tl;dv, Zoom, Teams or anything else: send each meeting to your own private Recall link.", direction: "in",

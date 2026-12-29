@@ -307,6 +307,8 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
   const keep = new Map<string, { id: string; size: number }>();
   for (const m of meetings) { const k = keep.get(m.key); if (!k || m.size > k.size) keep.set(m.key, m); }
   const dupes = new Set(meetings.filter((m) => keep.get(m.key)!.id !== m.id).map((m) => m.id));
+  // On the company side one call is one tile too (29 Dec 2026), unless someone put their copy there by hand.
+  if (brain0) for (const [k, l] of byProject) byProject.set(k, l.filter((p) => !dupes.has(p.id) || p.item.companyWhy === "hand"));
   // Pins show only while their save is still on the board: unsharing takes them away too.
   const pins = (b?.pins ?? []).map((p) => all.get(`${p.person}:${p.slug}`)).filter(Boolean) as Post[];
   const c = { at: Date.now(), byProject, allowed, pins, names, all, dirs, dupes };

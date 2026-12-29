@@ -111,9 +111,9 @@ test("a finished meeting is saved once with its summary, actions, who was there 
   expect(md).toContain("- [x] Done thing");
   expect(md).toContain("[00:00:02] Dana Chen: Hi, Sam. Let's start with the trip.");
   expect(md).not.toContain("Still going");
-  // The first look reaches back 30 days, and asks for the summary so Roam says when each meeting ended.
+  // The first look reaches back a year (every Magic Minutes meeting), and asks for the summary so Roam says when each meeting ended.
   const list = asked.find((x) => x.name === "meeting_list")!.a;
-  expect(Math.round((Date.now() - Date.parse(list.after)) / 864e5)).toBe(30);
+  expect(Math.round((Date.now() - Date.parse(list.after)) / 864e5)).toBe(365);
   expect(list.expand).toBe("summary");
   // A second pass saves nothing new while the transcript is still being made, and never twice what it has.
   const again: typeof got = [];
