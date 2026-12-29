@@ -42,10 +42,11 @@ test("nothing configured: every connector is listed, honest, and nothing is sent
   const calls = mockFetch();
   const list = connectors.all(me);
   expect(calls.length).toBe(0);
-  expect(list.map((c) => c.id)).toEqual(["granola", "otter", "fathom", "link", "apple-notes", "drive", "share", "photos", "voice", "metricool", "canva"]);
+  expect(list.map((c) => c.id)).toEqual(["granola", "otter", "fathom", "roam", "link", "apple-notes", "drive", "share", "photos", "voice", "metricool", "canva"]);
   const by = Object.fromEntries(list.map((c) => [c.id, c]));
   expect(by.granola.state).toBe("ready"); expect(by.granola.action?.href).toBe("/connect/granola");
   expect(by.otter.state).toBe("ready"); expect(by.otter.action?.href).toBe("/connect/otter");
+  expect(by.roam.state).toBe("ready"); expect(by.roam.action?.href).toBe("/connect/roam");
   expect(by.fathom.state).toBe("ready"); expect(by.fathom.action).toBeUndefined(); expect(by.fathom.key?.post).toBe("/api/connectors/fathom/key");
   expect(by.link.state).toBe("ready"); expect(by.link.link?.get).toBe("/api/connectors/link");
   expect(by["apple-notes"].state).toBe("shortcut"); expect(by["apple-notes"].action?.href).toBe("/my-shortcut");

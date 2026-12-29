@@ -1,4 +1,4 @@
-// Meeting recorders (Granola, Otter, Fathom, and any other through a "send here" link): each person's meetings
+// Meeting recorders (Granola, Otter, Fathom, Roam, and any other through a "send here" link): each person's meetings
 // flow into their own library, on their own.
 // Fathom has no sign-in for outside apps that gives the transcript, so each person pastes their own Fathom API key
 // once (Fathom: Settings, API Access). It's checked before it's kept.
@@ -26,10 +26,15 @@ import { auth, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { DATA, TWIN } from "./paths.ts";
 
-export const VENDORS = {
-  granola: { name: "Granola", url: "https://mcp.granola.ai/mcp", scope: undefined as string | undefined, key: false },
-  otter: { name: "Otter", url: "https://mcp.otter.ai/mcp", scope: "profile:read conversations:read" as string | undefined, key: false },
-  fathom: { name: "Fathom", url: "https://api.fathom.ai/external/v1", scope: undefined as string | undefined, key: true },
+export const VENDORS: Record<"granola" | "otter" | "fathom" | "roam", { name: string; url: string; scope?: string; key: boolean; firstDays?: number }> = {
+  granola: { name: "Granola", url: "https://mcp.granola.ai/mcp", scope: undefined, key: false },
+  otter: { name: "Otter", url: "https://mcp.otter.ai/mcp", scope: "profile:read conversations:read", key: false },
+  fathom: { name: "Fathom", url: "https://api.fathom.ai/external/v1", scope: undefined, key: true },
+  // Roam's own MCP server signs apps in with OAuth (dynamic client registration, PKCE), like Granola. Read-only scopes.
+  roam: { name: "Roam", url: Bun.env.ROAM_MCP_URL ?? "https://api.ro.am/mcp", scope: "meetings:read user:read", key: false,
+    // Every Magic Minutes meeting, past ones included (Max, 29 Dec 2026): a Roam is one team's office, with weeks of
+    // history rather than years, so its first sync reaches back a year.
+    firstDays: 365 },
 };
 export type Vendor = keyof typeof VENDORS;
 export const isVendor = (v: unknown): v is Vendor => typeof v === "string" && v in VENDORS;
@@ -37,6 +42,7 @@ export const isVendor = (v: unknown): v is Vendor => typeof v === "string" && v 
 const DIR = Bun.env.RECALL_CONNECTORS ?? (TWIN ? join(DATA, "connectors") : join(Bun.env.HOME ?? "", ".gbrain/serve/connectors"));
 /** How far back the first sync reaches (days). Older meetings come in only when asked (bringOlder). */
 const FIRST_DAYS = Number(Bun.env.MEETINGS_FIRST_DAYS ?? 30);
+const firstDays = (v: Vendor) => Math.max(VENDORS[v].firstDays ?? 0, FIRST_DAYS);
 const HISTORY_FROM = "2015-01-01";
 const BOOT = Date.now();
 
@@ -44,6 +50,7 @@ type Who = { id: string; name: string; email: string };
 type Stored = { redirect?: string; client?: OAuthClientInformationMixed; tokens?: OAuthTokens; verifier?: string; state?: string;
   connected_at?: string; last_sync?: string; last_error?: string; seen?: string[]; saved?: number; syncing?: string; api_key?: string;
   /** The first sync (and a "bring in older" pass) reaches back to here. */ from?: string;
+  /** Something wasn't ready or couldn't be read: the next sync starts from here again, so it isn't lost. */ resume?: string;
   /** Fathom's push: its webhook id and signing secret, and the private token in the address it posts to. */ hook?: { id: string; secret: string; token: string; url: string } };
 
 const file = (pid: string, v: Vendor) => join(DIR, pid.replace(/[^a-z0-9_-]/gi, "_"), `${v}.json`);
@@ -51,6 +58,8 @@ function read(pid: string, v: Vendor): Stored { try { return JSON.parse(readFile
 function write(pid: string, v: Vendor, s: Stored) { const f = file(pid, v); mkdirSync(join(f, ".."), { recursive: true, mode: 0o700 }); writeFileSync(f, JSON.stringify(s, null, 2), { mode: 0o600 }); }
 const patch = (pid: string, v: Vendor, fn: (s: Stored) => void) => { const s = read(pid, v); fn(s); write(pid, v, s); };
 
+/** This one meeting isn't finished at the vendor yet; the others can still be read. */
+class NotReady extends Error { constructor() { super("not ready yet"); } }
 class NeedsSignIn extends Error { constructor(public url: URL) { super("sign-in needed"); } }
 
 /** OAuth client kept in that file. `interactive` hands back the sign-in page instead of failing. */
@@ -65,10 +74,10 @@ class Provider implements OAuthClientProvider {
   state() { return this.s.state ?? ""; }
   clientInformation() { return this.redirect && this.s.redirect !== this.redirect ? undefined : this.s.client; }
   saveClientInformation(c: OAuthClientInformationMixed) { this.s.client = c; this.s.redirect = this.redirectUrl; write(this.pid, this.v, this.s); }
-  tokens() { return this.s.tokens; }
+  tokens() { return this.interactive ? undefined : this.s.tokens; } // a new sign-in never leans on the old one
   saveTokens(t: OAuthTokens) { this.s.tokens = t; this.s.connected_at ??= new Date().toISOString(); write(this.pid, this.v, this.s); }
   redirectToAuthorization(u: URL) { this.authUrl = u; if (!this.interactive) throw new NeedsSignIn(u); }
-  saveCodeVerifier(cv: string) { this.s.verifier = cv; write(this.pid, this.v, this.s); }
+  saveCodeVerifier(cv: string) { if (!this.interactive) return; /* a sync that needs a sign-in never spoils one in progress */ this.s.verifier = cv; write(this.pid, this.v, this.s); }
   codeVerifier() { if (!this.s.verifier) throw new Error("no sign-in in progress"); return this.s.verifier; }
   invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery") {
     if (scope === "all" || scope === "client") delete this.s.client;
@@ -83,8 +92,7 @@ export async function startConnect(v: Vendor, person: Who, redirect: string): Pr
   if (VENDORS[v].key) throw new Error(`${VENDORS[v].name} connects with a key on the Connectors page`);
   const s = read(person.id, v);
   s.state = `${person.id}.${randomBytes(16).toString("hex")}`;
-  delete s.tokens; delete s.last_error;
-  write(person.id, v, s);
+  write(person.id, v, s); // the old sign-in (and what is wrong with it) stays until the new one is finished: cancelling changes nothing
   const p = new Provider(person.id, v, s, redirect, true);
   await auth(p, { serverUrl: VENDORS[v].url, scope: VENDORS[v].scope });
   if (!p.authUrl) throw new Error(`${VENDORS[v].name} didn't send a sign-in page`);
@@ -99,7 +107,7 @@ export async function finishConnect(v: Vendor, person: Who, state: string, code:
   const s = read(person.id, v);
   if (!s.state || s.state !== state || !state.startsWith(`${person.id}.`)) throw new Error(`This sign-in link is old. Tap Connect ${VENDORS[v].name} again.`);
   await auth(new Provider(person.id, v, s, undefined, false), { serverUrl: VENDORS[v].url, authorizationCode: code, scope: VENDORS[v].scope });
-  delete s.state; delete s.verifier;
+  delete s.state; delete s.verifier; delete s.last_error;
   s.seen ??= [];
   write(person.id, v, s);
 }
@@ -114,7 +122,7 @@ export function adopt(v: Vendor, pid: string, from: { client?: OAuthClientInform
 export function status(v: Vendor, pid: string) {
   const s = read(pid, v);
   return { connected: !!(s.tokens || s.api_key), connected_at: s.connected_at, last_sync: s.last_sync, saved: s.saved ?? 0, syncing: !!s.syncing, error: s.last_error,
-    from: s.from ?? (s.connected_at ? new Date(Date.parse(s.connected_at) - FIRST_DAYS * 864e5).toISOString() : undefined), push: !!s.hook };
+    from: s.from ?? (s.connected_at ? new Date(Date.parse(s.connected_at) - firstDays(v) * 864e5).toISOString() : undefined), push: !!s.hook };
 }
 export function disconnect(v: Vendor, pid: string) { const s = read(pid, v); if (s.hook && s.api_key) fathomUnhook(s.api_key, s.hook.id); rmSync(file(pid, v), { force: true }); }
 export const connected = (v: Vendor, pid: string) => existsSync(file(pid, v)) && !!(read(pid, v).tokens || read(pid, v).api_key);
@@ -175,7 +183,7 @@ export async function fathomPushed(token: string, headers: Headers, raw: string,
 
 /** Reach further back on the next sync: `days` before today (meetings already in Recall are skipped). */
 export function bringOlder(v: Vendor, pid: string, days: number) {
-  patch(pid, v, (x) => { x.from = new Date(Date.now() - Math.max(1, Math.min(days, 3650)) * 864e5).toISOString(); delete x.last_sync; });
+  patch(pid, v, (x) => { x.from = new Date(Date.now() - Math.max(1, Math.min(days, 3650)) * 864e5).toISOString(); delete x.last_sync; delete x.resume; });
 }
 
 async function withClient<T>(v: Vendor, pid: string, fn: (c: Client) => Promise<T>): Promise<T> {
@@ -187,6 +195,8 @@ async function withClient<T>(v: Vendor, pid: string, fn: (c: Client) => Promise<
     return await fn(client);
   } catch (e) {
     if (e instanceof NeedsSignIn || /unauthori[sz]ed|invalid_token|invalid_grant|401/i.test(String(e))) throw new Error(`${VENDORS[v].name} sign-in expired. Tap Connect ${VENDORS[v].name} again.`);
+    // A Roam admin says yes to each new app once (Roam's default); the sign-in itself is fine and is kept.
+    if (v === "roam" && /approv/i.test(String(e))) throw new Error("Roam needs an admin's OK for Recall. In Roam: Administration, then Developer, then approve Recall. Your meetings come in after that, nothing else to do here.");
     throw e;
   } finally { await client.close().catch(() => {}); }
 }
@@ -274,6 +284,57 @@ async function otterTranscript(c: Client, id: string): Promise<{ text: string; s
   return { text: typeof m?.text === "string" ? m.text : typeof m === "string" ? m : "", summary: m?.summary ?? m?.short_summary };
 }
 
+// ── Roam ─────────────────────────────────────────────────────────────────────
+// Roam's "Magic Minutes". meeting_list pages through {meetings, nextCursor}; with expand=summary each meeting also says
+// when it ended (a meeting still running has no end and waits). meeting_info gives the summary, action items and who was
+// there; meeting_transcript gives WebVTT ("<v Name>" speaker tags), or a 404 transcript_pending (the transcript is still
+// being made: the meeting waits for the next sync, two days at most) or transcript_unavailable (never transcribed: notes only).
+// A personal sign-in sees the meetings its owner was in or was shared, so each person's own Roam brings their own.
+// Roam allows 1 request a second, so each meeting's two reads are spaced out.
+const ROAM_PAUSE = Number(Bun.env.ROAM_PAUSE_MS ?? 1100);
+const spaces = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim();
+async function roamList(c: Client, since: Date | null): Promise<Meeting[]> {
+  const out: Meeting[] = []; let cursor: string | undefined;
+  for (let page = 0; page < 100; page++) {
+    const r = await call(c, "meeting_list", { limit: 10, expand: "summary", ...(since ? { after: since.toISOString() } : {}), ...(cursor ? { cursor } : {}) });
+    for (const m of (r?.meetings ?? []) as any[]) {
+      if (!m?.id || !m.end) continue; // still running: its notes and transcript aren't final
+      out.push({ id: String(m.id), title: spaces(m.title) || "Meeting", date: String(m.start ?? ""), attendees: [], summary: typeof m.summary === "string" ? m.summary : undefined });
+    }
+    cursor = r?.nextCursor || r?.next_cursor || undefined; if (!cursor) break;
+    await Bun.sleep(ROAM_PAUSE);
+  }
+  return out;
+}
+/** Roam's WebVTT as lines of "[hh:mm:ss] Name: words", a speaker's back-to-back cues joined into one line. */
+export function roamVtt(vtt: string): string {
+  const out: { at: string; who: string; text: string }[] = []; let at = "";
+  for (const line of String(vtt ?? "").replace(/\r\n?/g, "\n").split("\n")) {
+    const t = /^(\d\d:\d\d:\d\d)\.\d+\s+-->/.exec(line); if (t) { at = t[1]; continue; }
+    const v = /^<v ([^>]*)>(.*)$/.exec(line); if (!v) continue;
+    const who = spaces(v[1]) || "Speaker", text = spaces(v[2]); if (!text) continue;
+    const last = out[out.length - 1];
+    if (last && last.who === who) last.text += " " + text; else out.push({ at, who, text });
+  }
+  return out.map((x) => `[${x.at}] ${x.who}: ${x.text}`).join("\n");
+}
+export function roamNotes(info: any): string {
+  const actions = ((info?.actionItems ?? []) as any[]).filter((a) => a?.title)
+    .map((a) => `- [${a.complete ? "x" : " "}] ${spaces(a.title)}${a.description ? `: ${spaces(a.description)}` : ""}${a.suggestedAssigneeName ? ` (${spaces(a.suggestedAssigneeName)})` : ""}`);
+  return [typeof info?.summary === "string" ? info.summary.trim() : "", actions.length ? `### Action items\n\n${actions.join("\n")}` : ""].filter(Boolean).join("\n\n");
+}
+async function roamBody(c: Client, m: Meeting): Promise<Body> {
+  const info = await call(c, "meeting_info", { id: m.id, maxParticipants: 50 });
+  await Bun.sleep(ROAM_PAUSE);
+  const raw = await call(c, "meeting_transcript", { id: m.id }).catch((e) => { if (/transcript_unavailable/.test(String(e))) return "";
+    if (!/transcript_pending/.test(String(e))) throw e;
+    if (Date.now() - (Date.parse(m.date) || 0) > 2 * 864e5) return ""; // it never came: the summary is saved on its own
+    throw new NotReady(); });
+  const attendees = [...new Set(((info?.participants ?? []) as any[]).map((p) => spaces(p?.name || p?.email)).filter(Boolean))];
+  await Bun.sleep(ROAM_PAUSE);
+  return { notes: roamNotes(info) || m.summary || "", transcript: roamVtt(typeof raw === "string" ? raw : ""), attendees };
+}
+
 // ── Fathom ───────────────────────────────────────────────────────────────────
 // GET /meetings pages through { items, next_cursor }; with include_summary, include_transcript and include_action_items
 // each meeting comes whole, so one listing is the whole sync. Those listings count as "heavy" (30 a minute), so pages
@@ -287,7 +348,8 @@ async function fathomGet(key: string, path: string, q: Record<string, string>): 
     return r.json();
   }
 }
-type Body = { notes: string; transcript: string };
+/** `attendees` is for a vendor whose listing doesn't say who was there (Roam): it's filled in when the meeting is read. */
+type Body = { notes: string; transcript: string; attendees?: string[] };
 const FATHOM_PAUSE = Number(Bun.env.FATHOM_PAUSE_MS ?? 2500);
 /** One Fathom meeting (an item of GET /meetings, or a pushed one: the same shape), with its notes and transcript. */
 function fathomMeeting(m: any): { meeting: Meeting; body: Body } | null {
@@ -324,9 +386,10 @@ async function withSource<T>(v: Vendor, person: Who, fn: (src: Source) => Promis
     } catch (e) { if (/Fathom 40[13]/.test(String(e))) throw new Error("Fathom stopped accepting the key. Paste a new one on the Connectors page."); throw e; }
   }
   return withClient(v, person.id, (c) => fn({
-    list: (since) => v === "granola" ? granolaList(c, since) : otterList(c, since),
+    list: (since) => v === "granola" ? granolaList(c, since) : v === "roam" ? roamList(c, since) : otterList(c, since),
     body: async (m) => {
       if (v === "granola") return { notes: await granolaNotes(c, m.id), transcript: await granolaTranscript(c, m.id, person.name) };
+      if (v === "roam") return roamBody(c, m);
       const t = await otterTranscript(c, m.id); return { notes: t.summary ?? m.summary ?? "", transcript: t.text };
     },
   }));
@@ -342,19 +405,22 @@ export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<n
   // A sync this process started is still running; one from before a restart is over and picks up where it stopped.
   if (s.syncing && Date.parse(s.syncing) >= BOOT) return 0;
   patch(person.id, v, (x) => { x.syncing = new Date().toISOString(); });
-  const since = s.last_sync ? new Date(Date.parse(s.last_sync) - 2 * 864e5) : new Date(Date.parse(s.from ?? "") || Date.now() - FIRST_DAYS * 864e5);
+  const since = s.resume ? new Date(s.resume) : s.last_sync ? new Date(Date.parse(s.last_sync) - 2 * 864e5) : new Date(Date.parse(s.from ?? "") || Date.now() - firstDays(v) * 864e5);
   const seen = new Set(s.seen ?? []);
-  let saved = 0;
+  let saved = 0, left = false, failed = 0;
   try {
     saved = await withSource(v, person, async (src) => {
       const listed = await src.list(since);
       // The twin takes a handful per sync, so a test never pulls (and pays to sort) someone's whole history.
-      const fresh = listed.filter((m) => !seen.has(m.id)).slice(0, TWIN ? 8 : Infinity);
+      const all = listed.filter((m) => !seen.has(m.id)), fresh = all.slice(0, TWIN ? 8 : Infinity); left = fresh.length < all.length;
       console.log(`[meetings] ${person.id} ${v}: ${fresh.length} new of ${listed.length} listed`);
       let n = 0;
       for (const m of fresh) {
         // Digestion: what can't be read now is left for the next pass, never filed as an error page.
-        let b: Body; try { b = await src.body(m); } catch (e) { console.error(`[meetings] ${person.id} ${v}: one meeting not read yet (${String(e).slice(0, 120)}), next sync tries again`); break; }
+        let b: Body; try { b = await src.body(m); } catch (e) { left = true; console.error(`[meetings] ${person.id} ${v}: one meeting not read yet (${String(e).slice(0, 120)}), next sync tries again`); if (e instanceof NotReady) continue;
+          // One meeting that never opens must not hold back every older one; three in a row means the vendor is down or busy.
+          if (++failed >= 3) break; continue; }
+        failed = 0;
         const { notes, transcript } = b;
         // Nothing written yet: a meeting from the last day is probably still being summarised, so it waits;
         // an older one that's still empty (a few words, no summary) is not worth a page.
@@ -362,13 +428,13 @@ export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<n
           if (Date.now() - (Date.parse(m.date) || 0) < 864e5) continue;
           seen.add(m.id); patch(person.id, v, (x) => { x.seen = [...seen]; }); continue;
         }
-        await saveMeeting(person, save, m, { notes, transcript }, v, VENDORS[v].name);
+        await saveMeeting(person, save, m, b, v, VENDORS[v].name);
         seen.add(m.id); n++;
         patch(person.id, v, (x) => { x.seen = [...seen]; x.saved = (x.saved ?? 0) + 1; }); // a crash mid-run never saves a meeting twice
       }
       return n;
     });
-    patch(person.id, v, (x) => { x.last_sync = new Date().toISOString(); delete x.last_error; });
+    patch(person.id, v, (x) => { x.last_sync = new Date().toISOString(); delete x.last_error; if (left) x.resume = since.toISOString(); else delete x.resume; });
   } catch (e) {
     if ((e as any)?.code === "intake-full") { patch(person.id, v, (x) => { delete x.last_error; }); return saved; } // ten waiting: the rest come after
     const msg = String((e as Error).message ?? e).slice(0, 200);
@@ -381,7 +447,8 @@ export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<n
 /** One meeting as a markdown page in this person's library, filed like any other save. */
 async function saveMeeting(person: Who, save: Saver, m: Meeting, b: Body, source: string, from: string) {
   const day = m.date ? (isNaN(Date.parse(m.date)) ? m.date : new Date(m.date).toISOString().slice(0, 10)) : "";
-  const md = [`# ${m.title}`, [day && `Date: ${day}`, m.attendees.length && `With: ${m.attendees.join(", ")}`, `From ${from}`].filter(Boolean).join("  \n"),
+  const who = m.attendees.length ? m.attendees : b.attendees ?? [];
+  const md = [`# ${m.title}`, [day && `Date: ${day}`, who.length && `With: ${who.join(", ")}`, `From ${from}`].filter(Boolean).join("  \n"),
     "", "## Notes", "", b.notes || "(no notes)", ...(b.transcript ? ["", "## Transcript", "", b.transcript] : [])].join("\n");
   const tmp = join(tmpdir(), `meeting-${person.id}-${source}-${m.id.replace(/[^\w-]/g, "_")}-${randomBytes(4).toString("hex")}`); mkdirSync(tmp, { recursive: true });
   const path = join(tmp, `${`${day} ${m.title}`.trim().replace(/[/\\:*?"<>|]+/g, "-").slice(0, 90) || "Meeting"}.md`); writeFileSync(path, md);

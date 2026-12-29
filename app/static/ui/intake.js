@@ -4,7 +4,7 @@
 (() => {
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const post = (u, body) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
-  const SOURCE = (s) => s.startsWith('drive:') ? 'Google Drive' : s === 'meeting:granola' ? 'Granola' : s === 'meeting:otter' ? 'Otter' : s === 'apple-notes' ? 'Apple Notes' : 'a connector';
+  const SOURCE = (s) => s.startsWith('drive:') ? 'Google Drive' : s === 'meeting:granola' ? 'Granola' : s === 'meeting:otter' ? 'Otter' : s === 'meeting:roam' ? 'Roam' : s === 'apple-notes' ? 'Apple Notes' : 'a connector';
   let state = { items: [], limit: 10, projects: [] }, choice = null, el = null, poll = null, batch = 0; // batch: how many this round started with
 
   const seg = (name, on, a, b) => `<span class="ik-seg" data-seg="${name}"><button type="button" data-v="0" aria-pressed="${!on}">${a}</button><button type="button" data-v="1" aria-pressed="${on}">${b}</button></span>`;

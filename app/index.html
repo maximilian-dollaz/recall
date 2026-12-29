@@ -59,6 +59,8 @@
   .mcard .mdate { display:inline-block; font-size:.75rem; padding:2px 8px; border-radius:999px; background:var(--accent-soft); color:var(--fg); margin-bottom:5px; width:max-content }
   /* Company meetings: a row per meeting (day, title, who and project, subjects) and filter chips. */
   .mtgs { display:grid; gap:8px }
+  #browse, .mcard { overflow-wrap:anywhere } /* a link or a very long word in a meeting's title breaks instead of pushing the page off a phone's side */
+  @media (max-width:600px) { #browse .crumb button { min-height:44px; display:inline-flex; align-items:center } }
   #browse .mcrumb button { min-height:44px !important; display:inline-flex !important; align-items:center } /* a thumb's tap on a phone */
   .mtg { all:unset; box-sizing:border-box; display:grid; grid-template-columns:64px minmax(0,1fr); gap:13px; padding:13px; border:1px solid var(--line); border-radius:13px; cursor:pointer; min-height:44px }
   .mtg:focus-visible { outline:2px solid var(--accent); outline-offset:2px } @media (hover:hover) { .mtg:hover { border-color:var(--accent) } }
@@ -542,7 +544,7 @@
       <button id="tab-improve">Improve</button>
     </nav>
   </header>
-  <div id="meetings" class="card connect" hidden><a href="/connect/granola" data-v="granola">Connect Granola</a><a href="/connect/otter" data-v="otter">Connect Otter</a><a href="/connectors" class="all">All connectors</a><span>Your meetings save to Recall on their own.</span><button type="button" class="x" aria-label="Hide">×</button></div>
+  <div id="meetings" class="card connect" hidden><a href="/connect/granola" data-v="granola">Connect Granola</a><a href="/connect/otter" data-v="otter">Connect Otter</a><a href="/connect/roam" data-v="roam">Connect Roam</a><a href="/connectors" class="all">All connectors</a><span>Your meetings save to Recall on their own.</span><button type="button" class="x" aria-label="Hide">×</button></div>
 
   <section id="save" class="card">
     <form id="form">
@@ -1749,7 +1751,7 @@ function closeBoard() {
   if (r && r.bottom > 0 && r.top < innerHeight) clipTo(el, r); else el.classList.add('fade');
   el.classList.remove('open'); document.body.classList.remove('boarded'); view = 'home';
   const dirty = boardDirty; boardDirty = false;
-  const stale = !!$('#browse').querySelector('.crumb'); // an item page was left underneath (Details, then Back)
+  const stale = !!$('#browse').querySelector('.crumb') || !$('#browse').querySelector('#projstage'); // an item page was left underneath (Details, then Back), or a home whose loading this project cut short
   setTimeout(() => { el.remove(); if ((dirty || stale) && view === 'home' && !$('#find').hidden) loadShelves(); }, 640);
 }
 // Delete: no confirm box. The item goes at once; "Deleted · Undo" stays a few seconds (the server keeps a copy).
@@ -2150,7 +2152,7 @@ fetch('/api/connectors').then(r => r.ok ? r.json() : null).then(c => {
   card.querySelector('.x').onclick = () => { card.hidden = true; try { localStorage.setItem('meetings-card', 'hidden'); } catch {} };
 }).catch(() => {});
 { const q = new URLSearchParams(location.search).get('connected');
-  if (q) { const name = { granola: 'Granola', otter: 'Otter' }[q]; if (name) toast(name + ' connected. Your meetings are coming in.', null, 8000); history.replaceState(null, '', location.pathname); } }
+  if (q) { const name = { granola: 'Granola', otter: 'Otter', roam: 'Roam' }[q]; if (name) toast(name + ' connected. Your meetings are coming in.', null, 8000); history.replaceState(null, '', location.pathname); } }
 fetch('/api/me').then(r => r.ok ? r.json() : null).then(m => { if (m?.name) { me = m; drawSpace(); } }).catch(() => {});
 
 // ── Cues ──

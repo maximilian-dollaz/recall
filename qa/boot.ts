@@ -3,18 +3,19 @@
 // (qa/playwright.config.ts starts it) and by hand:
 //   bun qa/boot.ts                 http://localhost:4504, seeded with sample saves, Clarify cards and projects
 //   bun qa/boot.ts --empty         the same, with a brand-new empty library (first-run screens)
-//   QA_PORT=4604 bun qa/boot.ts    another port (the app uses QA_PORT, +1, +2; fakes +14, +15; ready signal +16)
+//   QA_PORT=4604 bun qa/boot.ts    another port (the app uses QA_PORT, +1, +2; fakes +14, +15, +17; ready signal +16)
 // Data lives in a new temp folder each run (printed at start) and is deleted on exit.
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PLANNING } from "./fake-roam.ts";
 
 const CODE = join(import.meta.dir, "..");
 const PORT = Number(Bun.env.QA_PORT ?? 4504);
 const EMPTY = Bun.argv.includes("--empty") || Bun.env.QA_EMPTY === "1";
 const DATA = Bun.env.QA_DATA ?? mkdtempSync(join(tmpdir(), "recall-qa-"));
 const OWNER = "qa@example.com";
-const BRAIN = PORT + 14, MODEL = PORT + 15;
+const BRAIN = PORT + 14, MODEL = PORT + 15, ROAM = PORT + 17;
 
 // The catalog: made-up projects shaped like a real library (life areas, businesses, one very long name), so layouts
 // are tested with realistic names and counts. Never real names: this repository is public.
@@ -40,7 +41,7 @@ const env = {
   ...Bun.env, RECALL_DATA: DATA, RECALL_OWNER_EMAIL: OWNER, RECALL_OWNER_NAME: "QA",
   RECALL_PORT_GATE: String(PORT), RECALL_PORT_INNER: String(PORT + 1), RECALL_PORT_DOOR: String(PORT + 2),
   OLLAMA_BASE_URL: `http://127.0.0.1:${MODEL}/v1`, LIBRARIAN_ENGINE: "local",
-  GBRAIN_URL: `http://127.0.0.1:${BRAIN}/mcp`, GBRAIN_TEST_AUTH: "Bearer qa",
+  GBRAIN_URL: `http://127.0.0.1:${BRAIN}/mcp`, GBRAIN_TEST_AUTH: "Bearer qa", ROAM_MCP_URL: `http://127.0.0.1:${ROAM}/mcp`, ROAM_PAUSE_MS: "0",
   ANTHROPIC_API_KEY: "", DEEPGRAM_API_KEY: "", XAI_API_KEY: "", RESEND_API_KEY: "",
   // On a Mac with Recall installed: act as the Linux server does (production), and never read this Mac's own keys
   // (~/.gbrain/serve/deepgram.key and the like) or call real services with them.
@@ -50,6 +51,7 @@ mkdirSync(join(DATA, "home"), { recursive: true });
 const kids = [
   Bun.spawn(["bun", join(import.meta.dir, "fake-brain.ts"), String(BRAIN), DATA], { env, stdout: "inherit", stderr: "inherit" }),
   Bun.spawn(["bun", join(import.meta.dir, "fake-model.ts"), String(MODEL)], { env, stdout: "inherit", stderr: "inherit" }),
+  Bun.spawn(["bun", join(import.meta.dir, "fake-roam.ts"), String(ROAM)], { env, stdout: "inherit", stderr: "inherit" }),
 ];
 const app = Bun.spawn(["bun", "run", "app/server.ts"], { cwd: CODE, env, stdout: "inherit", stderr: "inherit" });
 kids.push(app);
@@ -79,6 +81,8 @@ if (!EMPTY) {
     attendees: ["Alexandra Montgomery-Fairweather", "Bartholomew Okonkwo-Lindqvist", "Sam Rivera", "Jo Park", "Pat Lee", "Lee Chen", "Robin Diaz", "Kai Moana", "Noa Levi", "Ari Stone", "Mo Green", "Bea Hill"],
     topics: ["curriculum redesign for the spring term", "land days", "budget", "parent council", "transport"], body: "## Transcript\n\n" + "Pat: We walked through every week of the spring term and who leads each land day. ".repeat(80) });
   mtg("qa-meeting-unlabelled", "Fitness check-in", "2026-12-10", { project: "fitness", body: "## Notes\n\nA short check-in about the running plan." });
+  // The start of a call Granola stopped early on. Roam has all of it (fake-roam.ts), so connecting Roam fills this page in.
+  writeFileSync(join(dir, "qa-meeting-granola-thin.md"), `---\ntitle: "Northwind Studio weekly planning, first minutes"\nshelf: projects\nkind: document\nsaved: ${PLANNING.day}\ntags: ["meeting"]\nproject: northwind-studio\nplaced: ${PLANNING.day}T18:00:00.000Z\ncompany: false\ncompany_why: hand\n---\n\n> The first minutes.\n\n## Why I saved this\n\nMeeting from Granola: ${PLANNING.title} (${PLANNING.day}).\n\n## Content\n\n## Transcript\n\nOthers: Good morning, let us start.\n`);
   mtg("qa-meeting-empty", "Untitled meeting", "2026-12-09", { body: "" });
 }
 // Sample saves, sent the way the page sends them, so filing runs for real (fake model decides where they go).

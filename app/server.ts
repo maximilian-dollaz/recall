@@ -34,6 +34,7 @@ import * as boards from "./board.ts";
 import * as buckets from "./buckets.ts";
 import * as company from "./company.ts";
 import * as labels from "./meeting-labels.ts";
+import * as same from "./same-meeting.ts";
 import * as followup from "./followup.ts";
 import { libraries } from "./identity.ts";
 import { boardRoutes, boardDoor } from "./boards-routes.ts";
@@ -310,9 +311,47 @@ async function save(req: Request, person: Person) {
   return json({ ok: true, id, title: "✓", queued: true }, 200);
 }
 
+/** This library's page for the same call as `notes` ("Meeting from Roam: Weekly sync (2026-12-21)."), and how `md` compares. */
+function sameCall(dir: string, notes: string, md: string, jobId?: string): { id: string; old: string; match: same.Match } | null {
+  const key = boards.meetingKey({ notes, title: "", tags: ["meeting"] }); if (!key) return null;
+  let found: { id: string; old: string; match: same.Match } | null = null;
+  for (const it of projects.scanPages(dir)) {
+    if (boards.meetingKey(it) !== key) continue;
+    // This very save, tried again after a hiccup: its own page is finished, never mistaken for an earlier recording.
+    const own = !!jobId && it.files.some((f) => f.includes(`/${jobId}/`));
+    if (own && it.id.endsWith(`-${jobId!.slice(-6)}`)) return null;
+    let old = ""; try { old = readFileSync(join(dir, `${it.id}.md`), "utf8"); } catch { continue; }
+    const match = own ? "fuller" : same.compare({ md: old, app: same.appOf(it.notes) }, { md, app: same.appOf(notes) });
+    if (match === "skip") return { id: it.id, old, match };
+    if (match === "fuller" && !found) found = { id: it.id, old, match };
+  }
+  return found;
+}
+
 /** The librarian's turn: read, file, store. Runs one job at a time in the background. */
 async function process(job: Job, person: Person) {
   let lastMeeting: { lab: labels.Labels; md: string; toCompany: unknown } | null = null; // a labelled meeting, for sharing it after it's filed
+  // The same call, already here from another notetaker or a teammate: kept once, decided before any AI reads it.
+  let earlier: { id: string; old: string; project?: string; unplaced: boolean } | null = null;
+  if (same.automatic(job.source) && !job.keepLocal && !job.replaces) {
+    const md = job.files.filter((f) => f.endsWith(".md")).map((f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } }).join("\n");
+    // Kept private in the vault (something hard was said in it): another recording of that call never comes out into the library.
+    const key = boards.meetingKey({ notes: job.notes, title: "", tags: ["meeting"] });
+    for (const v of key ? vaultFor(person.dir).list(undefined, 100_000) : []) {
+      if (v.id === job.id || boards.meetingKey({ notes: v.notes, title: "", tags: ["meeting"] }) !== key) continue;
+      const match = same.compare({ md: v.body, app: same.appOf(v.notes) }, { md, app: same.appOf(job.notes) });
+      if (match === "skip") { filedAs.set(`${person.id}:${job.id}`, `vault:${v.id}`); console.log(`[same call] ${person.id}: ${job.id} is already here, private`); return; }
+      if (match === "fuller") { job.keepLocal = true; job.privacyDecided = true; }
+    }
+    const hit = job.keepLocal ? null : sameCall(person.dir, job.notes, md, job.id);
+    if (hit?.match === "skip") { filedAs.set(`${person.id}:${job.id}`, hit.id); console.log(`[same call] ${person.id}: ${job.id} is already here as ${hit.id}`); return; }
+    if (hit) {
+      const fm = /^---\n([\s\S]*?)\n---/.exec(hit.old)?.[1] ?? "";
+      earlier = { id: hit.id, old: hit.old, project: /^project: *(\S+)\s*$/m.exec(fm)?.[1], unplaced: /^unplaced:/m.test(fm) };
+      if (/^personal: *true/m.test(fm)) job.personal = true;
+      console.log(`[same call] ${person.id}: ${job.id} is fuller, takes the place of ${hit.id}`);
+    }
+  }
   let body = "", kind = "other", title = "", taken: string | undefined;
   for (const p of job.files) {
     const e = await extractFile(p, job.notes);
@@ -334,7 +373,8 @@ async function process(job: Job, person: Person) {
   if (cues.saidShareable(notes)) job.privacyDecided = true;
   const catalog = await loadCatalog();
   // Choosing a team project is choosing to share it with the team, so it is never held for the privacy question.
-  const chosen = job.project ? projects.projectsOf(catalog).find((x) => x.id === job.project) : undefined;
+  const wanted = job.project ?? earlier?.project;
+  const chosen = wanted ? projects.projectsOf(catalog).find((x) => x.id === wanted) : undefined;
   if (chosen?.team) job.privacyDecided = true;
   // Teach (teach.ts): the librarian sees how this person has sorted things like this before, and, when nobody named
   // a project, guesses the known one it most likely belongs to. Clarify then asks "Right place?" and the answer teaches.
@@ -355,12 +395,14 @@ async function process(job: Job, person: Person) {
   const shelf = catalog.shelves.find((s) => s.id === filing.shelf)!;
   const finalTitle = job.title && (SIGNED_IN.test(job.url) || job.personal) ? job.title : title && filing.confidence < 0.6 ? title : filing.title;
   // An update of a living file keeps its page (same address, links and project); anything else gets a new one.
-  const updating = !!job.replaces && /^[\w-]+\/[\w.-]+$/.test(job.replaces);
-  const slug = updating ? job.replaces! : `${shelf.id}/${job.dated ?? today()}-${slugify(finalTitle)}-${job.id.slice(-6)}`; // the job id keeps same-day, same-title saves apart
+  const place = earlier?.id ?? job.replaces;
+  const updating = !!place && /^[\w-]+\/[\w.-]+$/.test(place);
+  const slug = updating ? place! : `${shelf.id}/${job.dated ?? today()}-${slugify(finalTitle)}-${job.id.slice(-6)}`; // the job id keeps same-day, same-title saves apart
   // An archive (said before today, brought in now): filed and findable, but quiet. No reminders, no "when should this
   // come back?" questions and no Remind lines from hundreds of old notes at once.
-  const archive = !!job.dated && job.dated < today();
-  const rel = job.files.map((p) => p.replace(ROOT + "/", ""));
+  // Neither does a first sync of someone's notetaker: calls from before the last few days start no agents (same-meeting.ts).
+  const archive = (!!job.dated && job.dated < today()) || same.pastCall(job.source, job.notes);
+  const rel = [...new Set([...job.files.map((p) => p.replace(ROOT + "/", "")), ...(earlier ? projects.scanPages(person.dir).find((x) => x.id === earlier!.id)?.files ?? [] : [])])]; // a page that took another's place keeps its files too
   // The note's "when to resurface" wins over the form's default; an explicit form choice wins over both.
   let remindWhen = job.remindWhen;
   let bringBack = remindWhen ? undefined : dueDate(job.remind);
@@ -390,12 +432,14 @@ async function process(job: Job, person: Person) {
   // The save joins the pool with that name as a hint, and organize.ts proposes the project once several point to it.
   // Meetings keep their own flow below; a project the person named is always made.
   const heldNew = isNew && !spokenProject && !job.source?.startsWith("meeting:") ? candidate : undefined;
-  const project = chosen ?? (heldNew ? undefined : await projects.resolveProject(catalog, candidate));
+  const project = chosen ?? (heldNew || earlier?.unplaced ? undefined : await projects.resolveProject(catalog, candidate));
   // A copy of something already filed (the same picture or link): say so on the page, and ask once.
   const dup = job.keepLocal ? undefined : dupes.duplicateOf(person.dir, ROOT, job.files, job.url || undefined);
 
   if (job.keepLocal) {
     vaultFor(person.dir).put({ id: job.id, title: finalTitle, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body, files: rel, created: job.created });
+    // The start of this call was already with the company, and the whole of it turned out private: that page comes back too.
+    if (earlier && company.read(earlier.old).company && company.read(earlier.old).why !== "hand") await gb.putPage(scope, earlier.id, company.mark(earlier.old, false, "personal"));
   } else {
     // The Company Brain: switched on while it waited in Clarify, asked for in the person's words or in the thing
     // itself ("Save to Company Brain"), or a meeting (company.ts). The care rule already made distress private.
@@ -403,10 +447,19 @@ async function process(job: Job, person: Person) {
     // and the one next step. Who was there also decides whether the whole team gets it (two teammates in it).
     const meetingJob = !!job.source?.startsWith("meeting:");
     const lab = meetingJob && !care && !job.personal ? await labels.labelMeeting(finalTitle, `${notes}\n\n${whole}`, labels.named(whole), job.who || person.name) : null;
-    const toCompany = job.company ? "hand" as const : job.personal ? undefined : company.decide({ notes, body: whole, meeting: meetingJob, title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind, attendees: lab?.attendees ?? labels.named(whole), talk: lab?.talk }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
+    let toCompany = job.company ? "hand" as const : job.personal ? undefined : company.decide({ notes, body: whole, meeting: meetingJob, title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind, attendees: lab?.attendees ?? labels.named(whole), talk: lab?.talk }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
+    if (earlier) {
+      // The switch as a person left it stays; a call once read as personal, or still being asked about, never goes in by itself.
+      const was = company.read(earlier.old), typed = same.ownWords(earlier.old);
+      if (was.why === "hand") toCompany = was.company ? "hand" : undefined;
+      else if (["personal", "ask"].includes(String(was.why)) && toCompany && !["personal", "kept-out"].includes(toCompany)) toCompany = "ask";
+      else if (typed && !was.company && toCompany && !["personal", "kept-out"].includes(toCompany)) toCompany = "ask"; // their own words are on it
+      await cues.forgetKind(person.dir, earlier.id, "share");
+    }
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
-    let md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
+    let md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: [job.notes, earlier && same.ownWords(earlier.old)].filter(Boolean).join("\n\n"), body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
     if (lab) md = labels.withLabels(md, lab);
+    if (earlier) md = same.keepChoices(earlier.old, md);
     lastMeeting = lab ? { lab, md, toCompany } : null;
     // Apple Notes are the person's own thinking: in their library (Find and their own agents read it), never on the team
     // board by itself, even when sorted into a shared project. The note's own words ("save to Company Brain") or the
@@ -450,7 +503,7 @@ async function process(job: Job, person: Person) {
     await cues.group(person.dir, `new:${project.id}`, itemId, (n) => ({ title: project.name, snippet: `${filing.summary}`.slice(0, 200),
       question: `Recall made a new project, "${project.name}", from ${n} meeting${n === 1 ? "" : "s"}. Keep it?`,
       options: [{ id: "keep", label: `Keep "${project.name}"` }, ...others.map((o) => ({ id: `to:${o.id}`, label: `Move to ${o.name}` })), { id: "none", label: "Not a project" }] }));
-  } else if (meeting && !project && !job.keepLocal && !care) {
+  } else if (meeting && !project && !earlier && !job.keepLocal && !care) {
     await organize.note(person.dir, { id: itemId, title: finalTitle, summary: filing.summary, tags: filing.tags, meeting: true });
   }
   if (!meeting && project && isNew && !spokenProject && !job.keepLocal && !care && !updating) {
@@ -468,7 +521,7 @@ async function process(job: Job, person: Person) {
   }
   // "Right place?": Recall placed it in a project it already knew, nobody named one. Asked every time at first, then
   // less as that project earns trust; every guess is remembered so a move in Find teaches as well.
-  const ownGuess = project && !chosen && !spokenProject && !isNew && !job.keepLocal && !care && !updating ? project : undefined;
+  const ownGuess = project && !chosen && !spokenProject && !isNew && !job.keepLocal && !care && (!updating || earlier) ? project : undefined;
   if (ownGuess && guess) {
     const sure = filing.project_confidence ?? 0.5;
     await teach.guessed(person.dir, itemId, ownGuess.id, sure);
@@ -489,11 +542,11 @@ async function process(job: Job, person: Person) {
     gb.addTag(gb.scopeFor(person.source), itemId, "meeting").catch(() => {});
     // Only a recent meeting starts it: a first sync brings the whole history, and old meetings shouldn't each wake the bot.
     const held = /\((\d{4}-\d{2}-\d{2})\)\.?\s*$/.exec(job.notes ?? "")?.[1];
-    const recent = !held || Date.now() - Date.parse(held) < 3 * 864e5;
+    const recent = !same.past(held);
     // A company meeting goes to every teammate who was in it, and each one's Grok pings them their own action items (followup.ts).
     const shared = !!lastMeeting && ["meeting", "hand", "said", "text", "about", "rule"].includes(String(lastMeeting.toCompany));
-    if (shared && !job.keepLocal) await shareMeeting(person, itemId, finalTitle, lastMeeting!, project?.name, held, recent).catch((e) => console.error(`[followup] ${person.id}: ${String(e).slice(0, 200)}`));
-    else if (recent) mcp.startRoutine(person.id, { event: "new_meeting", id: itemId, title: finalTitle, summary: filing.summary, project: project?.name, saved_by: job.who, read_with: "read_item" }).catch(() => {});
+    if (shared && !job.keepLocal) await shareMeeting(person, itemId, finalTitle, lastMeeting!, project?.name, held, recent && !earlier, job.notes).catch((e) => console.error(`[followup] ${person.id}: ${String(e).slice(0, 200)}`));
+    else if (recent && !earlier) mcp.startRoutine(person.id, { event: "new_meeting", id: itemId, title: finalTitle, summary: filing.summary, project: project?.name, saved_by: job.who, read_with: "read_item" }).catch(() => {});
   }
   indexCache.delete(person.id); projects.invalidate(person.dir); boards.invalidate();
   if (project) projects.projectView(person.dir, catalog, project.id).catch(() => {}); // topics update the moment it's filed
@@ -502,22 +555,26 @@ async function process(job: Job, person: Person) {
 
 /** A company meeting: a private copy in each teammate's library who was in it, and a Grok ping to each person with
  *  their own action items (followup.ts). Old meetings from a first sync are copied but nobody is pinged. */
-async function shareMeeting(person: Person, slug: string, title: string, m: { lab: labels.Labels; md: string }, project: string | undefined, date: string | undefined, ping: boolean) {
+async function shareMeeting(person: Person, slug: string, title: string, m: { lab: labels.Labels; md: string }, project: string | undefined, date: string | undefined, ping: boolean, notes: string) {
   const team = boards.team(); const { people, items } = followup.plan(m.lab, person.id, team);
   const everyone = await libraries();
   for (const pid of people) {
-    const mine = items.get(pid) ?? [];
+    const mine = items.get(pid) ?? []; let had = false;
     if (pid !== person.id) {
       const p = everyone.find((x) => x.id === pid)?.person; if (!p) continue;
-      if (!existsSync(join(p.dir, `${slug}.md`))) {
-        const scope = gb.scopeFor(p.source);
-        await gb.putPage(scope, slug, followup.copyFor(m.md, person.name, mine));
-        await gb.addTag(scope, slug, "meeting").catch(() => {});
+      // They already have this call (their own notetaker, or another teammate's recording): no second page and no second
+      // ping. A copy Recall gave them earlier is swapped for a fuller one; their own recording is never touched.
+      const hit = sameCall(p.dir, notes, m.md); had = !!hit;
+      const swap = hit?.match === "fuller" && String(company.read(hit.old).why) === "copy" ? hit : null;
+      if (swap || (!hit && !existsSync(join(p.dir, `${slug}.md`)))) {
+        const scope = gb.scopeFor(p.source), at = swap?.id ?? slug, copy = followup.copyFor(m.md, person.name, mine);
+        await gb.putPage(scope, at, swap ? same.keepChoices(swap.old, copy) : copy);
+        await gb.addTag(scope, at, "meeting").catch(() => {});
         indexCache.delete(p.id); projects.invalidate(p.dir);
         console.log(`[followup] ${person.id} → ${pid}: ${slug}`);
       }
     }
-    if (ping) mcp.startRoutine(pid, followup.event({ id: slug, title, date, recordedBy: person.name, mine, nextStep: m.lab.nextStep, project })).catch(() => {});
+    if (ping && !had) mcp.startRoutine(pid, followup.event({ id: slug, title, date, recordedBy: person.name, mine, nextStep: m.lab.nextStep, project })).catch(() => {});
   }
 }
 
@@ -1257,7 +1314,7 @@ const server = Bun.serve({
 async function meetingsReturn(req: Request, u: URL, v: meetings.Vendor): Promise<Response> {
   const q = u.searchParams, state = q.get("state") ?? "", name = meetings.VENDORS[v].name;
   const signedIn = !!(await sessionEmail(req));
-  const done = (ok: boolean, body: string) => signedIn ? Response.redirect(`${PUBLIC_URL}/?connected=${ok ? v : "cancelled"}`, 302) : doorPage(`${name} ${ok ? "connected" : "not connected"}`, body);
+  const done = (ok: boolean, body: string) => signedIn ? Response.redirect(`${PUBLIC_URL}/${ok ? `?connected=${v}` : `connectors?cancelled=${v}`}`, 302) : doorPage(`${name} ${ok ? "connected" : "not connected"}`, body);
   if (q.get("error")) return done(false, `Nothing changed. Open Recall and tap Connect ${name} to try again.`);
   const people = await listPeople();
   const email = Object.entries(people.people).find(([, r]) => r.id === meetings.personOfState(state))?.[0];
@@ -1354,7 +1411,7 @@ const door = Bun.serve({
     }
     // Back from Granola's sign-in. On an iPhone this can open in a browser that isn't signed in to Recall
     // (a home-screen app keeps its own sign-in), so the one-time state from the sign-in names the person.
-    { const m = u.pathname.match(/^\/connect\/(granola|otter)\/callback$/); if (m && req.method === "GET") return meetingsReturn(req, u, m[1] as meetings.Vendor); }
+    { const m = u.pathname.match(/^\/connect\/(granola|otter|roam)\/callback$/); if (m && req.method === "GET") return meetingsReturn(req, u, m[1] as meetings.Vendor); }
     // Any other notetaker: a person's private "send here" link saves one meeting into their library (meetings.ts).
     { const m = u.pathname.match(/^\/in\/([A-Za-z0-9_.-]{20,120})$/); if (m) return inboundDoor(req, m[1]); }
     { const m = u.pathname.match(/^\/hook\/fathom\/([A-Za-z0-9_.-]{20,160})$/); if (m) return fathomDoor(req, m[1]); }
