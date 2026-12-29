@@ -105,7 +105,7 @@ Reply with JSON only: {"places": [{"id": "<note id>", "project": "<project id, n
     try {
       if (model.startsWith("claude-")) {
         // Claude models go to the Anthropic API (ANTHROPIC_API_KEY in the environment); same prompt, same scoring.
-        const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", timeout: false, signal: AbortSignal.timeout(300_000), headers: { "content-type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY ?? "", "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model, max_tokens: 1200, temperature: 0, messages: [{ role: "user", content }] }) } as any);
+        const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", timeout: false, signal: AbortSignal.timeout(300_000), headers: { "content-type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY ?? "", "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model, max_tokens: 1200, messages: [{ role: "user", content }] }) } as any);
         if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
         const a: any = await r.json();
         const text = (a.content ?? []).map((c: any) => c.text ?? "").join("");
