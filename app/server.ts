@@ -1350,7 +1350,7 @@ const door = Bun.serve({
     }
     // Back from Granola's sign-in. On an iPhone this can open in a browser that isn't signed in to Recall
     // (a home-screen app keeps its own sign-in), so the one-time state from the sign-in names the person.
-    { const m = u.pathname.match(/^\/connect\/(granola|otter)\/callback$/); if (m && req.method === "GET") return meetingsReturn(req, u, m[1] as meetings.Vendor); }
+    { const m = u.pathname.match(/^\/connect\/(granola|otter|roam)\/callback$/); if (m && req.method === "GET") return meetingsReturn(req, u, m[1] as meetings.Vendor); }
     // Any other notetaker: a person's private "send here" link saves one meeting into their library (meetings.ts).
     { const m = u.pathname.match(/^\/in\/([A-Za-z0-9_.-]{20,120})$/); if (m) return inboundDoor(req, m[1]); }
     { const m = u.pathname.match(/^\/hook\/fathom\/([A-Za-z0-9_.-]{20,160})$/); if (m) return fathomDoor(req, m[1]); }

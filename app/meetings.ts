@@ -1,4 +1,4 @@
-// Meeting recorders (Granola, Otter, Fathom, and any other through a "send here" link): each person's meetings
+// Meeting recorders (Granola, Otter, Fathom, Roam, and any other through a "send here" link): each person's meetings
 // flow into their own library, on their own.
 // Fathom has no sign-in for outside apps that gives the transcript, so each person pastes their own Fathom API key
 // once (Fathom: Settings, API Access). It's checked before it's kept.
@@ -30,6 +30,8 @@ export const VENDORS = {
   granola: { name: "Granola", url: "https://mcp.granola.ai/mcp", scope: undefined as string | undefined, key: false },
   otter: { name: "Otter", url: "https://mcp.otter.ai/mcp", scope: "profile:read conversations:read" as string | undefined, key: false },
   fathom: { name: "Fathom", url: "https://api.fathom.ai/external/v1", scope: undefined as string | undefined, key: true },
+  // Roam's own MCP server signs apps in with OAuth (dynamic client registration, PKCE), like Granola. Read-only scopes.
+  roam: { name: "Roam", url: "https://api.ro.am/mcp", scope: "meetings:read user:read" as string | undefined, key: false },
 };
 export type Vendor = keyof typeof VENDORS;
 export const isVendor = (v: unknown): v is Vendor => typeof v === "string" && v in VENDORS;
@@ -274,6 +276,54 @@ async function otterTranscript(c: Client, id: string): Promise<{ text: string; s
   return { text: typeof m?.text === "string" ? m.text : typeof m === "string" ? m : "", summary: m?.summary ?? m?.short_summary };
 }
 
+// ── Roam ─────────────────────────────────────────────────────────────────────
+// Roam's "Magic Minutes". meeting_list pages through {meetings, nextCursor}; with expand=summary each meeting also says
+// when it ended (a meeting still running has no end and waits). meeting_info gives the summary, action items and who was
+// there; meeting_transcript gives WebVTT ("<v Name>" speaker tags), or a 404 transcript_pending (the transcript is still
+// being made: the meeting waits for the next sync) or transcript_unavailable (never transcribed: notes only).
+// A personal sign-in sees the meetings its owner was in or was shared, so each person's own Roam brings their own.
+// Roam allows 1 request a second, so each meeting's two reads are spaced out.
+const ROAM_PAUSE = Number(Bun.env.ROAM_PAUSE_MS ?? 1100);
+const spaces = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim();
+async function roamList(c: Client, since: Date | null): Promise<Meeting[]> {
+  const out: Meeting[] = []; let cursor: string | undefined;
+  for (let page = 0; page < 100; page++) {
+    const r = await call(c, "meeting_list", { limit: 50, expand: "summary", ...(since ? { after: since.toISOString() } : {}), ...(cursor ? { cursor } : {}) });
+    for (const m of (r?.meetings ?? []) as any[]) {
+      if (!m?.id || !m.end) continue; // still running: its notes and transcript aren't final
+      out.push({ id: String(m.id), title: spaces(m.title) || "Meeting", date: String(m.start ?? ""), attendees: [], summary: typeof m.summary === "string" ? m.summary : undefined });
+    }
+    cursor = r?.nextCursor || r?.next_cursor || undefined; if (!cursor) break;
+    await Bun.sleep(ROAM_PAUSE);
+  }
+  return out;
+}
+/** Roam's WebVTT as lines of "[hh:mm:ss] Name: words", a speaker's back-to-back cues joined into one line. */
+export function roamVtt(vtt: string): string {
+  const out: { at: string; who: string; text: string }[] = []; let at = "";
+  for (const line of String(vtt ?? "").replace(/\r\n?/g, "\n").split("\n")) {
+    const t = /^(\d\d:\d\d:\d\d)\.\d+\s+-->/.exec(line); if (t) { at = t[1]; continue; }
+    const v = /^<v ([^>]*)>(.*)$/.exec(line); if (!v) continue;
+    const who = spaces(v[1]) || "Speaker", text = spaces(v[2]); if (!text) continue;
+    const last = out[out.length - 1];
+    if (last && last.who === who) last.text += " " + text; else out.push({ at, who, text });
+  }
+  return out.map((x) => `[${x.at}] ${x.who}: ${x.text}`).join("\n");
+}
+export function roamNotes(info: any): string {
+  const actions = ((info?.actionItems ?? []) as any[]).filter((a) => a?.title)
+    .map((a) => `- [${a.complete ? "x" : " "}] ${spaces(a.title)}${a.description ? `: ${spaces(a.description)}` : ""}${a.suggestedAssigneeName ? ` (${spaces(a.suggestedAssigneeName)})` : ""}`);
+  return [typeof info?.summary === "string" ? info.summary.trim() : "", actions.length ? `### Action items\n\n${actions.join("\n")}` : ""].filter(Boolean).join("\n\n");
+}
+async function roamBody(c: Client, m: Meeting): Promise<Body> {
+  const info = await call(c, "meeting_info", { id: m.id, maxParticipants: 50 });
+  await Bun.sleep(ROAM_PAUSE);
+  const raw = await call(c, "meeting_transcript", { id: m.id }).catch((e) => { if (/transcript_unavailable/.test(String(e))) return ""; throw e; });
+  const attendees = [...new Set(((info?.participants ?? []) as any[]).map((p) => spaces(p?.name || p?.email)).filter(Boolean))];
+  await Bun.sleep(ROAM_PAUSE);
+  return { notes: roamNotes(info) || m.summary || "", transcript: roamVtt(typeof raw === "string" ? raw : ""), attendees };
+}
+
 // ── Fathom ───────────────────────────────────────────────────────────────────
 // GET /meetings pages through { items, next_cursor }; with include_summary, include_transcript and include_action_items
 // each meeting comes whole, so one listing is the whole sync. Those listings count as "heavy" (30 a minute), so pages
@@ -287,7 +337,8 @@ async function fathomGet(key: string, path: string, q: Record<string, string>): 
     return r.json();
   }
 }
-type Body = { notes: string; transcript: string };
+/** `attendees` is for a vendor whose listing doesn't say who was there (Roam): it's filled in when the meeting is read. */
+type Body = { notes: string; transcript: string; attendees?: string[] };
 const FATHOM_PAUSE = Number(Bun.env.FATHOM_PAUSE_MS ?? 2500);
 /** One Fathom meeting (an item of GET /meetings, or a pushed one: the same shape), with its notes and transcript. */
 function fathomMeeting(m: any): { meeting: Meeting; body: Body } | null {
@@ -324,9 +375,10 @@ async function withSource<T>(v: Vendor, person: Who, fn: (src: Source) => Promis
     } catch (e) { if (/Fathom 40[13]/.test(String(e))) throw new Error("Fathom stopped accepting the key. Paste a new one on the Connectors page."); throw e; }
   }
   return withClient(v, person.id, (c) => fn({
-    list: (since) => v === "granola" ? granolaList(c, since) : otterList(c, since),
+    list: (since) => v === "granola" ? granolaList(c, since) : v === "roam" ? roamList(c, since) : otterList(c, since),
     body: async (m) => {
       if (v === "granola") return { notes: await granolaNotes(c, m.id), transcript: await granolaTranscript(c, m.id, person.name) };
+      if (v === "roam") return roamBody(c, m);
       const t = await otterTranscript(c, m.id); return { notes: t.summary ?? m.summary ?? "", transcript: t.text };
     },
   }));
@@ -362,7 +414,7 @@ export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<n
           if (Date.now() - (Date.parse(m.date) || 0) < 864e5) continue;
           seen.add(m.id); patch(person.id, v, (x) => { x.seen = [...seen]; }); continue;
         }
-        await saveMeeting(person, save, m, { notes, transcript }, v, VENDORS[v].name);
+        await saveMeeting(person, save, m, b, v, VENDORS[v].name);
         seen.add(m.id); n++;
         patch(person.id, v, (x) => { x.seen = [...seen]; x.saved = (x.saved ?? 0) + 1; }); // a crash mid-run never saves a meeting twice
       }
@@ -381,7 +433,8 @@ export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<n
 /** One meeting as a markdown page in this person's library, filed like any other save. */
 async function saveMeeting(person: Who, save: Saver, m: Meeting, b: Body, source: string, from: string) {
   const day = m.date ? (isNaN(Date.parse(m.date)) ? m.date : new Date(m.date).toISOString().slice(0, 10)) : "";
-  const md = [`# ${m.title}`, [day && `Date: ${day}`, m.attendees.length && `With: ${m.attendees.join(", ")}`, `From ${from}`].filter(Boolean).join("  \n"),
+  const who = m.attendees.length ? m.attendees : b.attendees ?? [];
+  const md = [`# ${m.title}`, [day && `Date: ${day}`, who.length && `With: ${who.join(", ")}`, `From ${from}`].filter(Boolean).join("  \n"),
     "", "## Notes", "", b.notes || "(no notes)", ...(b.transcript ? ["", "## Transcript", "", b.transcript] : [])].join("\n");
   const tmp = join(tmpdir(), `meeting-${person.id}-${source}-${m.id.replace(/[^\w-]/g, "_")}-${randomBytes(4).toString("hex")}`); mkdirSync(tmp, { recursive: true });
   const path = join(tmp, `${`${day} ${m.title}`.trim().replace(/[/\\:*?"<>|]+/g, "-").slice(0, 90) || "Meeting"}.md`); writeFileSync(path, md);

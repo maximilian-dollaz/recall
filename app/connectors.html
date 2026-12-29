@@ -127,7 +127,7 @@
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const CHIP = { on: 'On', ready: 'Ready to connect', 'needs-you': 'Needs you', shortcut: 'Uses the shortcut' };
-const NAMES = { drive: 'Google Drive', canva: 'Canva', granola: 'Granola', otter: 'Otter', fathom: 'Fathom' };
+const NAMES = { drive: 'Google Drive', canva: 'Canva', granola: 'Granola', otter: 'Otter', fathom: 'Fathom', roam: 'Roam' };
 const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
 
 // The shortcut link: a Mac gets the Mac shortcut (an iPad says it's a Mac too, but it has a touch screen).
