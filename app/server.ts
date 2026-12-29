@@ -449,12 +449,16 @@ async function process(job: Job, person: Person) {
     const meetingJob = !!job.source?.startsWith("meeting:");
     const lab = meetingJob && !care && !job.personal ? await labels.labelMeeting(finalTitle, `${notes}\n\n${whole}`, labels.named(whole), job.who || person.name) : null;
     let toCompany = job.company ? "hand" as const : job.personal ? undefined : company.decide({ notes, body: whole, meeting: meetingJob, title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind, attendees: lab?.attendees ?? labels.named(whole), talk: lab?.talk }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
+    // Why it asks, in words that are true of this call: filed under True Nature and still asking looked like a mistake.
+    let askedFor = toCompany === "ask" && lab?.talk === "mixed" ? "This call mixes work and personal talk. Share it with the team?" : "";
     if (earlier) {
       // The switch as a person left it stays; a call once read as personal, or still being asked about, never goes in by itself.
-      const was = company.read(earlier.old), typed = same.ownWords(earlier.old);
+      const was = company.read(earlier.old), typed = same.ownWords(earlier.old), before = toCompany;
       if (was.why === "hand") toCompany = was.company ? "hand" : undefined;
       else if (["personal", "ask"].includes(String(was.why)) && toCompany && !["personal", "kept-out"].includes(toCompany)) toCompany = "ask";
       else if (typed && !was.company && toCompany && !["personal", "kept-out"].includes(toCompany)) toCompany = "ask"; // their own words are on it
+      if (toCompany === "ask" && before !== "ask") askedFor = String(was.why) === "personal" ? "An earlier copy of this call was read as personal. Share it with the team?"
+        : typed ? "You wrote your own words on this call. Share it with the team?" : "An earlier copy of this call was still waiting on this answer. Share it with the team?";
       await cues.forgetKind(person.dir, earlier.id, "share");
     }
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
@@ -474,6 +478,7 @@ async function process(job: Job, person: Person) {
     const heldIn = project && !buckets.shareable(catalog).ids.has(project.id) ? buckets.bucketOfProject(catalog, project.id)?.bucket.name : undefined;
     if (toCompany === "ask") await cues.add(person.dir, { kind: "share", item: slug, title: finalTitle, snippet: filing.summary,
       question: heldIn ? `Filed under ${heldIn}, which doesn't share by itself. Share it with the team?`
+        : askedFor ? askedFor
         : /true ?nature/i.test(`${notes}\n${whole}`) ? "True Nature comes up only in passing here. Share it with the team?"
         : `A meeting${lab?.attendees?.length ? ` with ${lab.attendees.slice(0, 3).join(", ")}` : ""} that never names True Nature. Share it with the team?`,
       options: [{ id: "share", label: "Share with True Nature" }, { id: "private", label: "Keep private" }] });

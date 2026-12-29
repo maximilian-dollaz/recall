@@ -75,6 +75,13 @@ test("Unsure whether a meeting is the company's: Clarify asks, and Keep private 
   await expect(page.locator(`.cue[data-cue="${cueId}"]`)).toHaveCount(0);
 });
 
+test("A company call with personal talk in it asks, and the question says that is why", async ({ page, problems }) => {
+  const title = `True Nature planning ${stamp()}`;
+  await page.request.post("/api/save", { multipart: { notes: "Jo Park: True Nature opens in spring and we walk the beds first. ".repeat(4) + "Sam Rivera: And my birthday is on Sunday, come by.", meeting: "1", meeting_title: title, meeting_date: "2026-12-20", meeting_app: "Granola" } });
+  let cue: any; await expect.poll(async () => { cue = ((await (await page.request.get("/api/cues")).json()).cues || []).find((c: any) => c.kind === "share" && JSON.stringify(c).includes(title)); return !!cue; }, { timeout: 40_000 }).toBe(true);
+  expect(cue.question).toBe("This call mixes work and personal talk. Share it with the team?");
+});
+
 test("From each person: pick a person, see everything they brought into the company library, open one", async ({ page, problems }, info) => {
   await toCompany(page);
   const chip = page.locator('[data-person]').first(); await expect(chip).toBeVisible();
