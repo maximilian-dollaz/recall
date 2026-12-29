@@ -1,4 +1,4 @@
-# Recall QA: every change hammered before Max sees it
+# Recall QA: every change checked before Max sees it
 
 Max judges taste and fit. Everything else (a button that does nothing, a box that spills off an iPhone screen, grey
 text you can't read in dark mode, a save lost on a slow connection) is caught here first.
@@ -8,16 +8,19 @@ text you can't read in dark mode, a save lost on a slow connection) is caught he
 ```sh
 bun install                      # once
 npx playwright install chromium webkit   # once per machine
-bun run qa                       # everything, ~5 min; report: qa/report/index.html
+bun run qa                       # everything, ~10 to 15 min; report: qa/report/index.html
 bun run qa -- --project=iphone-dark -g Clarify   # one setup, some tests
 QA_NO_WEBKIT=1 bun run qa        # no WebKit here: iPhone sizes in Chromium instead (CI still runs WebKit)
 ```
 
 On a pull request, GitHub runs it too (`.github/workflows/ui-qa.yml`); the report is the run's `qa-report` file.
 
-For a change, run the QA agent instead of the suite alone: `/qa <what the change is for>` in Claude Code. It runs
-this suite, writes new checks for what changed, explores the change in a browser and fixes what it finds
-(`.claude/agents/ui-qa.md`).
+How much to run depends on the change (the table is in `CLAUDE.md`): a screen change gets the QA agent, a
+behind-the-scenes change gets this suite alone. While building, run only the tests you touched; do one full run when the
+fixes are in. The suite itself uses no AI tokens; the agent does.
+
+The QA agent (`.claude/agents/ui-qa.md`) is `/qa <what the change is for>` in Claude Code. It explores the change in a
+browser, adds checks for it, fixes what it finds in one batch and finishes with one full run.
 
 ## What it checks
 
