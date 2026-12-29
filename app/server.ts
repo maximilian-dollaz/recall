@@ -417,7 +417,8 @@ async function process(job: Job, person: Person) {
     await gb.addTag(scope, slug, `shelf:${shelf.id}`).catch(() => {});
     // Not sure it's the company's: private for now, and Clarify asks the person who saved it (company.ts meetingVerdict).
     if (toCompany === "ask") await cues.add(person.dir, { kind: "share", item: slug, title: finalTitle, snippet: filing.summary,
-      question: lab?.attendees?.length && !/true ?nature/i.test(`${notes}\n${whole}`) ? `A meeting with ${lab.attendees.slice(0, 3).join(", ")} that never names True Nature. Share it with the team?` : "True Nature comes up only in passing here. Share it with the team?",
+      question: /true ?nature/i.test(`${notes}\n${whole}`) ? "True Nature comes up only in passing here. Share it with the team?"
+        : `A meeting${lab?.attendees?.length ? ` with ${lab.attendees.slice(0, 3).join(", ")}` : ""} that never names True Nature. Share it with the team?`,
       options: [{ id: "share", label: "Share with True Nature" }, { id: "private", label: "Keep private" }] });
     // A long doc, meeting or voice note: its pieces are pulled out after this, a part at a time.
     // Remind reads every new note, meeting and voice note with real text: lines worth living, and things to make real.
