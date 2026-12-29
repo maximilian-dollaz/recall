@@ -31,6 +31,7 @@ import * as organize from "./organize.ts";
 import { join_ as joinDoor, joinPage, sessionEmail, page as doorPage, mintHandoff, helloDoor, helloManifest, startPair, pairPage, approvePair, pollPair } from "./door.ts";
 import { teamEntry, googleSignIn, signInPage, privacyPage } from "./google.ts";
 import * as boards from "./board.ts";
+import * as buckets from "./buckets.ts";
 import * as company from "./company.ts";
 import * as labels from "./meeting-labels.ts";
 import * as followup from "./followup.ts";
@@ -416,8 +417,10 @@ async function process(job: Job, person: Person) {
     if (project) await gb.addTag(scope, slug, `project:${project.id}`).catch(() => {});
     await gb.addTag(scope, slug, `shelf:${shelf.id}`).catch(() => {});
     // Not sure it's the company's: private for now, and Clarify asks the person who saved it (company.ts meetingVerdict).
+    const heldIn = project && !buckets.shareable(catalog).ids.has(project.id) ? buckets.bucketOfProject(catalog, project.id)?.bucket.name : undefined;
     if (toCompany === "ask") await cues.add(person.dir, { kind: "share", item: slug, title: finalTitle, snippet: filing.summary,
-      question: /true ?nature/i.test(`${notes}\n${whole}`) ? "True Nature comes up only in passing here. Share it with the team?"
+      question: heldIn ? `Filed under ${heldIn}, which doesn't share by itself. Share it with the team?`
+        : /true ?nature/i.test(`${notes}\n${whole}`) ? "True Nature comes up only in passing here. Share it with the team?"
         : `A meeting${lab?.attendees?.length ? ` with ${lab.attendees.slice(0, 3).join(", ")}` : ""} that never names True Nature. Share it with the team?`,
       options: [{ id: "share", label: "Share with True Nature" }, { id: "private", label: "Keep private" }] });
     // A long doc, meeting or voice note: its pieces are pulled out after this, a part at a time.

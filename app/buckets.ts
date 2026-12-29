@@ -66,10 +66,11 @@ export function placeOf(catalog: Catalog, it: Pick<ProjectItem, "project" | "tit
   return { bucket: hit.bucket, sub: hit.bucket.subs.find((s) => s.words.test(text)) };
 }
 
-/** Project ids whose meetings may go to the team by themselves, and the names that count as naming the company. */
+/** Project ids whose meetings may go to the team by themselves, the names that count as naming the company, and the
+ *  project ids in buckets that never share by themselves (Ecoversity, EWOC, People: they ask instead). */
 export function shareable(catalog: Catalog) {
-  const ids = new Set<string>(); const names = new Set<string>();
-  for (const p of projectsOf(catalog)) { const b = bucketOfProject(catalog, p.id)?.bucket; if (b?.share) ids.add(p.id); }
+  const ids = new Set<string>(); const names = new Set<string>(); const held = new Set<string>();
+  for (const p of projectsOf(catalog)) { const b = bucketOfProject(catalog, p.id)?.bucket; if (b?.share) ids.add(p.id); else if (b) held.add(p.id); }
   for (const b of BUCKETS) if (b.share) for (const n of b.names) if (n.includes(" ")) names.add(norm(n));
-  return { ids, names: [...names] };
+  return { ids, names: [...names], held };
 }

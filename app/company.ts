@@ -63,7 +63,8 @@ export function skipped(title: string, r = rules()): boolean {
 // ── Which meetings are the company's ──────────────────────────────────────────
 /** What the company is: its projects (shared on the team board or marked team) and the names they go by. */
 /** `teammates`: one entry per person on the team, every name they go by (an alias account's too). */
-export type Company = { projects: Set<string>; names: string[]; teammates?: string[][] };
+/** `held`: projects in a bucket that never shares by itself (Ecoversity, EWOC, People): their meetings ask at most. */
+export type Company = { projects: Set<string>; names: string[]; teammates?: string[][]; held?: Set<string> };
 const first = (n: string) => low(n).replace(/[^a-z0-9 '-]+/g, " ").trim().split(" ")[0] ?? "";
 /** Teammates besides the person who saved it, among the people in a meeting (by first name). The saver is left out
  *  under every name they go by; an email address is never a name. */
@@ -110,6 +111,9 @@ export function meetingVerdict(x: { title: string; text: string; project?: strin
   if (x.shelf === "personal") return "out"; // the librarian read it as personal
   if (!c || !r.meetings || skipped(x.title, r) || !substantive(x.text)) return "out";
   const strength = companyStrength(x, c); const team = withTeammates(x.attendees ?? [], c, x.saver).length > 0;
+  // Filed in Ecoversity, EWOC or People: never shared by itself (Max, 28 Dec 2026). Naming True Nature or a teammate
+  // being in it makes it a question; otherwise it stays theirs.
+  if (x.project && c.held?.has(x.project)) return strength > 0 || team ? "ask" : "out";
   if (strength === 2 || (team && strength === 1)) return "in";
   if (team || strength === 1) return "ask";
   return x.project ? "out" : "ask"; // placed in a project that isn't the company's: theirs. Placed nowhere: ask.
@@ -123,6 +127,7 @@ export function meetingIn(x: { title: string; text: string; project?: string; sa
 /** A save that isn't a meeting, for someone whose True Nature saves all go in: about the company, and not a picture. */
 export function itemIn(x: { kind: string; text: string; project?: string; shelf?: string }, c?: Company): boolean {
   if (!c || x.shelf === "personal" || x.kind === "image" || x.kind === "video") return false;
+  if (x.project && c.held?.has(x.project)) return false; // Ecoversity, EWOC, People never share by themselves
   return aboutCompany({ project: x.project, text: x.text }, c);
 }
 /** The rules' answer for one item nobody switched by hand: a meeting by the meeting rule, anything else only for the
