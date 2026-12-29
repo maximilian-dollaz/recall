@@ -15,6 +15,8 @@ export const PLANNING = { title: "Northwind Studio weekly planning", day: iso(9)
 const cue = (i: number, who: string, text: string) => `00:${String(Math.floor(i / 4)).padStart(2, "0")}:${String((i % 4) * 15).padStart(2, "0")}.120 --> 00:59:00.000\n<v ${who}>${text}`;
 /** The day of the call roam.spec.ts keeps private first. */
 export const PRIVATE = { title: "Evening call about the barn", day: iso(12).slice(0, 10) };
+/** The call roam.spec.ts expects to wait in Clarify. */
+export const HELD = { title: "People who guide walks" };
 const vtt = (rows: [string, string][]) => "WEBVTT\n\n" + rows.map(([w, t], i) => cue(i, w, t)).join("\n\n") + "\n";
 type M = { id: string; title: string; start: string; end?: string; summary?: string; people: string[]; actions: any[]; vtt?: string };
 const MEETINGS: M[] = [
@@ -27,6 +29,9 @@ const MEETINGS: M[] = [
   // A call whose other recording is private (roam.spec.ts saves it first): this one, with nothing hard in it, stays private too.
   { id: "private", title: "Evening call about the barn", start: iso(12), end: iso(12, 30), summary: "### Barn\n- The roof and the beams.", people: ["Jo Park", "QA"], actions: [],
     vtt: vtt([["Jo Park", "Northwind Studio could rent the barn for the winter if the roof holds."], ["QA", "I will look at the beams on Sunday."]]) },
+  // Filed under People, a bucket that never shares by itself: naming the company twice makes it a question, never a share.
+  { id: "held", title: HELD.title, start: iso(20), end: iso(20, 30), summary: "### Guides\n- True Nature looks for two guides, and True Nature hosts their first day.", people: ["Jo Park", "QA"], actions: [],
+    vtt: vtt([["Jo Park", "True Nature needs two more guides before the spring walks begin, and I know a few good ones."], ["QA", "Let us ask them to True Nature for a day and see how they are with the group."], ["Jo Park", "The first one could come by on Thursday after lunch."]]) },
   { id: "old", title: "Riverside School first walk-through", start: iso(56), end: iso(56, 30), summary: "### Riverside School\n- Walked the land together.", people: ["Jo Park", "QA"], actions: [],
     vtt: vtt([["Jo Park", "This is the field where Riverside School would hold its land days, by the old oak."], ["QA", "I will map the paths between the barn and the river."]]) },
 ];
