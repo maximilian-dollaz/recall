@@ -35,6 +35,7 @@ import * as buckets from "./buckets.ts";
 import * as company from "./company.ts";
 import * as labels from "./meeting-labels.ts";
 import * as same from "./same-meeting.ts";
+import * as appleSignIn from "./apple-signin.ts";
 import * as followup from "./followup.ts";
 import { libraries } from "./identity.ts";
 import { boardRoutes, boardDoor } from "./boards-routes.ts";
@@ -1566,7 +1567,12 @@ const routed = Bun.serve({
     // Meeting recorders: connect once, then every meeting lands in this person's library (meetings.ts).
     "/connect/:vendor": withPerson(async (req, p) => {
       const v = (req as any).params?.vendor; if (!meetings.isVendor(v)) return new Response("not found", { status: 404 });
-      try { return Response.redirect((await meetings.startConnect(v, p, `${PUBLIC_URL}/connect/${v}/callback`)).toString(), 302); }
+      // Roam's app takes over its sign-in page on an iPhone or iPad: there, the link to finish elsewhere (apple-signin.ts).
+      const q = new URL(req.url).searchParams, callback = `${PUBLIC_URL}/connect/${v}/callback`;
+      if (v === "roam" && q.get("link")) try { return json({ url: (await meetings.startConnect(v, p, callback, true)).toString() }, 200); } catch (e) { console.error(`[meetings] connect ${v} ${p.id}: ${String(e).slice(0, 200)}`); return json({ error: "Roam's sign-in didn't open. Try again in a minute." }, 502); }
+      const apple = v === "roam" && appleSignIn.appleTouch(req.headers.get("user-agent") ?? "") !== "no";
+      if (apple && !q.get("go")) return appleSignIn.page(p.name);
+      try { return Response.redirect((await meetings.startConnect(v, p, callback, apple)).toString(), 302); }
       catch (e) { console.error(`[meetings] connect ${v} ${p.id}: ${String(e).slice(0, 200)}`); return new Response(`${meetings.VENDORS[v].name}'s sign-in didn't open. Try again in a minute.`, { status: 502 }); }
     }),
     "/connect/:vendor/callback": async (req: Request) => { const u = new URL(req.url); const v = (req as any).params?.vendor; return meetings.isVendor(v) ? meetingsReturn(req, u, v) : new Response("not found", { status: 404 }); },
