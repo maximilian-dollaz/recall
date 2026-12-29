@@ -14,6 +14,10 @@
 const APPS = /^meeting:(granola|otter|fathom|roam)$/;
 /** Only what a notetaker sends by itself is compared; a transcript someone pasted on purpose is always kept. */
 export const automatic = (source?: string) => APPS.test(source ?? "");
+/** Held more than three days ago: part of someone's history, not news. No date counts as news. */
+export const past = (day?: string, now = Date.now()) => !!day && now - Date.parse(day) >= 3 * 864e5;
+/** A call a notetaker sent on its own from someone's history: filed and findable, but it starts nothing. */
+export const pastCall = (source?: string, notes?: string, now = Date.now()) => automatic(source) && past(/\((\d{4}-\d{2}-\d{2})\)\.?\s*$/.exec(notes ?? "")?.[1], now);
 export const appOf = (notes?: string) => /^Meeting from ([^:]+?)(?: \(pasted\))?:/m.exec(notes ?? "")?.[1]?.trim().toLowerCase() ?? "";
 
 const LINE = /^(?:\[[^\]\n]*\]\s*)?([^:\n]{1,60}):\s+(\S.*)$/;

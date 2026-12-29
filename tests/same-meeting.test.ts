@@ -55,3 +55,11 @@ test("What a person typed on the page is found, apart from the notetaker's own l
   expect(S.ownWords(p("Meeting from Granola: Weekly (2026-12-21)."))).toBe("");
   expect(S.ownWords(p("Meeting from Granola: Weekly (2026-12-21).\n\nAsk Jo about the fence."))).toBe("Ask Jo about the fence.");
 });
+
+test("A first sync's old calls start nothing; new ones, pasted ones and undated ones still do", () => {
+  const now = Date.parse("2026-12-29T18:00:00Z"), roam = (d: string) => `Meeting from Roam: Weekly (${d}).`;
+  expect(S.pastCall("meeting:roam", roam("2026-11-03"), now)).toBe(true);
+  expect(S.pastCall("meeting:roam", roam("2026-12-28"), now)).toBe(false);
+  expect(S.pastCall("meeting:roam", "Meeting from Roam: Weekly.", now)).toBe(false);
+  expect(S.pastCall("meeting", roam("2026-11-03"), now)).toBe(false);
+});

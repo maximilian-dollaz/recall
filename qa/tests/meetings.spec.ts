@@ -49,6 +49,15 @@ test("A very long meeting and one with no labels open cleanly from their project
   await checkScreen(page, info, "Meeting: no labels");
 });
 
+test("On a slow connection, Back from a meeting and then its project still lands on the projects", async ({ page, problems }) => {
+  await toCompany(page);
+  await openMeeting(page, "Riverside School", "Riverside School quarterly planning");
+  await page.route("**/api/browse", async r => { await new Promise(d => setTimeout(d, 1200)); await r.continue(); });
+  await page.locator("#back").click();
+  await page.locator(".bd-close").first().click();
+  await expect(page.locator("#projstage")).toBeVisible({ timeout: 10_000 });
+});
+
 test("Unsure whether a meeting is the company's: Clarify asks, and Keep private answers it", async ({ page, problems }, info) => {
   // Its own meeting each run (the setups share one library): True Nature named once, in passing.
   const title = `Garden walk ${stamp()}`;

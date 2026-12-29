@@ -1751,7 +1751,7 @@ function closeBoard() {
   if (r && r.bottom > 0 && r.top < innerHeight) clipTo(el, r); else el.classList.add('fade');
   el.classList.remove('open'); document.body.classList.remove('boarded'); view = 'home';
   const dirty = boardDirty; boardDirty = false;
-  const stale = !!$('#browse').querySelector('.crumb'); // an item page was left underneath (Details, then Back)
+  const stale = !!$('#browse').querySelector('.crumb') || !$('#browse').querySelector('#projstage'); // an item page was left underneath (Details, then Back), or a home whose loading this project cut short
   setTimeout(() => { el.remove(); if ((dirty || stale) && view === 'home' && !$('#find').hidden) loadShelves(); }, 640);
 }
 // Delete: no confirm box. The item goes at once; "Deleted · Undo" stays a few seconds (the server keeps a copy).

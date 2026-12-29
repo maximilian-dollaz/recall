@@ -399,7 +399,8 @@ async function process(job: Job, person: Person) {
   const slug = updating ? place! : `${shelf.id}/${job.dated ?? today()}-${slugify(finalTitle)}-${job.id.slice(-6)}`; // the job id keeps same-day, same-title saves apart
   // An archive (said before today, brought in now): filed and findable, but quiet. No reminders, no "when should this
   // come back?" questions and no Remind lines from hundreds of old notes at once.
-  const archive = !!job.dated && job.dated < today();
+  // Neither does a first sync of someone's notetaker: calls from before the last few days start no agents (same-meeting.ts).
+  const archive = (!!job.dated && job.dated < today()) || same.pastCall(job.source, job.notes);
   const rel = [...new Set([...job.files.map((p) => p.replace(ROOT + "/", "")), ...(earlier ? projects.scanPages(person.dir).find((x) => x.id === earlier!.id)?.files ?? [] : [])])]; // a page that took another's place keeps its files too
   // The note's "when to resurface" wins over the form's default; an explicit form choice wins over both.
   let remindWhen = job.remindWhen;
@@ -538,7 +539,7 @@ async function process(job: Job, person: Person) {
     gb.addTag(gb.scopeFor(person.source), itemId, "meeting").catch(() => {});
     // Only a recent meeting starts it: a first sync brings the whole history, and old meetings shouldn't each wake the bot.
     const held = /\((\d{4}-\d{2}-\d{2})\)\.?\s*$/.exec(job.notes ?? "")?.[1];
-    const recent = !held || Date.now() - Date.parse(held) < 3 * 864e5;
+    const recent = !same.past(held);
     // A company meeting goes to every teammate who was in it, and each one's Grok pings them their own action items (followup.ts).
     const shared = !!lastMeeting && ["meeting", "hand", "said", "text", "about", "rule"].includes(String(lastMeeting.toCompany));
     if (shared && !job.keepLocal) await shareMeeting(person, itemId, finalTitle, lastMeeting!, project?.name, held, recent && !earlier, job.notes).catch((e) => console.error(`[followup] ${person.id}: ${String(e).slice(0, 200)}`));
