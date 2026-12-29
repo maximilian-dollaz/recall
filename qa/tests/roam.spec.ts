@@ -1,6 +1,6 @@
 // Roam's Magic Minutes: Connect Roam goes through a sign-in like the real one (fake-roam.ts), then every past meeting
 // arrives once, with names on the lines; a call Granola had only the start of is filled in where it already was.
-import { test, expect, checkScreen } from "./qa";
+import { test, expect, checkScreen, isPhone } from "./qa";
 import { HELD, PRIVATE } from "../fake-roam";
 
 /** Connect Roam on the Connectors card, up to Roam's own page: a phone goes by way of "Sign in here". */
@@ -54,6 +54,7 @@ test("Cancelling Roam's sign-in changes nothing, and an old sign-in link says wh
   await page.getByRole("link", { name: "Cancel" }).click(); await expect(page.getByText("Nothing changed")).toBeVisible();
   expect((await (await page.request.get("/api/connectors")).json()).roam.connected).toBe(false);
   await page.goto("/connectors"); await expect(card.getByRole("link", { name: "Connect Roam" })).toBeVisible(); // a new sign-in makes the first link old
+  if (isPhone(page)) await page.request.post("/api/connectors/roam/disconnect"); // on a phone the link handed out stays good for 30 minutes, so start from nothing
   await toRoam(page, card);
   await page.goto(allow!); await expect(page.getByText("This sign-in link is old")).toBeVisible();
   await checkScreen(page, info, "Roam: an old sign-in link");
@@ -79,7 +80,8 @@ test("Waiting for a Roam admin's OK: the card says so, with no sign-in button to
 });
 
 // The Roam app takes over Roam's sign-in page on an iPhone or iPad: Recall hands over the link instead (apple-signin.ts).
-const IPAD = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+const IPAD = MAC.replace(/ Version.*/, ""); // Recall on an iPad's Home Screen: a Mac, without "Safari"
 const PHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1";
 for (const [name, userAgent, viewport] of [["iPhone", PHONE, { width: 393, height: 660 }], ["iPad", IPAD, { width: 820, height: 1106 }]] as const)
   test(`${name}: the sign-in link is handed over, survives a reload, finishes in another browser, and the page says so`, async ({ browser, colorScheme, baseURL }, info) => {
@@ -93,10 +95,15 @@ for (const [name, userAgent, viewport] of [["iPhone", PHONE, { width: 393, heigh
     await checkScreen(page, info, `Connect Roam on an ${name}`);
     const url = await page.evaluate(() => (window as any).copied); expect(url).toContain("/oauth/authorize?");
     await page.reload(); await copy.click(); expect(await page.evaluate(() => (window as any).copied)).toBe(url); // back from Safari, the app may reload
-    await page.waitForTimeout(500);
+    // "Sign in here" opened the Roam app, or was cancelled: the link already copied still works, and so does asking twice at once.
+    await page.getByRole("link", { name: "Sign in here" }).click(); await page.getByRole("link", { name: "Cancel" }).click(); await page.waitForLoadState();
+    const again = await Promise.all([1, 2].map(async () => (await (await page.request.get("/connect/roam?link=1")).json()).url)); expect(again).toEqual([url, url]);
+    await page.goto("/connect/roam"); await expect(copy).toBeEnabled();
     const other = await (await browser.newContext()).newPage(); await other.goto(url); await other.getByRole("link", { name: "Allow" }).click(); await other.waitForLoadState();
+    await other.reload(); await expect(other.getByText("This sign-in link is old")).toHaveCount(0); // Safari reloads the page it finished on
     await expect(page.getByRole("heading", { name: "Roam is connected" })).toBeVisible({ timeout: 12_000 });
     await checkScreen(page, info, `Roam connected on an ${name}`);
+    await page.reload(); await expect(page.getByRole("heading", { name: "Roam is connected" })).toBeVisible(); // reloaded after it finished
     await page.request.post("/api/connectors/roam/disconnect"); await other.context().close(); await c.close();
   });
 
@@ -110,6 +117,26 @@ test("A phone that can't copy shows the link itself, and a sign-in that won't op
 });
 
 test("A Mac's Safari goes straight to Roam's sign-in", async ({ browser, baseURL }) => {
-  const c = await browser.newContext({ userAgent: IPAD, hasTouch: false, baseURL }), page = await c.newPage();
+  const c = await browser.newContext({ userAgent: MAC, hasTouch: false, baseURL }), page = await c.newPage();
   await page.goto("/connect/roam"); await expect(page.getByRole("link", { name: "Allow" })).toBeVisible(); await c.close();
+});
+
+test("Signing in to Roam again on a phone: only the new sign-in counts, and an admin's OK still missing is said", async ({ browser, baseURL }, info) => {
+  const c = await browser.newContext({ userAgent: PHONE, viewport: { width: 320, height: 568 }, hasTouch: true, baseURL }), page = await c.newPage();
+  let roam: any = { connected: true, signed_in_at: "2026-12-01T00:00:00Z", error: "Roam's sign-in expired. Connect it again." };
+  await page.route("**/api/connectors", (r) => r.fulfill({ json: { roam } }));
+  await page.goto("/connect/roam"); await expect(page.getByRole("button", { name: "Copy the sign-in link" })).toBeEnabled();
+  await page.waitForTimeout(4500); await expect(page.getByRole("heading", { name: "Roam is connected" })).toBeHidden();
+  roam = { connected: true, signed_in_at: "2026-12-29T00:00:00Z", error: "Roam needs an admin's OK for Recall." };
+  await expect(page.getByRole("heading", { name: "Roam is connected" })).toBeVisible(); await expect(page.locator("#done")).toContainText("admin's OK"); await expect(page.getByText("coming in")).toHaveCount(0);
+  await checkScreen(page, info, "Signed in to Roam, waiting for an admin"); await c.close();
+});
+
+test("A phone signed out of Recall is told so, and Back returns to where Connect Roam was tapped", async ({ browser, baseURL }, info) => {
+  const c = await browser.newContext({ userAgent: PHONE, viewport: { width: 320, height: 568 }, hasTouch: true, baseURL }), page = await c.newPage();
+  await page.request.post("/api/connectors/roam/disconnect"); await page.goto("/"); await page.evaluate(() => { location.href = "/connect/roam"; });
+  await expect(page.getByRole("button", { name: "Copy the sign-in link" })).toBeEnabled(); await page.getByRole("link", { name: "Back" }).click(); await expect(page).toHaveURL(/:\d+\/$/);
+  await page.route("**/connect/roam?link=1", (r) => r.fulfill({ status: 401, body: "" })); await page.goto("/connect/roam");
+  await expect(page.getByText("You're signed out of Recall.")).toBeVisible(); await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await checkScreen(page, info, "Connect Roam, signed out"); await c.close();
 });

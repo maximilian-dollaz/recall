@@ -16,7 +16,7 @@
 // address per person, signed by Fathom and checked here), so it doesn't wait for the half-hourly pass.
 // Sign-ins live outside every library (never in git or GBrain): ~/.gbrain/serve/connectors/<person>/<vendor>.json, 600.
 
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -47,7 +47,8 @@ const HISTORY_FROM = "2015-01-01";
 const BOOT = Date.now();
 
 type Who = { id: string; name: string; email: string };
-type Stored = { /** A sign-in link already handed out on a phone (apple-signin.ts), so a page that reloads doesn't make it old. */ link?: { url: string; at: number }; redirect?: string; client?: OAuthClientInformationMixed; tokens?: OAuthTokens; verifier?: string; state?: string;
+type Stored = { /** A sign-in link already handed out on a phone (apple-signin.ts), so a page that reloads doesn't make it old. */ link?: { url: string; at: number };
+  /** The last sign-in that finished: when, and the answer that finished it (a reloaded page brings the same one again). */ signed_in_at?: string; finished?: string; redirect?: string; client?: OAuthClientInformationMixed; tokens?: OAuthTokens; verifier?: string; state?: string;
   connected_at?: string; last_sync?: string; last_error?: string; seen?: string[]; saved?: number; syncing?: string; api_key?: string;
   /** The first sync (and a "bring in older" pass) reaches back to here. */ from?: string;
   /** Something wasn't ready or couldn't be read: the next sync starts from here again, so it isn't lost. */ resume?: string;
@@ -73,11 +74,11 @@ class Provider implements OAuthClientProvider {
   }
   state() { return this.s.state ?? ""; }
   clientInformation() { return this.redirect && this.s.redirect !== this.redirect ? undefined : this.s.client; }
-  saveClientInformation(c: OAuthClientInformationMixed) { this.s.client = c; this.s.redirect = this.redirectUrl; write(this.pid, this.v, this.s); }
+  saveClientInformation(c: OAuthClientInformationMixed) { this.s.client = c; this.s.redirect = this.redirectUrl; patch(this.pid, this.v, (x) => { x.client = c; x.redirect = this.s.redirect; }); }
   tokens() { return this.interactive ? undefined : this.s.tokens; } // a new sign-in never leans on the old one
   saveTokens(t: OAuthTokens) { this.s.tokens = t; this.s.connected_at ??= new Date().toISOString(); write(this.pid, this.v, this.s); }
   redirectToAuthorization(u: URL) { this.authUrl = u; if (!this.interactive) throw new NeedsSignIn(u); }
-  saveCodeVerifier(cv: string) { if (!this.interactive) return; /* a sync that needs a sign-in never spoils one in progress */ this.s.verifier = cv; write(this.pid, this.v, this.s); }
+  saveCodeVerifier(cv: string) { if (!this.interactive) return; /* a sync that needs a sign-in never spoils one in progress */ this.s.verifier = cv; patch(this.pid, this.v, (x) => { x.verifier = cv; }); /* only its own part: a sync may be writing down meetings meanwhile */ }
   codeVerifier() { if (!this.s.verifier) throw new Error("no sign-in in progress"); return this.s.verifier; }
   invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery") {
     if (scope === "all" || scope === "client") delete this.s.client;
@@ -88,13 +89,19 @@ class Provider implements OAuthClientProvider {
 }
 
 /** The vendor's sign-in page for this person; `redirect` is Recall's callback as their browser sees it. */
-export async function startConnect(v: Vendor, person: Who, redirect: string, keep = false): Promise<URL> {
+const starting = new Map<string, Promise<URL>>();
+export function startConnect(v: Vendor, person: Who, redirect: string, keep = false): Promise<URL> {
+  if (!keep) return start(v, person, redirect, false);
+  const k = `${v}:${person.id}`, busy = starting.get(k); if (busy) return busy; // two taps at once get one link, not two where only the last works
+  const p = start(v, person, redirect, true).finally(() => starting.delete(k)); starting.set(k, p); return p;
+}
+async function start(v: Vendor, person: Who, redirect: string, keep: boolean): Promise<URL> {
   if (VENDORS[v].key) throw new Error(`${VENDORS[v].name} connects with a key on the Connectors page`);
   const s = read(person.id, v);
-  if (keep && s.state && s.verifier && s.link && Date.now() - s.link.at < 30 * 60_000) return new URL(s.link.url);
-  delete s.link;
+  // Each hand-out starts the 30 minutes again, so a link just copied is never about to be replaced.
+  if (keep && s.state && s.verifier && s.link?.url.includes(s.state) && Date.now() - s.link.at < 30 * 60_000) { s.link.at = Date.now(); write(person.id, v, s); return new URL(s.link.url); }
   s.state = `${person.id}.${randomBytes(16).toString("hex")}`;
-  write(person.id, v, s); // the old sign-in (and what is wrong with it) stays until the new one is finished: cancelling changes nothing
+  patch(person.id, v, (x) => { delete x.link; x.state = s.state; }); // the old sign-in (and what is wrong with it) stays until the new one is finished: cancelling changes nothing
   const p = new Provider(person.id, v, s, redirect, true);
   await auth(p, { serverUrl: VENDORS[v].url, scope: VENDORS[v].scope });
   if (!p.authUrl) throw new Error(`${VENDORS[v].name} didn't send a sign-in page`);
@@ -107,10 +114,11 @@ export const personOfState = (state: string) => state.split(".")[0] ?? "";
 
 /** Back from the vendor with ?state&code. Only the sign-in that was started for this person can finish. */
 export async function finishConnect(v: Vendor, person: Who, state: string, code: string): Promise<void> {
-  const s = read(person.id, v);
+  const s = read(person.id, v), answer = createHash("sha256").update(`${state} ${code}`).digest("hex");
+  if (s.tokens && s.finished === answer && Date.now() - Date.parse(s.signed_in_at ?? "") < 36e5) return; // the page it finished on, reloaded
   if (!s.state || s.state !== state || !state.startsWith(`${person.id}.`)) throw new Error(`This sign-in link is old. Tap Connect ${VENDORS[v].name} again.`);
   await auth(new Provider(person.id, v, s, undefined, false), { serverUrl: VENDORS[v].url, authorizationCode: code, scope: VENDORS[v].scope });
-  delete s.state; delete s.verifier; delete s.link; delete s.last_error;
+  delete s.state; delete s.verifier; delete s.link; delete s.last_error; s.signed_in_at = new Date().toISOString(); s.finished = answer;
   s.seen ??= [];
   write(person.id, v, s);
 }
@@ -124,7 +132,7 @@ export function adopt(v: Vendor, pid: string, from: { client?: OAuthClientInform
 
 export function status(v: Vendor, pid: string) {
   const s = read(pid, v);
-  return { connected: !!(s.tokens || s.api_key), connected_at: s.connected_at, last_sync: s.last_sync, saved: s.saved ?? 0, syncing: !!s.syncing, error: s.last_error,
+  return { connected: !!(s.tokens || s.api_key), connected_at: s.connected_at, signed_in_at: s.signed_in_at, last_sync: s.last_sync, saved: s.saved ?? 0, syncing: !!s.syncing, error: s.last_error,
     from: s.from ?? (s.connected_at ? new Date(Date.parse(s.connected_at) - firstDays(v) * 864e5).toISOString() : undefined), push: !!s.hook };
 }
 export function disconnect(v: Vendor, pid: string) { const s = read(pid, v); if (s.hook && s.api_key) fathomUnhook(s.api_key, s.hook.id); rmSync(file(pid, v), { force: true }); }

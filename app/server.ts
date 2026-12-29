@@ -1570,8 +1570,9 @@ const routed = Bun.serve({
       // Roam's app takes over its sign-in page on an iPhone or iPad: there, the link to finish elsewhere (apple-signin.ts).
       const q = new URL(req.url).searchParams, callback = `${PUBLIC_URL}/connect/${v}/callback`;
       if (v === "roam" && q.get("link")) try { return json({ url: (await meetings.startConnect(v, p, callback, true)).toString() }, 200); } catch (e) { console.error(`[meetings] connect ${v} ${p.id}: ${String(e).slice(0, 200)}`); return json({ error: "Roam's sign-in didn't open. Try again in a minute." }, 502); }
-      if (v === "roam" && !q.get("go") && appleSignIn.appleTouch(req.headers.get("user-agent") ?? "") !== "no") return appleSignIn.page(p.name);
-      try { return Response.redirect((await meetings.startConnect(v, p, callback)).toString(), 302); }
+      const apple = v === "roam" && appleSignIn.appleTouch(req.headers.get("user-agent") ?? "") !== "no";
+      if (apple && !q.get("go")) return appleSignIn.page(p.name);
+      try { return Response.redirect((await meetings.startConnect(v, p, callback, apple)).toString(), 302); }
       catch (e) { console.error(`[meetings] connect ${v} ${p.id}: ${String(e).slice(0, 200)}`); return new Response(`${meetings.VENDORS[v].name}'s sign-in didn't open. Try again in a minute.`, { status: 502 }); }
     }),
     "/connect/:vendor/callback": async (req: Request) => { const u = new URL(req.url); const v = (req as any).params?.vendor; return meetings.isVendor(v) ? meetingsReturn(req, u, v) : new Response("not found", { status: 404 }); },
