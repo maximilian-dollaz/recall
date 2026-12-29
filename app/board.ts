@@ -320,7 +320,7 @@ const readPage = (dir: string, slug: string) => { try { return readFileSync(join
 export function companyFacts(catalog: Catalog): company.Company {
   // Shared projects, and every project in a bucket that shares by itself (True Nature, Elemental, Frequency, Experiencia).
   const share = buckets.shareable(catalog);
-  const ids = new Set([...teamProjects(catalog, defaultId()).map((p) => p.id), ...share.ids]);
+  const ids = new Set([...teamProjects(catalog, defaultId()).map((p) => p.id), ...share.ids].filter((id) => !share.held.has(id)));
   const norm = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const names = projectsOf(catalog).filter((p) => ids.has(p.id)).flatMap((p) => [p.name, ...(p.aliases ?? [])]).map(norm).filter((n) => n.length >= 4);
   // The team: everyone on the board, each person once with every name they signed in with ("Pat", "Patrick").
@@ -328,7 +328,7 @@ export function companyFacts(catalog: Catalog): company.Company {
   const byPerson = new Map<string, Set<string>>();
   for (const r of Object.values(peopleNow().people)) { const pid = main.get(r.id) ?? r.id; if (!members.has(pid)) continue; if (!byPerson.has(pid)) byPerson.set(pid, new Set()); byPerson.get(pid)!.add(r.name); }
   const teammates = [...byPerson.values()].map((s) => [...s]);
-  return { projects: ids, names: [...new Set([...names, ...share.names])], teammates };
+  return { projects: ids, names: [...new Set([...names, ...share.names])], teammates, held: share.held };
 }
 /** Everyone on the team board, each once with every name they go by (followup.ts). */
 export function team(): { pid: string; names: string[] }[] {

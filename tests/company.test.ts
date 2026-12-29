@@ -122,3 +122,14 @@ test("a name mentioned once counts once, even when the company's names repeat or
   expect(companyStrength({ text: "We toured the Frequency Wellness Lounge." }, c)).toBe(1);
   expect(companyStrength({ text: "True Nature and the Frequency Wellness Lounge." }, c)).toBe(2);
 });
+
+test("a meeting filed in Ecoversity, EWOC or People never shares by itself: it asks when it names True Nature", () => {
+  const H = { projects: new Set(["true-nature-media"]), names: ["true nature"], teammates: [["Pat"], ["Sam"]], held: new Set(["ewoc"]) };
+  const v = (x: any) => meetingVerdict({ title: "Roadmap", text: talk, saver: "Pat", project: "ewoc", ...x }, R(), H);
+  expect(v({ text: talk + " True Nature plan. More on True Nature." })).toBe("ask");  // named twice: asks, not in
+  expect(v({ title: "True Nature roadmap" })).toBe("ask");                           // even in the title
+  expect(v({ attendees: ["Pat Lee", "Sam Doe"] })).toBe("ask");                       // a teammate was in it
+  expect(v({})).toBe("out");                                                          // neither: stays theirs
+  expect(v({ project: "true-nature-media", text: talk + " True Nature." })).toBe("in"); // a company project still goes in
+  expect(itemIn({ kind: "note", text: "True Nature plan", project: "ewoc" }, H)).toBe(false);
+});
