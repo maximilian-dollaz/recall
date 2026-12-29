@@ -28,7 +28,7 @@ function meetingLabels(all: string) {
   const lines = [...prompt.matchAll(/^(?:\[[\d:]+\]\s*)?([A-Z][A-Za-z]+(?: [A-Z][a-z]+)?): (.+)$/gm)];
   const attendees = [...new Set(lines.map((m) => m[1]))].filter((n) => !/^(Speaker|Date|With|From|Saved|Meeting|Title)/.test(n));
   const actions = lines.map((m) => ({ who: m[1], what: /\bI(?:'ll| will) (.+?)[.!]?$/i.exec(m[2])?.[1] ?? "" })).filter((a) => a.what && attendees.includes(a.who));
-  return { attendees, topics: ["qa"], decisions: [], actions, next_step: actions[0]?.what ?? "", speakers: {}, talk: /\b(dating|my health|my family)\b/i.test(prompt) ? "personal" : "work" };
+  return { attendees, topics: ["qa"], decisions: [], actions, next_step: actions[0]?.what ?? "", speakers: {}, talk: /\b(dating|my health|my family)\b/i.test(prompt) ? "personal" : /\bmy birthday\b/i.test(prompt) ? "mixed" : "work" };
 }
 
 function answer(messages: { role: string; content: string }[], json: boolean): string {
