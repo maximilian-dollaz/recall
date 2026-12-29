@@ -32,4 +32,5 @@ test("only True Nature, Elemental, Frequency and Experiencia share meetings by t
   const s = B.shareable(cat);
   expect([...s.ids].sort()).toEqual(["frequency-wellness-lounge", "true-nature", "true-nature-media", "zero-proof-lounge"]);
   expect(s.ids.has("eyes-wide-open-collective")).toBe(false);
+  expect(s.held.has("eyes-wide-open-collective")).toBe(true); // EWOC asks instead
 });
