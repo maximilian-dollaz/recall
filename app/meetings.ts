@@ -47,7 +47,7 @@ const HISTORY_FROM = "2015-01-01";
 const BOOT = Date.now();
 
 type Who = { id: string; name: string; email: string };
-type Stored = { redirect?: string; client?: OAuthClientInformationMixed; tokens?: OAuthTokens; verifier?: string; state?: string;
+type Stored = { /** A sign-in link already handed out on a phone (apple-signin.ts), so a page that reloads doesn't make it old. */ link?: { url: string; at: number }; redirect?: string; client?: OAuthClientInformationMixed; tokens?: OAuthTokens; verifier?: string; state?: string;
   connected_at?: string; last_sync?: string; last_error?: string; seen?: string[]; saved?: number; syncing?: string; api_key?: string;
   /** The first sync (and a "bring in older" pass) reaches back to here. */ from?: string;
   /** Something wasn't ready or couldn't be read: the next sync starts from here again, so it isn't lost. */ resume?: string;
@@ -88,14 +88,17 @@ class Provider implements OAuthClientProvider {
 }
 
 /** The vendor's sign-in page for this person; `redirect` is Recall's callback as their browser sees it. */
-export async function startConnect(v: Vendor, person: Who, redirect: string): Promise<URL> {
+export async function startConnect(v: Vendor, person: Who, redirect: string, keep = false): Promise<URL> {
   if (VENDORS[v].key) throw new Error(`${VENDORS[v].name} connects with a key on the Connectors page`);
   const s = read(person.id, v);
+  if (keep && s.state && s.verifier && s.link && Date.now() - s.link.at < 30 * 60_000) return new URL(s.link.url);
+  delete s.link;
   s.state = `${person.id}.${randomBytes(16).toString("hex")}`;
   write(person.id, v, s); // the old sign-in (and what is wrong with it) stays until the new one is finished: cancelling changes nothing
   const p = new Provider(person.id, v, s, redirect, true);
   await auth(p, { serverUrl: VENDORS[v].url, scope: VENDORS[v].scope });
   if (!p.authUrl) throw new Error(`${VENDORS[v].name} didn't send a sign-in page`);
+  if (keep) patch(person.id, v, (x) => { x.link = { url: p.authUrl!.toString(), at: Date.now() }; });
   return p.authUrl;
 }
 
@@ -107,7 +110,7 @@ export async function finishConnect(v: Vendor, person: Who, state: string, code:
   const s = read(person.id, v);
   if (!s.state || s.state !== state || !state.startsWith(`${person.id}.`)) throw new Error(`This sign-in link is old. Tap Connect ${VENDORS[v].name} again.`);
   await auth(new Provider(person.id, v, s, undefined, false), { serverUrl: VENDORS[v].url, authorizationCode: code, scope: VENDORS[v].scope });
-  delete s.state; delete s.verifier; delete s.last_error;
+  delete s.state; delete s.verifier; delete s.link; delete s.last_error;
   s.seen ??= [];
   write(person.id, v, s);
 }
