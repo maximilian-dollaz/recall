@@ -21,6 +21,7 @@ for (const p of ["qa", "sam"]) writeFileSync(join(ROUTINES, `${p}.json`), JSON.s
 const save = (title: string, notes: string) => fetch(`${base}/api/save`, { method: "POST", body: (() => { const f = new FormData(); for (const [k, v] of Object.entries({ notes, meeting: "1", meeting_title: title, meeting_date: new Date().toISOString().slice(0, 10), meeting_app: "Granola" })) f.append(k, v); return f; })() });
 await save("True Nature launch sync", "True Nature launch planning for the True Nature lounge opening.\n\nSam Rivera: I will send the deck to the partners by Friday.\nJo Park: I will book the venue for the opening.\nQA: I will draft the launch budget.\nSam Rivera: The rest of the plan looks right to me and we can keep going.\n");
 await save("Evening catch-up", "A long talk about dating and my family, nothing for work, just two friends catching up on life and plans for the holidays.\n\nSam Rivera: I will call my mum on Sunday.\nQA: That sounds good, it was lovely to talk about all of it.\n");
+await save("Mentor session on pricing", "A working session with an outside mentor about pricing, client training and how to pitch the next offer to new customers.\n\nDana Cole: Raise the price and train the clients well before the launch.\nQA: I will rewrite the offer page this week.\nDana Cole: Good, and test it with three customers first.\n");
 for (let i = 0; i < 100 && (await (await fetch(`${base}/api/browse`)).json()).pending; i++) await Bun.sleep(300);
 await Bun.sleep(1500);
 
@@ -35,5 +36,10 @@ check(to("sam").length === 1 && to("sam")[0].body.your_action_items.map((a: any)
 check(to("qa").length === 1 && /draft the launch budget/.test(JSON.stringify(to("qa")[0].body.your_action_items)) && !/deck/.test(JSON.stringify(to("qa")[0].body.your_action_items)), "the recorder's Grok got only their own task");
 check(!got.some((g) => g.to === "jo"), "nothing was sent for Jo (no Grok set up)");
 check(!find("sam").some((m) => /Evening catch-up/i.test(m)) && !got.some((g) => /catch-up/i.test(g.body.title ?? "") && g.to !== "qa"), "the personal catch-up reached nobody else");
+const cues = await (await fetch(`${base}/api/cues`)).json(); const shareCues = (cues.cues ?? cues).filter((c: any) => c.kind === "share");
+const mentor = find("qa").find((m) => /pricing/i.test(m) && /^company_why: ask/m.test(m));
+check(!!mentor && shareCues.some((c: any) => /never names True Nature/.test(c.question)), "a work meeting placed nowhere, naming no company: private, and Clarify asks");
+check(!find("sam").some((m) => /pricing/i.test(m)), "the unsure meeting reached nobody else before an answer");
+check(!shareCues.some((c: any) => /catch-up/i.test(c.title ?? "")), "the personal catch-up got no card");
 console.log(JSON.stringify(got.map((g) => ({ to: g.to, title: g.body.title, items: g.body.your_action_items })), null, 1));
 console.log(find("qa").filter((m) => /launch/i.test(m)).map((m) => m.slice(0, 700)).join("\n=====\n")); boot.kill(); process.exit();

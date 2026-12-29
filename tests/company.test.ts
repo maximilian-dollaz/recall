@@ -108,7 +108,8 @@ test("sure ones go in, unsure ones ask in Clarify, the rest stay private", () =>
   expect(v({ attendees: ["Pat Lee", "Sam Doe"], text: talk + " the True Nature deck" })).toBe("in"); // a teammate and named
   expect(v({ attendees: ["Pat Lee", "Sam Doe"] })).toBe("ask");                                      // a teammate, never named
   expect(v({ text: talk + " oh and True Nature" })).toBe("ask");                                     // named once in passing
-  expect(v({})).toBe("out");                                                                         // neither
+  expect(v({ project: "upside" })).toBe("out");                                                      // neither, and filed in another business
+  expect(v({})).toBe("ask");                                                                         // neither, and placed nowhere: a doubt
   expect(v({ attendees: ["Pat Lee", "Sam Doe"], shelf: "personal" })).toBe("out");                 // read as personal
   expect(v({ attendees: ["Pat Lee", "Sam Doe"], text: "short" })).toBe("out");                     // not a real meeting
   expect(decide({ notes: "", body: talk, meeting: true, title: "Coffee", private: false, attendees: ["Pat Lee", "Sam Doe"], saver: "Pat" }, R(), T)).toBe("ask");
