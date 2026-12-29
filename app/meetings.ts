@@ -74,10 +74,10 @@ class Provider implements OAuthClientProvider {
   state() { return this.s.state ?? ""; }
   clientInformation() { return this.redirect && this.s.redirect !== this.redirect ? undefined : this.s.client; }
   saveClientInformation(c: OAuthClientInformationMixed) { this.s.client = c; this.s.redirect = this.redirectUrl; write(this.pid, this.v, this.s); }
-  tokens() { return this.s.tokens; }
+  tokens() { return this.interactive ? undefined : this.s.tokens; } // a new sign-in never leans on the old one
   saveTokens(t: OAuthTokens) { this.s.tokens = t; this.s.connected_at ??= new Date().toISOString(); write(this.pid, this.v, this.s); }
   redirectToAuthorization(u: URL) { this.authUrl = u; if (!this.interactive) throw new NeedsSignIn(u); }
-  saveCodeVerifier(cv: string) { this.s.verifier = cv; write(this.pid, this.v, this.s); }
+  saveCodeVerifier(cv: string) { if (!this.interactive) return; /* a sync that needs a sign-in never spoils one in progress */ this.s.verifier = cv; write(this.pid, this.v, this.s); }
   codeVerifier() { if (!this.s.verifier) throw new Error("no sign-in in progress"); return this.s.verifier; }
   invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery") {
     if (scope === "all" || scope === "client") delete this.s.client;
@@ -92,8 +92,7 @@ export async function startConnect(v: Vendor, person: Who, redirect: string): Pr
   if (VENDORS[v].key) throw new Error(`${VENDORS[v].name} connects with a key on the Connectors page`);
   const s = read(person.id, v);
   s.state = `${person.id}.${randomBytes(16).toString("hex")}`;
-  delete s.tokens; delete s.last_error;
-  write(person.id, v, s);
+  write(person.id, v, s); // the old sign-in (and what is wrong with it) stays until the new one is finished: cancelling changes nothing
   const p = new Provider(person.id, v, s, redirect, true);
   await auth(p, { serverUrl: VENDORS[v].url, scope: VENDORS[v].scope });
   if (!p.authUrl) throw new Error(`${VENDORS[v].name} didn't send a sign-in page`);
@@ -108,7 +107,7 @@ export async function finishConnect(v: Vendor, person: Who, state: string, code:
   const s = read(person.id, v);
   if (!s.state || s.state !== state || !state.startsWith(`${person.id}.`)) throw new Error(`This sign-in link is old. Tap Connect ${VENDORS[v].name} again.`);
   await auth(new Provider(person.id, v, s, undefined, false), { serverUrl: VENDORS[v].url, authorizationCode: code, scope: VENDORS[v].scope });
-  delete s.state; delete s.verifier;
+  delete s.state; delete s.verifier; delete s.last_error;
   s.seen ??= [];
   write(person.id, v, s);
 }
@@ -408,7 +407,7 @@ export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<n
   patch(person.id, v, (x) => { x.syncing = new Date().toISOString(); });
   const since = s.resume ? new Date(s.resume) : s.last_sync ? new Date(Date.parse(s.last_sync) - 2 * 864e5) : new Date(Date.parse(s.from ?? "") || Date.now() - firstDays(v) * 864e5);
   const seen = new Set(s.seen ?? []);
-  let saved = 0, left = false;
+  let saved = 0, left = false, failed = 0;
   try {
     saved = await withSource(v, person, async (src) => {
       const listed = await src.list(since);
@@ -418,7 +417,10 @@ export async function syncPerson(v: Vendor, person: Who, save: Saver): Promise<n
       let n = 0;
       for (const m of fresh) {
         // Digestion: what can't be read now is left for the next pass, never filed as an error page.
-        let b: Body; try { b = await src.body(m); } catch (e) { left = true; console.error(`[meetings] ${person.id} ${v}: one meeting not read yet (${String(e).slice(0, 120)}), next sync tries again`); if (e instanceof NotReady) continue; break; }
+        let b: Body; try { b = await src.body(m); } catch (e) { left = true; console.error(`[meetings] ${person.id} ${v}: one meeting not read yet (${String(e).slice(0, 120)}), next sync tries again`); if (e instanceof NotReady) continue;
+          // One meeting that never opens must not hold back every older one; three in a row means the vendor is down or busy.
+          if (++failed >= 3) break; continue; }
+        failed = 0;
         const { notes, transcript } = b;
         // Nothing written yet: a meeting from the last day is probably still being summarised, so it waits;
         // an older one that's still empty (a few words, no summary) is not worth a page.

@@ -43,7 +43,7 @@ const INFO: Record<string, any> = {
     actionItems: [{ title: "Set up the Monday meeting", description: "9 to 10:30 Mountain", complete: false, suggestedAssigneeName: "Jo" }, { title: "Done thing", complete: true }] },
   "m-wait": { summary: "### Quick sync\n- Pending transcript.", participants: [{ name: "Alex Moreno" }], actionItems: [] },
 };
-const asked: any[] = []; let waitReady = false;
+const asked: any[] = []; let waitReady = false, broken = false;
 const text = (t: string) => ({ content: [{ type: "text", text: t }] });
 function fake() {
   const make = () => {
@@ -53,6 +53,7 @@ function fake() {
       const { name, arguments: a = {} } = req.params as { name: string; arguments?: any };
       asked.push({ name, a });
       if (name === "meeting_list") return text(JSON.stringify({ ok: true, meetings: LIST }));
+      if (a.id === "m-broken" && broken) return { isError: true, ...text("API error 500: something broke") };
       if (name === "meeting_info") return text(JSON.stringify({ ok: true, id: a.id, ...INFO[a.id] }));
       if (a.id === "m-wait" && !waitReady) return { isError: true, ...text("API error 404: transcript_pending") };
       return text(VTT);
@@ -131,4 +132,13 @@ test("once Roam's transcript is ready, the waiting meeting is saved (and only th
   expect(meetings.status("roam", "max").connected).toBe(true);
   meetings.disconnect("roam", "max");
   expect(meetings.status("roam", "max").connected).toBe(false);
+});
+
+test("one meeting that never opens doesn't hold back the older ones, and is asked for again", async () => {
+  signedIn(); LIST.unshift({ id: "m-broken", title: "Won't open", start: "2026-12-20T09:00:00-07:00", end: "2026-12-20T10:00:00-07:00", summary: "x" });
+  const got: { text: string; source: string; notes: string }[] = []; broken = true;
+  expect(await quiet(() => meetings.syncPerson("roam", me, saver(got)))).toBe(2);
+  expect(got.some((g) => g.text.includes("Won't open"))).toBe(false);
+  broken = false; expect(await quiet(() => meetings.syncPerson("roam", me, saver(got)))).toBe(1);
+  expect(got.at(-1)!.text).toContain("Won't open");
 });

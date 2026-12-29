@@ -155,7 +155,7 @@ export function isOn(it: { company?: boolean; tags?: string[]; notes?: string; t
 export const isMeeting = (it: { tags?: string[]; notes?: string }) => (it.tags ?? []).includes("meeting") || /^Meeting from \S/.test(it.notes ?? "");
 
 /** Set the switch on a page's markdown (frontmatter `company` and `company_why`). */
-export function mark(md: string, on: boolean, why: Why): string {
+export function mark(md: string, on: boolean, why: Why | "personal"): string {
   const clean = md.replace(/^(---[\s\S]*?)^company: *[^\n]*\n/m, "$1").replace(/^(---[\s\S]*?)^company_why: *[^\n]*\n/m, "$1");
   if (!/^---\n/.test(clean)) return clean;
   return clean.replace(/^(---\n[\s\S]*?)\n---/, `$1\ncompany: ${on}\ncompany_why: ${why}\n---`);

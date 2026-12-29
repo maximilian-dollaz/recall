@@ -32,5 +32,26 @@ test("Choices made by hand stay: project, taken-out, the company switch, the day
   for (const l of ["project: a", "placed: 2026-12-22T00:00:00Z", "company: false", "company_why: hand", "saved: 2026-12-21", 'title: "New"']) expect(kept).toContain(l);
   expect(kept).not.toContain("project: b"); expect(kept).not.toContain("company: true"); expect(kept).toEndWith("body");
   const out = S.keepChoices("---\nunplaced: 2026-12-22T00:00:00Z\ncompany: true\ncompany_why: meeting\n---\nx", fresh);
+  expect(S.keepChoices("---\nstate: done\nthought: realization\nsaved: 2026-12-21\n---\nx", fresh)).toMatch(/state: done\nthought: realization/);
   expect(out).toContain("unplaced:"); expect(out).not.toContain("project:"); expect(out).toContain("company_why: meeting");
+});
+
+// Two people talking for real: every line its own words, so no phrase is shared by accident.
+const said = (words: string, n: number, who: (i: number) => string, step: number) => { const w = words.split(" "); return Array.from({ length: n }, (_, i) => `[00:00:${String(i % 60).padStart(2, "0")}] ${who(i)}: ${Array.from({ length: 10 }, (_, k) => w[(i * step + k * (i % 5 + 1)) % w.length]).join(" ")}`).join("\n"); };
+const garden = "seed soil bed water light frost garlic fence tool shed path gate rain", music = "ticket stage crowd guitar drum singer poster van hotel booking lamp cable mixer";
+test("Two different calls under one title on one day, one in each app, are both kept, whichever is longer", () => {
+  const g = (n: number) => ({ md: page(said(garden, n, others, 3)), app: "granola" }), r = (n: number) => ({ md: page(said(music, n, names, 5)), app: "roam" });
+  expect(S.compare(g(20), r(60))).toBe("different"); expect(S.compare(g(60), r(20))).toBe("different");
+  // The same call, heard a little differently by the two apps (every sixth word), is still one.
+  const heard = said(garden, 40, names, 3).split("\n").map((l) => l.split(" ").map((w, i) => (i > 3 && i % 6 === 0 ? "um" : w)).join(" ")).join("\n");
+  expect(S.compare({ md: page(said(garden, 20, others, 3)), app: "granola" }, { md: page(heard), app: "roam" })).toBe("fuller");
+});
+test("The same notes from the same app are a repeat, even with no transcript", () => {
+  const a = { md: "# Weekly\n\n## Notes\n\nWe planned the spring beds and the fence.", app: "roam" };
+  expect(S.compare(a, a)).toBe("skip"); expect(S.compare(a, { md: "# Weekly\n\n## Notes\n\nWe booked the van and the hotel.", app: "roam" })).toBe("different");
+});
+test("What a person typed on the page is found, apart from the notetaker's own line", () => {
+  const p = (n: string) => `---\ntitle: x\n---\n\n> s\n\n## Why I saved this\n\n${n}\n\n## Attached\n\n- a.md\n\n## Content\n\nbody`;
+  expect(S.ownWords(p("Meeting from Granola: Weekly (2026-12-21)."))).toBe("");
+  expect(S.ownWords(p("Meeting from Granola: Weekly (2026-12-21).\n\nAsk Jo about the fence."))).toBe("Ask Jo about the fence.");
 });

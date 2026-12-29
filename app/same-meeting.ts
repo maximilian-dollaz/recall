@@ -8,7 +8,8 @@
 //   different  not the same call after all (two sessions with one title on one day): both are kept.
 //
 // "The same call" means the same title on the same day (board.ts meetingKey). No date or a notetaker's default title
-// ("Zoom meeting") never matches. Two recordings by the SAME app are one call only when their words match too.
+// ("Zoom meeting") never matches. The words must agree too: two different calls under one title on one day (Granola had
+// the morning one, Roam the afternoon one) share almost no phrases, and both are kept.
 
 const APPS = /^meeting:(granola|otter|fathom|roam)$/;
 /** Only what a notetaker sends by itself is compared; a transcript someone pasted on purpose is always kept. */
@@ -24,11 +25,30 @@ export function spoken(md: string) {
   return { words: t.split(/\s+/).filter(Boolean).length, lines, named: lines.length ? lines.filter((l) => !UNNAMED.test(l.who)).length / lines.length : 0 };
 }
 
+/** Every four words in a row that were said, without names and times. */
+function phrases(md: string): Set<string> {
+  const t = /^## Transcript[ \t]*\n([\s\S]*?)(?=^## (?!Transcript)|(?![\s\S]))/m.exec(md.replace(/\r\n?/g, "\n"))?.[1] ?? "";
+  const w = t.replace(/^\s*\[[^\]\n]*\]\s*/gm, "").replace(/^[^:\n]{1,60}:\s+/gm, "").toLowerCase().split(/[^\p{L}\p{N}']+/u).filter(Boolean);
+  const out = new Set<string>(); for (let i = 0; i + 4 <= w.length; i++) out.add(w.slice(i, i + 4).join(" ")); return out;
+}
+/** Two transcripts that can't be the same call. Two apps hear the same words a little differently, yet a good part of
+ *  their phrases agree; two different calls share hardly any. Too few words to tell: false, the title and day decide. */
+export function otherCall(a: string, b: string): boolean {
+  let [small, big] = [phrases(a), phrases(b)]; if (small.size > big.size) [small, big] = [big, small];
+  if (small.size < 20) return false;
+  let hits = 0; for (const p of small) if (big.has(p)) hits++;
+  return hits < small.size * 0.08;
+}
+
 export type Match = "skip" | "fuller" | "different";
 export function compare(old: { md: string; app: string }, now: { md: string; app: string }): Match {
   const a = spoken(old.md), b = spoken(now.md);
+  if (otherCall(old.md, now.md)) return "different";
   if (old.app === now.app) {
     // One app never records a call twice for one person, so the words must agree (a teammate's copy of this recording).
+    // With no transcript, the same notes are the same recording.
+    const notes = /^## Notes[ \t]*\n+([\s\S]*)/m.exec(now.md)?.[1]?.trim() ?? "";
+    if (!b.words && notes.length >= 20 && old.md.includes(notes)) return "skip";
     const some = b.lines.filter((l) => l.text.length >= 20).slice(0, 12); const had = a.lines.map((l) => l.text).join("\n");
     if (!some.length || some.filter((l) => had.includes(l.text)).length < some.length / 2) return "different";
   }
@@ -37,6 +57,9 @@ export function compare(old: { md: string; app: string }, now: { md: string; app
   return b.words >= a.words * 0.8 && b.named >= 0.8 && a.named < 0.6 ? "fuller" : "skip";
 }
 
+/** What the person typed themselves on a page (after the notetaker's own "Meeting from ..." line). */
+export const ownWords = (md: string) => (/^## Why I saved this[ \t]*\n+([\s\S]*?)(?=\n+## (?:Attached|Content|Pieces)\b|(?![\s\S]))/m.exec(md)?.[1] ?? "").replace(/^Meeting from .*$/m, "").trim();
+
 /** What the person decided by hand on the old page, carried onto the page that takes its place. */
 export function keepChoices(old: string, md: string): string {
   const fm = (s: string) => /^---\n([\s\S]*?)\n---/.exec(s)?.[1] ?? ""; const line = (k: string) => new RegExp(`^${k}: *(.*)$`, "m").exec(fm(old))?.[0];
@@ -44,6 +67,7 @@ export function keepChoices(old: string, md: string): string {
   let head = fm(md).split("\n");
   const set = (k: string, l?: string) => { if (!l) return; head = head.filter((x) => !x.startsWith(`${k}:`)); head.push(l); };
   set("saved", line("saved")); // it doesn't jump to the top as if it were new
+  set("state", line("state")); set("thought", line("thought")); // done, parked, a kind of thought: set in the item view
   if (line("unplaced")) { head = head.filter((x) => !/^(project|placed):/.test(x)); set("unplaced", line("unplaced")); }
   else { set("project", line("project")); set("placed", line("placed")); }
   if (/^company_why: *hand\s*$/m.test(fm(old))) { set("company", line("company")); set("company_why", line("company_why")); }

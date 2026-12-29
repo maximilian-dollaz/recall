@@ -327,8 +327,10 @@ export function all(person: { id: string }, opts: { keyBoxes?: string[] } = {}):
         ...(st.error ? { state: "ready", needs: st.error } : st.connected ? { state: "on", last: st.last_sync, ...(older ? { action: older } : {}) } : { state: "ready" }) });
       continue;
     }
+    // Signed in, waiting for a Roam admin: another sign-in wouldn't help, so there is no button to tap.
+    const waits = v === "roam" && st.connected && /admin's OK/.test(st.error ?? "");
     out.push({ id: v, name, what: v === "roam" ? "Every Magic Minutes meeting you were in, past and new, is saved with its summary, action items and who said what." : `Your ${name} meetings are saved with their notes and transcript.`, direction: "in", ...(v === "granola" ? { paste: true } : {}),
-      ...(st.error ? { state: "ready", needs: st.error, action: connect } : st.connected ? { state: "on", last: st.last_sync, ...(older ? { action: older } : {}) } : { state: "ready", action: connect }) });
+      ...(waits ? { state: "needs-you", needs: st.error } : st.error ? { state: "ready", needs: st.error, action: connect } : st.connected ? { state: "on", last: st.last_sync, ...(older ? { action: older } : {}) } : { state: "ready", action: connect }) });
   }
   const ln = safe(() => meetings.inboundStatus(person.id), { made: false, saved: 0 } as ReturnType<typeof meetings.inboundStatus>);
   out.push({ id: "link", name: "Any other notetaker", what: "Fireflies, tl;dv, Zoom, Teams or anything else: send each meeting to your own private Recall link.", direction: "in",

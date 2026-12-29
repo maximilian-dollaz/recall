@@ -13,6 +13,8 @@ const iso = (n: number, plusMin = 0) => new Date(day(n).getTime() + plusMin * 60
 /** Shared with boot.ts, which files a thin Granola page for the same call, so the fuller Roam one takes its place. */
 export const PLANNING = { title: "Northwind Studio weekly planning", day: iso(9).slice(0, 10) };
 const cue = (i: number, who: string, text: string) => `00:${String(Math.floor(i / 4)).padStart(2, "0")}:${String((i % 4) * 15).padStart(2, "0")}.120 --> 00:59:00.000\n<v ${who}>${text}`;
+/** The day of the call roam.spec.ts keeps private first. */
+export const PRIVATE = { title: "Evening call about the barn", day: iso(12).slice(0, 10) };
 const vtt = (rows: [string, string][]) => "WEBVTT\n\n" + rows.map(([w, t], i) => cue(i, w, t)).join("\n\n") + "\n";
 type M = { id: string; title: string; start: string; end?: string; summary?: string; people: string[]; actions: any[]; vtt?: string };
 const MEETINGS: M[] = [
@@ -22,6 +24,9 @@ const MEETINGS: M[] = [
     actions: [{ title: "Send the partner one-pager", description: "By Friday", complete: false, suggestedAssigneeName: "Jo Park" }],
     vtt: vtt([["Sam  Rivera", "Good morning, let us start with the February launch."], ["Jo Park", "The partner list is ready to go out this week."], ["Jo Park", "I will send the partner one-pager."],
       ["QA", "The venue has room for eighty people."], ["Sam  Rivera", "Then we open the doors at six and close at ten."], ["QA", "I will confirm the caterer by Friday."]]) },
+  // A call whose other recording is private (roam.spec.ts saves it first): this one, with nothing hard in it, stays private too.
+  { id: "private", title: "Evening call about the barn", start: iso(12), end: iso(12, 30), summary: "### Barn\n- The roof and the beams.", people: ["Jo Park", "QA"], actions: [],
+    vtt: vtt([["Jo Park", "Northwind Studio could rent the barn for the winter if the roof holds."], ["QA", "I will look at the beams on Sunday."]]) },
   { id: "old", title: "Riverside School first walk-through", start: iso(56), end: iso(56, 30), summary: "### Riverside School\n- Walked the land together.", people: ["Jo Park", "QA"], actions: [],
     vtt: vtt([["Jo Park", "This is the field where Riverside School would hold its land days, by the old oak."], ["QA", "I will map the paths between the barn and the river."]]) },
 ];
@@ -45,7 +50,8 @@ if (import.meta.main) createServer(async (req, res) => {
     response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"] });
   if (u.pathname === "/oauth/register") return json({ ...JSON.parse(raw), client_id: "recall-qa" }, 201);
   if (u.pathname === "/oauth/authorize") { const b = new URL(u.searchParams.get("redirect_uri")!); b.searchParams.set("code", "qa-code"); b.searchParams.set("state", u.searchParams.get("state") ?? "");
-    res.writeHead(200, { "content-type": "text/html" }); res.end(`<!doctype html><title>Roam</title><h1>Recall wants to read your meetings</h1><a href="${b.toString().replace(/&/g, "&amp;")}">Allow</a>`); return; }
+    const no = new URL(b); no.searchParams.delete("code"); no.searchParams.set("error", "access_denied");
+    res.writeHead(200, { "content-type": "text/html" }); res.end(`<!doctype html><title>Roam</title><h1>Recall wants to read your meetings</h1><a href="${b.toString().replace(/&/g, "&amp;")}">Allow</a> <a href="${no.toString().replace(/&/g, "&amp;")}">Cancel</a>`); return; }
   if (u.pathname === "/oauth/token") return json({ access_token: "qa-token", token_type: "Bearer", expires_in: 604800, refresh_token: "qa-refresh" });
   if (u.pathname !== "/mcp") return json({ error: "not found" }, 404);
   if (req.headers.authorization !== "Bearer qa-token") { res.writeHead(401, { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"` }); res.end(); return; }

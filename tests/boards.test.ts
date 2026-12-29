@@ -364,6 +364,17 @@ test("personal: never on a board, even in a shared project or as a meeting, unle
   expect(loose).not.toContain("pat:projects/pat-voice-meeting"); // nor does looking like a meeting
 });
 
+test("two sessions with one title on one day are two meetings on the company side; a second recording of one is not", async () => {
+  const page = (lib: string, slug: string, talk: string) => write(`${lib}/projects/${slug}.md`, `---\ntitle: "${slug}"\nkind: document\nsaved: 2026-12-11\ntags: ["meeting"]\ncompany: true\ncompany_why: meeting\n---\n\n## Why I saved this\n\nMeeting from Roam: Lounge build hour (2026-12-11).\n\n## Content\n\n## Transcript\n\n${talk}\n`);
+  const line = (who: string, w: string) => Array.from({ length: 12 }, (_, i) => `[00:00:${10 + i}] ${who}: ${w.split(" ").map((x) => x + i).join(" ")}`).join("\n");
+  page("libraries/pat", "pat-build-morning", line("Pat", "the bar is short of two stools and a lamp")); page("libraries/pat", "pat-build-late", line("Pat", "paint arrives friday so walls wait until monday"));
+  page("libraries/lee", "lee-build-morning", line("Lee", "the bar is short of two stools and a lamp"));
+  const projects = await import("../app/projects.ts"); for (const lib of ["libraries/pat", "libraries/lee"]) projects.invalidate(join(D, lib));
+  boards.invalidate();
+  const got = (await boards.teamMeetings(await catalog(), 50)).filter((m) => m.date === "2026-12-11").map((m) => m.id);
+  expect(got).toHaveLength(2); expect(got).toContain("pat:projects/pat-build-late");
+});
+
 // ── Agents reading the Company Brain (search_company, read_company_item, company_meetings) ──
 test("Company Brain for agents: one copy of a shared call, search across full text, read only what's on the board", async () => {
   const page = (lib: string, slug: string, fm: string, body = "") => write(`${lib}/projects/${slug}.md`, `---\ntitle: "${slug}"\nkind: note\nsaved: 2026-12-10\ntags: []\n${fm}---\n\n> ${slug}\n${body}`);

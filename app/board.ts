@@ -26,6 +26,7 @@ import type { Catalog } from "./librarian.ts";
 import { TEAM_ID, TEAM_NAME } from "./config.ts";
 import * as company from "./company.ts";
 import * as buckets from "./buckets.ts";
+import { otherCall } from "./same-meeting.ts";
 import { named } from "./meeting-labels.ts";
 
 export type Post = { id: string; person: string; who: string; notes: string; title: string; files: string[]; saved: string; batch: string; pending: boolean; item: ProjectItem };
@@ -247,7 +248,7 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
   const brain = boardId === defaultId(); const rules = company.rules(); // only the team board is the Company Brain
   const facts = brain ? companyFacts(catalog) : undefined;
   const into = (pid: string) => { let l = byProject.get(pid); if (!l) byProject.set(pid, l = []); return l; };
-  const dirs = new Map<string, string>(); const meetings: { id: string; key: string; size: number }[] = [];
+  const dirs = new Map<string, string>(); const meetings: { id: string; key: string; size: number; path: string }[] = [];
   for (const lib of b ? await libraries() : []) {
     const person = lib.person; if (!roleIn(b!, person.id, main)) continue; // only members are on a board
     names.set(person.id, person.name); dirs.set(lib.id, lib.dir);
@@ -280,7 +281,7 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
       const id = `${lib.id}:${it.id}`;
       // A meeting is weighed before hiding, so hiding the copy that stays doesn't bring another copy back to agents.
       const key = brain ? meetingKey(it) : null;
-      if (key) { let size = 0; try { size = statSync(join(lib.dir, `${it.id}.md`)).size; } catch {} meetings.push({ id, key, size }); }
+      if (key) { const path = join(lib.dir, `${it.id}.md`); let size = 0; try { size = statSync(path).size; } catch {} meetings.push({ id, key, size, path }); }
       if (hidden.has(id)) continue;
       const post: Post = { id, person: person.id, who: person.name, notes: it.notes ?? "", title: it.title, files: it.files, saved: it.saved, batch: it.batch ?? it.id, pending: false, item: { ...it, id, by: person.name, person: person.id } as ProjectItem };
       if (brain0) into(buckets.placeOf(catalog, it)?.bucket.id ?? LOOSE).push(post); // one bucket per save
@@ -304,15 +305,25 @@ async function collect(catalog: Catalog, boardId: string): Promise<Collected> {
   // One call recorded by several teammates is one meeting to an agent: the fullest copy answers (a transcript beats a
   // summary), the others are skipped by search_company and company_meetings. People's board views keep every copy
   // where its owner put it (their projects, pins and switches are theirs).
-  const keep = new Map<string, { id: string; size: number }>();
-  for (const m of meetings) { const k = keep.get(m.key); if (!k || m.size > k.size) keep.set(m.key, m); }
-  const dupes = new Set(meetings.filter((m) => keep.get(m.key)!.id !== m.id).map((m) => m.id));
+  // Two sessions with one title on one day are two meetings: both stay.
+  const keep = new Map<string, typeof meetings>(); const dupes = new Set<string>();
+  for (const m of meetings.sort((x, y) => y.size - x.size)) {
+    const k = keep.get(m.key) ?? []; if (k.some((x) => !twoCalls(x, m))) dupes.add(m.id); else keep.set(m.key, [...k, m]);
+  }
   // On the company side one call is one tile too (29 Dec 2026), unless someone put their copy there by hand.
   if (brain0) for (const [k, l] of byProject) byProject.set(k, l.filter((p) => !dupes.has(p.id) || p.item.companyWhy === "hand"));
   // Pins show only while their save is still on the board: unsharing takes them away too.
   const pins = (b?.pins ?? []).map((p) => all.get(`${p.person}:${p.slug}`)).filter(Boolean) as Post[];
   const c = { at: Date.now(), byProject, allowed, pins, names, all, dirs, dupes };
   cache.set(boardId, c); return c;
+}
+
+// Read once per pair of pages: a board load never compares the same two transcripts again until one changes.
+const pairs = new Map<string, boolean>();
+function twoCalls(a: { path: string; size: number }, b: { path: string; size: number }): boolean {
+  const k = `${a.path}|${a.size}|${b.path}|${b.size}`; let v = pairs.get(k);
+  if (v === undefined) { try { v = otherCall(readFileSync(a.path, "utf8"), readFileSync(b.path, "utf8")); } catch { v = false; } if (pairs.size > 5000) pairs.clear(); pairs.set(k, v); }
+  return v;
 }
 
 const GENERIC_MEETING = /^(untitled( meeting)?|impromptu( zoom)?( meeting)?|zoom( meeting)?|google meet( meeting)?|teams( meeting)?|meeting|new meeting|call|quick call|phone call|sync|standup|stand up|1 1|one on one|personal meeting room|my meeting)$/;

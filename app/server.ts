@@ -334,7 +334,15 @@ async function process(job: Job, person: Person) {
   let earlier: { id: string; old: string; project?: string; unplaced: boolean } | null = null;
   if (same.automatic(job.source) && !job.keepLocal && !job.replaces) {
     const md = job.files.filter((f) => f.endsWith(".md")).map((f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } }).join("\n");
-    const hit = sameCall(person.dir, job.notes, md, job.id);
+    // Kept private in the vault (something hard was said in it): another recording of that call never comes out into the library.
+    const key = boards.meetingKey({ notes: job.notes, title: "", tags: ["meeting"] });
+    for (const v of key ? vaultFor(person.dir).list(undefined, 100_000) : []) {
+      if (v.id === job.id || boards.meetingKey({ notes: v.notes, title: "", tags: ["meeting"] }) !== key) continue;
+      const match = same.compare({ md: v.body, app: same.appOf(v.notes) }, { md, app: same.appOf(job.notes) });
+      if (match === "skip") { filedAs.set(`${person.id}:${job.id}`, `vault:${v.id}`); console.log(`[same call] ${person.id}: ${job.id} is already here, private`); return; }
+      if (match === "fuller") { job.keepLocal = true; job.privacyDecided = true; }
+    }
+    const hit = job.keepLocal ? null : sameCall(person.dir, job.notes, md, job.id);
     if (hit?.match === "skip") { filedAs.set(`${person.id}:${job.id}`, hit.id); console.log(`[same call] ${person.id}: ${job.id} is already here as ${hit.id}`); return; }
     if (hit) {
       const fm = /^---\n([\s\S]*?)\n---/.exec(hit.old)?.[1] ?? "";
@@ -428,6 +436,8 @@ async function process(job: Job, person: Person) {
 
   if (job.keepLocal) {
     vaultFor(person.dir).put({ id: job.id, title: finalTitle, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body, files: rel, created: job.created });
+    // The start of this call was already with the company, and the whole of it turned out private: that page comes back too.
+    if (earlier && company.read(earlier.old).company && company.read(earlier.old).why !== "hand") await gb.putPage(scope, earlier.id, company.mark(earlier.old, false, "personal"));
   } else {
     // The Company Brain: switched on while it waited in Clarify, asked for in the person's words or in the thing
     // itself ("Save to Company Brain"), or a meeting (company.ts). The care rule already made distress private.
@@ -438,13 +448,14 @@ async function process(job: Job, person: Person) {
     let toCompany = job.company ? "hand" as const : job.personal ? undefined : company.decide({ notes, body: whole, meeting: meetingJob, title: finalTitle, private: care, project: project?.id, saver: person.name, shelf: shelf.id, person: person.id, kind, attendees: lab?.attendees ?? labels.named(whole), talk: lab?.talk }, company.rules(), boards.companyFacts(catalog)) ?? undefined;
     if (earlier) {
       // The switch as a person left it stays; a call once read as personal, or still being asked about, never goes in by itself.
-      const was = company.read(earlier.old);
+      const was = company.read(earlier.old), typed = same.ownWords(earlier.old);
       if (was.why === "hand") toCompany = was.company ? "hand" : undefined;
       else if (["personal", "ask"].includes(String(was.why)) && toCompany && !["personal", "kept-out"].includes(toCompany)) toCompany = "ask";
+      else if (typed && !was.company && toCompany && !["personal", "kept-out"].includes(toCompany)) toCompany = "ask"; // their own words are on it
       await cues.forgetKind(person.dir, earlier.id, "share");
     }
     const provenance = [job.who ? `Saved by ${job.who}` : null, taken ? `photo taken ${taken}` : null, kind === "audio" ? "voice note" : null].filter(Boolean).join(", ");
-    let md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: job.notes, body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
+    let md = pageMarkdown({ key: filing.key, title: finalTitle, type: shelf.type, shelf: shelf.id, tags: filing.tags, summary: filing.summary, notes: [job.notes, earlier && same.ownWords(earlier.old)].filter(Boolean).join("\n\n"), body: (provenance ? `${provenance}.\n\n` : "") + body, files: rel, url: job.url || undefined, kind, bring_back: bringBack, bring_back_when: remindWhen || undefined, saved_by: job.who || undefined, project: project?.id, batch: job.batch, duplicate_of: dup?.id, company: toCompany, personal: job.personal, said_on: job.dated, thought: filing.thought });
     if (lab) md = labels.withLabels(md, lab);
     if (earlier) md = same.keepChoices(earlier.old, md);
     lastMeeting = lab ? { lab, md, toCompany } : null;
@@ -1299,7 +1310,7 @@ const server = Bun.serve({
 async function meetingsReturn(req: Request, u: URL, v: meetings.Vendor): Promise<Response> {
   const q = u.searchParams, state = q.get("state") ?? "", name = meetings.VENDORS[v].name;
   const signedIn = !!(await sessionEmail(req));
-  const done = (ok: boolean, body: string) => signedIn ? Response.redirect(`${PUBLIC_URL}/?connected=${ok ? v : "cancelled"}`, 302) : doorPage(`${name} ${ok ? "connected" : "not connected"}`, body);
+  const done = (ok: boolean, body: string) => signedIn ? Response.redirect(`${PUBLIC_URL}/${ok ? `?connected=${v}` : `connectors?cancelled=${v}`}`, 302) : doorPage(`${name} ${ok ? "connected" : "not connected"}`, body);
   if (q.get("error")) return done(false, `Nothing changed. Open Recall and tap Connect ${name} to try again.`);
   const people = await listPeople();
   const email = Object.entries(people.people).find(([, r]) => r.id === meetings.personOfState(state))?.[0];
