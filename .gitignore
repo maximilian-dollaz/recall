@@ -44,7 +44,14 @@ backups/
 /docs/polish/
 /tests/questions.md
 /deploy/
-/.claude/
+/.claude/*
+# The QA agent and its command are part of the repo (qa/README.md); everything else in .claude stays private.
+!/.claude/agents/
+/.claude/agents/*
+!/.claude/agents/ui-qa.md
+!/.claude/commands/
+/.claude/commands/*
+!/.claude/commands/qa.md
 /context-library-map.html
 # Signed shortcuts carry an install's address: built per install, never committed.
 shortcuts/*.shortcut
