@@ -243,22 +243,34 @@ async function granolaList(c: Client, since: Date | null): Promise<Meeting[]> {
       const a = (k: string) => new RegExp(`\\b${k}="([^"]*)"`, "i").exec(m[1])?.[1];
       const id = a("id"); if (!id) continue;
       const people = /<known_participants>([\s\S]*?)<\/known_participants>/i.exec(m[2])?.[1] ?? "";
-      out.push({ id, title: unescape(a("title") ?? "Meeting"), date: a("meeting_at") ?? a("date") ?? "", attendees: people.split(",").map((x) => unescape(x.replace(/\([^)]*\)/g, "").trim())).filter(Boolean) });
+      out.push({ id, title: unescape(a("title") ?? "Meeting"), date: a("meeting_at") ?? a("date") ?? "", attendees: people.split(",").map((x) => unescape(x.replace(/\([^)]*\)/g, "").trim())).filter((x) => x && x !== "Unknown") });
     }
     cursor = /next_cursor="([^"]+)"/.exec(t)?.[1];
     if (!cursor || /has_more="false"/.test(t)) break;
   }
   return out;
 }
-async function granolaNotes(c: Client, id: string): Promise<string> {
+/** Granola's answer for one meeting. `pending`: it's still on, or still being written up, so it isn't filed yet. Granola
+ *  says so in a sentence inside <summary> ("No summary yet. This meeting is still being recorded..."), or by listing the
+ *  meeting under <upcoming_meetings>. Those once passed for notes: the page was filed empty and never read again. */
+export function granolaRead(raw: string): { notes: string; pending: boolean } {
+  const live = /<upcoming_meetings?\b/i.test(raw);
+  const i = raw.indexOf("<meetings_data"); let t = i >= 0 ? raw.slice(i) : raw;
+  const tag = (k: string) => { const m = new RegExp(`<${k}\\b([^>]*)>([\\s\\S]*?)</${k}>`, "i").exec(t); return { attrs: m?.[1] ?? "", text: (m?.[2] ?? "").replace(/<[^>]+>/g, "").trim() }; };
+  const sum = tag("summary"), note = /^No (summary|notes)\b/i;
+  const yet = /^No summary yet\b/i.test(sum.text) || /status="(processing|pending|in_progress)"/i.test(sum.attrs);
+  const none = yet || !sum.text || (/status="empty"/i.test(sum.attrs) || /^No summary\b/i.test(sum.text)) && sum.text.length < 400;
+  const typed = [tag("private_notes").text, tag("notes").text].some((x) => x && !note.test(x));
+  if (live && i < 0) return { notes: "", pending: true };
+  if (/<summary\b/i.test(t) && none) { if (!typed) return { notes: "", pending: live || yet }; t = t.replace(/<summary\b[^>]*>[\s\S]*?<\/summary>/gi, ""); }
+  t = t.replace(/<transcript\b[^>]*>[\s\S]*?<\/transcript>/gi, "").replace(/<upcoming_meetings\b[\s\S]*?<\/upcoming_meetings>/gi, ""); // guidance for AI assistants, not the meeting
+  return { notes: unescape(t.replace(/<\/?(meetings_data|meeting|known_participants|folders|private_notes|summary|notes?)\b[^>]*>/gi, "\n")).replace(/\n\s*\n(\s*\n)+/g, "\n\n").trim(), pending: live || yet };
+}
+async function granolaNotes(c: Client, m: Meeting): Promise<string> {
   // A failed read (Granola's rate limit, say) throws: the meeting is tried again next sync, never saved as an error page.
-  let t = String(await call(c, "get_meetings", { meeting_ids: [id] }));
-  const i = t.indexOf("<meetings_data"); if (i >= 0) t = t.slice(i);
-  // No summary and no notes yet (the meeting is still being written up): nothing to save yet.
-  const inner = (tag: string) => (new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, "i").exec(t)?.[1] ?? "").replace(/<[^>]+>/g, "").trim();
-  if (/<summary\b/i.test(t) && !inner("summary") && !inner("private_notes") && !inner("notes")) return "";
-  t = t.replace(/<transcript\b[^>]*>[\s\S]*?<\/transcript>/gi, ""); // guidance for AI assistants, not the meeting
-  return unescape(t.replace(/<\/?(meetings_data|meeting|known_participants|folders|private_notes|summary|notes?)\b[^>]*>/gi, "\n")).replace(/\n\s*\n(\s*\n)+/g, "\n\n").trim();
+  const r = granolaRead(String(await call(c, "get_meetings", { meeting_ids: [m.id] })));
+  if (r.pending && Date.now() - (Date.parse(m.date) || 0) < 2 * 864e5) throw new NotReady(); // after two days, whatever is there
+  return r.notes;
 }
 async function granolaTranscript(c: Client, id: string, me: string): Promise<string> {
   let out = "", offset = 0;
@@ -399,7 +411,7 @@ async function withSource<T>(v: Vendor, person: Who, fn: (src: Source) => Promis
   return withClient(v, person.id, (c) => fn({
     list: (since) => v === "granola" ? granolaList(c, since) : v === "roam" ? roamList(c, since) : otterList(c, since),
     body: async (m) => {
-      if (v === "granola") return { notes: await granolaNotes(c, m.id), transcript: await granolaTranscript(c, m.id, person.name) };
+      if (v === "granola") return { notes: await granolaNotes(c, m), transcript: await granolaTranscript(c, m.id, person.name) };
       if (v === "roam") return roamBody(c, m);
       const t = await otterTranscript(c, m.id); return { notes: t.summary ?? m.summary ?? "", transcript: t.text };
     },
