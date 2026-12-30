@@ -1,10 +1,13 @@
-"""Build the Voice Note shortcut: tap, talk, tap to stop, saved.
-Say what it is, what it's for and when to bring it back; the Mac transcribes and files it.
-Run: python3 build_voice.py, then sign:
-shortcuts sign --mode anyone -i voice-note.unsigned.shortcut -o voice-note.shortcut"""
-import plistlib, uuid, os
+"""Build one person's "Recall Voice" shortcut: tap, talk as long as you like, tap Done, and it's in Recall.
+Recording starts the moment it runs (put it on the Action Button, Control Center or the Lock Screen).
+The recording goes to Recall, which writes out every word (Deepgram) and files the note into a project.
+The audio is kept with the note, so it can be heard again.
+The app runs this per person with their own save address (it carries their phone key), then signs it:
+python3 build_voice.py <save-url> <out.unsigned.shortcut>"""
+import plistlib, uuid, os, sys
 
-URL = os.environ.get("RECALL_PUBLIC_URL", "http://localhost:3344").rstrip("/") + "/api/save"
+URL = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RECALL_PUBLIC_URL", "http://localhost:3344").rstrip("/") + "/api/save"
+OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice-note.unsigned.shortcut")
 U = lambda: str(uuid.uuid4()).upper()
 REC, DEV, POST = U(), U(), U()
 
@@ -14,16 +17,17 @@ def token(name, uid): return {"Value": {"attachmentsByRange": {"{0, 1}": out(nam
 def act(ident, **p): return {"WFWorkflowActionIdentifier": f"is.workflow.actions.{ident}", "WFWorkflowActionParameters": p}
 
 actions = [
+    # "Normal" is AAC (.m4a), about half a megabyte a minute: an hour is ~30 MB, fine on cellular.
     act("recordaudio", UUID=REC, WFRecordingStart="Immediately", WFRecordingEnd="On Tap", WFRecordingCompression="Normal"),
     act("getdevicedetails", UUID=DEV),
     act("downloadurl", UUID=POST, WFURL=URL, WFHTTPMethod="POST", WFHTTPBodyType="Form", WFFormValues={
         "Value": {"WFDictionaryFieldValueItems": [
             {"WFItemType": 5, "WFKey": text("files"), "WFValue": {"Value": {"Value": out("Recorded Audio", REC), "WFSerializationType": "WFTextTokenAttachment"}, "WFSerializationType": "WFTokenAttachmentParameterState"}},
             {"WFItemType": 0, "WFKey": text("who"), "WFValue": token("Device Name", DEV)},
-            {"WFItemType": 0, "WFKey": text("remind"), "WFValue": text("2m")},
+            {"WFItemType": 0, "WFKey": text("source"), "WFValue": text("voice-shortcut")},
         ]},
         "WFSerializationType": "WFDictionaryFieldValue"}),
-    act("notification", UUID=U(), WFNotificationActionBody=text("Voice note saved. Filing it now.")),
+    act("notification", UUID=U(), WFNotificationActionBody=text("Voice note in Recall. The words will be there in a minute.")),
 ]
 
 shortcut = {
@@ -34,6 +38,5 @@ shortcut = {
     "WFWorkflowMinimumClientVersion": 900, "WFWorkflowMinimumClientVersionString": "900",
     "WFWorkflowOutputContentItemClasses": [], "WFWorkflowTypes": ["WFWorkflowTypeShowInSearch"],
 }
-here = os.path.dirname(os.path.abspath(__file__))
-with open(os.path.join(here, "voice-note.unsigned.shortcut"), "wb") as f: plistlib.dump(shortcut, f, fmt=plistlib.FMT_BINARY)
+with open(OUT, "wb") as f: plistlib.dump(shortcut, f, fmt=plistlib.FMT_BINARY)
 print("ok")

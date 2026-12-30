@@ -25,7 +25,7 @@ export const LISTEN_PATH = "/api/listen/ws";
 type Relay = { rate: number; up?: WebSocket; queue: (ArrayBuffer | string)[] };
 export const relay = {
   open(ws: import("bun").ServerWebSocket<Relay>) {
-    const up = new WebSocket(`wss://api.deepgram.com/v1/listen?${PARAMS}&interim_results=true&endpointing=300&encoding=linear16&channels=1&sample_rate=${ws.data.rate}`, { headers: { Authorization: `Token ${key()}` } } as any);
+    const up = new WebSocket(`wss://api.deepgram.com/v1/listen?${PARAMS}&interim_results=true&endpointing=300&no_delay=true&encoding=linear16&channels=1&sample_rate=${ws.data.rate}`, { headers: { Authorization: `Token ${key()}` } } as any);
     up.binaryType = "arraybuffer";
     ws.data.up = up;
     up.onopen = () => { for (const m of ws.data.queue.splice(0)) up.send(m); };
@@ -50,15 +50,19 @@ export function upgrade(req: Request, srv: import("bun").Server, isOwner: boolea
   return srv.upgrade(req, { data: { rate, queue: [] } }) ? undefined : new Response("expected a websocket", { status: 400 });
 }
 
-/** A recorded note (any audio file) → text. Throws when Deepgram can't, so the caller can fall back. */
-export async function transcribe(path: string, ms = 20_000): Promise<string> {
+/** A recorded note (any audio file) → text. Throws when Deepgram can't, so the caller can fall back.
+ *  paragraphs: keep Deepgram's paragraph breaks (a long voice note reads as paragraphs, not one wall of words). */
+export async function transcribe(path: string, ms = 20_000, opts: { paragraphs?: boolean } = {}): Promise<string> {
   const f = Bun.file(path);
-  const r = await fetch(`${API}/listen?${PARAMS}`, { method: "POST", headers: { Authorization: `Token ${key()}`, "content-type": f.type || "audio/mp4" }, body: f, signal: AbortSignal.timeout(ms) });
+  const r = await fetch(`${API}/listen?${PARAMS}${opts.paragraphs ? "&paragraphs=true" : ""}`, { method: "POST", headers: { Authorization: `Token ${key()}`, "content-type": f.type || "audio/mp4" }, body: f, signal: AbortSignal.timeout(ms) });
   if (!r.ok) throw new Error(`Deepgram ${r.status}: ${(await r.text()).slice(0, 200)}`);
   const d: any = await r.json();
-  const t = String(d?.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? "").replace(/\s+/g, " ").trim();
+  const alt = d?.results?.channels?.[0]?.alternatives?.[0];
+  const paras = opts.paragraphs ? String(alt?.paragraphs?.transcript ?? "").split(/\n\s*\n/).map((p) => p.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n\n") : "";
+  const t = paras || String(alt?.transcript ?? "").replace(/\s+/g, " ").trim();
   // No words: say how long Deepgram found the recording to be, to tell a silent recording from an unreadable one.
   if (!t) console.error(`[deepgram] no words in ${f.size} bytes (${f.type || "no type"}), ${d?.metadata?.duration ?? "?"} s long`);
+  else if (opts.paragraphs) console.log(`[deepgram] ${Math.round(d?.metadata?.duration ?? 0)} s of audio → ${t.length} chars`);
   return t;
 }
 

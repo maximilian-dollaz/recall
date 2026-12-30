@@ -33,6 +33,7 @@ const kinds: Record<string, (key: string) => string[]> = {
   "camera-save": (k) => ["build_camera.py", "save", "RAW", save(k)],
   "camera-photo": (k) => ["build_camera.py", "photo", "RAW", save(k)],
   "camera-screenshot": (k) => ["build_camera.py", "screenshot", "RAW", save(k)],
+  voice: (k) => ["build_voice.py", save(k), "RAW"],
 };
 // --only <kind>: top up just that one (signing takes a few seconds each).
 const ONLY = arg("--only", "");
