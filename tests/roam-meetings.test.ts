@@ -33,10 +33,11 @@ const VTT = `WEBVTT
 00:00:12.100 --> 00:00:14.000
 <v Alex Moreno>I will own the one-year roadmap.
 `;
+const ago = (h: number) => new Date(Date.now() - h * 36e5).toISOString(); // today's calls, whatever day the tests run
 const LIST = [
   { id: "m-done", title: "Team  Integration Session", start: "2026-12-14T09:02:05-07:00", end: "2026-12-14T11:27:11-07:00", summary: "### Priorities\n- Reset milestones." },
-  { id: "m-live", title: "Still going", start: "2026-12-28T09:00:00-07:00", summary: "not yet" },
-  { id: "m-wait", title: "Just ended", start: "2026-12-28T08:00:00-07:00", end: "2026-12-28T08:30:00-07:00", summary: "### Quick sync\n- Pending transcript." },
+  { id: "m-live", title: "Still going", start: ago(1), summary: "not yet" },
+  { id: "m-wait", title: "Just ended", start: ago(2), end: ago(1.5), summary: "### Quick sync\n- Pending transcript." },
 ];
 const INFO: Record<string, any> = {
   "m-done": { summary: "### Priorities\n- Reset milestones.", participants: [{ name: "Alex Moreno" }, { name: "Dana  Chen" }, { name: "Sam Rivera" }, { name: "Jo" }],

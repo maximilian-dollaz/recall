@@ -44,10 +44,15 @@ export function otherCall(a: string, b: string): boolean {
   return hits < small.size * 0.08;
 }
 
+/** Filed without its content: Granola's "not written up yet" sentence, its list of meetings still on, or an error from its
+ *  rate limit (the first syncs, 14 Dec 2026) stands where the notes go. */
+export const unfinished = (md: string) => !spoken(md).words && /^\(notes unavailable: |^No summary yet\. This meeting is still being recorded|^<upcoming_meetings\b/m.test(md);
+
 export type Match = "skip" | "fuller" | "different";
 export function compare(old: { md: string; app: string }, now: { md: string; app: string }): Match {
   const a = spoken(old.md), b = spoken(now.md);
   if (otherCall(old.md, now.md)) return "different";
+  if (unfinished(old.md) && !unfinished(now.md)) return "fuller"; // the old page was filed before the call was written up
   if (old.app === now.app) {
     // One app never records a call twice for one person, so the words must agree (a teammate's copy of this recording).
     // With no transcript, the same notes are the same recording.
