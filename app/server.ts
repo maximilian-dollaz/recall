@@ -52,6 +52,7 @@ import * as agents from "./agents.ts";
 import * as mcp from "./mcp.ts";
 import * as oauth from "./oauth.ts";
 import * as create from "./create.ts";
+import { status } from "./status.ts";
 import { connectorRoutes } from "./connectors.ts";
 import * as connectors from "./connectors.ts";
 import * as intake from "./intake.ts";
@@ -1400,6 +1401,8 @@ const door = Bun.serve({
     { const sh = await share.door(req); if (sh) return sh; }
     { const made = await create.door(req); if (made) return made; } // made files a scheduling tool fetches (/c/<token>/<n>) // read-only share links (/s/<token>)
     if (u.pathname === "/privacy") return privacyPage();
+    // Health for checks from outside: yes/no answers only, nothing about anyone (status.ts).
+    if (u.pathname === "/status" && req.method === "GET") return Response.json(await status(() => gb.callTool("whoami"), async () => (await allPeople()).map((p) => p.dir)), { headers: { "cache-control": "no-store" } });
     if (u.pathname === "/sw.js") return fetch(new Request(`http://127.0.0.1:${PORTS.inner}/sw.js`)); // the service worker: no personal data
     if (u.pathname === "/guide") return guidePage(req); // public: a teammate reads it before signing in
     if (/^\/static\/(icon-(32|180|192|512)\.png|manifest\.webmanifest|find-landscape\.svg|(?:delta|river)-[0-9]+\.(?:jpg|webp)|ui\/[a-z0-9-]+\.(?:js|css)|onboard\/[a-z0-9-]+\.jpg)$/.test(u.pathname)) return fetch(new Request(`http://127.0.0.1:${PORTS.inner}${u.pathname}`));
